@@ -117,6 +117,32 @@ export function trackAppClose() {
   flush().catch(() => {});
 }
 
+// Public: a one-off diagnostic line, stored as event_type 'diagnostic' with a
+// short, greppable detail string in `screen_name` (e.g. "tmp_purge src=cache
+// scan=9 del=7 freed=4482mb"). It exists so we can read from the server what a
+// maintenance sweep actually did on a real phone — the alternative is asking a
+// coach to read numbers out of his Settings app, which is how the tmp/ leak
+// stayed invisible for weeks.
+//
+// Written on its own rather than through the shared buffer: `event_type` has a
+// CHECK constraint, and one rejected row fails the whole batch insert — a
+// diagnostic must never be able to take the real events down with it.
+export async function trackDiagnostic(detail) {
+  if (!detail) return;
+  try {
+    const userId = await getUserId();
+    if (!userId) return;
+    await supabase.from('user_events').insert({
+      user_id: userId,
+      event_type: 'diagnostic',
+      screen_name: String(detail).slice(0, 180),
+      client_ts: new Date().toISOString(),
+    });
+  } catch {
+    // Diagnostics are never worth surfacing or retrying.
+  }
+}
+
 export function trackScreenView(screenName) {
   if (!screenName) return;
   // Dedupe back-to-back identical screens (Navigation fires onStateChange

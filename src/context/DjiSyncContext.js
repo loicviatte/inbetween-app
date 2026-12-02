@@ -51,7 +51,10 @@ import {
   purgeExpiredPreparedFiles,
   purgeExpiredM4aBackups,
   purgeLeakedTmpImports,
+  measureStorage,
 } from '../services/localRecordingAutoSync';
+import { formatPurgeReport } from '../services/tmpPurgeCore';
+import { trackDiagnostic } from '../services/analytics';
 import { endAllCoachRecordings as laEndAllCoachRecordings } from 'live-activities';
 import { getActiveCoachClass, subscribeToActiveCoachClass, clearActiveCoachClass } from '../storage/activeCoachClass';
 import { hydrateAllFromCold } from '../storage/hydrate';
@@ -344,7 +347,14 @@ export function DjiSyncProvider({ children, navigationRef }) {
     // Catch-up sweep for the mic copies the legacy file API silently failed to
     // delete (see the tmp/ note in localRecordingAutoSync). Without this, every
     // WAV imported before the fix stays on the phone for good — gigabytes.
-    purgeLeakedTmpImports().catch(() => {});
+    purgeLeakedTmpImports()
+      .then(async (report) => {
+        await trackDiagnostic(`tmp_purge ${formatPurgeReport(report)}`);
+        // And where the bytes actually are, so a clean sweep on a still-full
+        // phone tells us which directory to look at next.
+        await trackDiagnostic(`storage ${await measureStorage()}`);
+      })
+      .catch(() => {});
   }, []);
 
   // ─── Offline upload: hold prepared items, retry until the network is back ──
