@@ -25,6 +25,14 @@
 
 import * as FileSystem from 'expo-file-system/legacy';
 import { Directory, File } from 'expo-file-system';
+import {
+  purgeTmpImports,
+  pickTmpDir,
+  tmpCandidates,
+  uriBasename,
+  type PurgeFs,
+  type PurgeReport,
+} from './tmpPurgeCore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase/client';
 import {
@@ -391,15 +399,80 @@ function moveFileAnywhere(fromUri: string, toUri: string): boolean {
 }
 
 // Where the native module stages mic copies. expo exposes no constant for the
-// container's tmp/, so derive it from cacheDirectory
-// (`<container>/Library/Caches/`). Returns null if that isn't the layout
-// (Android, or a future expo change) so the sweep no-ops instead of guessing.
-function tmpDirUri(): string | null {
-  const cache = FileSystem.cacheDirectory;
-  if (!cache) return null;
-  const marker = 'Library/Caches/';
-  return cache.endsWith(marker) ? `${cache.slice(0, -marker.length)}tmp/` : null;
+// container's tmp/, so it is derived from the directories it does expose — see
+// tmpCandidates(), which tries both and tolerates a scoped cache path.
+function tmpDirCandidates(): Array<{ uri: string; from: string }> {
+  return tmpCandidates(FileSystem.cacheDirectory, FileSystem.documentDirectory);
 }
+
+/**
+ * The expo side of the sweep: the new File/Directory API first (it is the only
+ * one whose permission check passes in tmp/), each call falling back to the
+ * legacy module so one unsupported getter can't hide a leak.
+ *
+ * Note `name`: File has no `name` property in expo-file-system 19.0.21, so the
+ * 1.8.3 sweep read `undefined` and threw out of the whole tmp-root pass on its
+ * first entry. It is taken from the URI here instead.
+ */
+const expoPurgeFs: PurgeFs = {
+  exists(dirUri) {
+    try {
+      return new Directory(dirUri).exists;
+    } catch {
+      return false;
+    }
+  },
+
+  list(dirUri) {
+    return new Directory(dirUri).list().map((entry) => ({
+      uri: entry.uri,
+      name: uriBasename(entry.uri),
+      // A directory's URI carries a trailing slash — belt and braces around
+      // the instanceof, which is what actually distinguishes the two.
+      isFile: entry instanceof File && !entry.uri.endsWith('/'),
+    }));
+  },
+
+  async modifiedAt(fileUri) {
+    try {
+      // New API: milliseconds since epoch.
+      const ms = new File(fileUri).modificationTime;
+      if (typeof ms === 'number' && Number.isFinite(ms)) return ms;
+    } catch { /* fall through to legacy */ }
+    try {
+      // Legacy getInfoAsync has no permission check and reports SECONDS.
+      const info = await FileSystem.getInfoAsync(fileUri);
+      if (info.exists && typeof info.modificationTime === 'number') {
+        return info.modificationTime * 1000;
+      }
+    } catch { /* unreadable */ }
+    return null;
+  },
+
+  async size(fileUri) {
+    try {
+      const bytes = new File(fileUri).size;
+      if (typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0) return bytes;
+    } catch { /* fall through to legacy */ }
+    try {
+      const info = await FileSystem.getInfoAsync(fileUri);
+      if (info.exists && typeof info.size === 'number') return info.size;
+    } catch { /* unreadable */ }
+    return null;
+  },
+
+  async remove(fileUri) {
+    if (deleteFileAnywhere(fileUri)) return true;
+    try {
+      await FileSystem.deleteAsync(fileUri, { idempotent: true });
+    } catch { /* legacy throws on tmp/ — the check below is what decides */ }
+    try {
+      return !new File(fileUri).exists;
+    } catch {
+      return false;
+    }
+  },
+};
 
 // Must match `inbetween-dji-import` in LocalRecordingFilesModule.swift.
 const TMP_IMPORT_SUBDIR = 'inbetween-dji-import/';
@@ -882,33 +955,65 @@ export async function purgeExpiredPreparedFiles(): Promise<void> {
  * Storage. Call at provider mount alongside the other two sweeps, where
  * nothing is in flight. Best-effort: never throws.
  */
-export async function purgeLeakedTmpImports(): Promise<void> {
-  const tmp = tmpDirUri();
-  if (!tmp) return;
-  const now = Date.now();
+export async function purgeLeakedTmpImports(): Promise<PurgeReport> {
+  return purgeTmpImports(expoPurgeFs, tmpDirCandidates(), {
+    subdir: TMP_IMPORT_SUBDIR,
+    staleMs: TMP_LEAK_STALE_MS,
+    nowMs: Date.now(),
+  });
+}
 
-  const sweep = (dirUri: string, wanted: (name: string) => boolean) => {
+/**
+ * Measure the directories the app can fill up, for the diagnostic line.
+ *
+ * `Directory.size` is a recursive byte count, so this is one native call per
+ * root rather than a walk. Read-only: it deletes nothing. It exists because
+ * the tmp/ sweep can only report on tmp/ — if a coach's app is still
+ * gigabytes after a clean sweep, this says where they are instead of leaving
+ * us to guess (documentDirectory's per-class recording folders, in
+ * particular, are never cleaned up by anything today).
+ */
+export async function measureStorage(): Promise<string> {
+  const mb = (bytes: number | null | undefined) =>
+    typeof bytes === 'number' && Number.isFinite(bytes) ? Math.round(bytes / 1048576) : -1;
+
+  const sizeOf = (uri: string | null | undefined): number | null => {
+    if (!uri) return null;
     try {
-      const dir = new Directory(dirUri);
-      if (!dir.exists) return;
-      for (const entry of dir.list()) {
-        if (!(entry instanceof File) || !wanted(entry.name)) continue;
-        try {
-          // New-API modificationTime is in MILLISECONDS (legacy used seconds).
-          // Null means we can't age it — leave it rather than delete blind.
-          const mtime = entry.modificationTime;
-          if (mtime == null || now - mtime < TMP_LEAK_STALE_MS) continue;
-          entry.delete();
-        } catch { /* skip this file */ }
-      }
-    } catch { /* best-effort */ }
+      const dir = new Directory(uri);
+      return dir.exists ? dir.size : 0;
+    } catch {
+      return null;
+    }
   };
 
-  // Our own folder: everything in it is a mic copy, so no name filter.
-  sweep(`${tmp}${TMP_IMPORT_SUBDIR}`, () => true);
-  // The tmp root is shared with iOS and other libraries — only ever touch the
-  // .m4a our transcode leaves there, never anything else.
-  sweep(tmp, (name) => name.toLowerCase().endsWith('.m4a'));
+  const doc = FileSystem.documentDirectory;
+  const tmp = (await pickTmpDir(tmpDirCandidates(), (uri) => {
+    try {
+      return new Directory(uri).exists;
+    } catch {
+      return false;
+    }
+  }))?.uri;
+
+  // The per-class folders the phone recorder writes, which nothing purges.
+  let coachClass = 0;
+  try {
+    if (doc) {
+      for (const entry of new Directory(doc).list()) {
+        if (!uriBasename(entry.uri).startsWith('coach-class-')) continue;
+        const bytes = sizeOf(entry.uri);
+        if (bytes) coachClass += bytes;
+      }
+    }
+  } catch { /* best-effort */ }
+
+  return [
+    `doc=${mb(sizeOf(doc))}mb`,
+    `cache=${mb(sizeOf(FileSystem.cacheDirectory))}mb`,
+    `tmp=${mb(sizeOf(tmp))}mb`,
+    `classdirs=${mb(coachClass)}mb`,
+  ].join(' ');
 }
 
 // ─── Orphan → class reconciliation ───────────────────────────────────────
