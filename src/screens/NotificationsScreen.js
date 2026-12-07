@@ -15,8 +15,41 @@ import NotificationDetailSheet from '../components/NotificationDetailSheet';
 import PullLogo, { usePullRefresh } from '../components/PullLogo';
 import { showAgeReviewPopup } from '../utils/studentLock';
 import { Dome, DomeType } from '../theme/dome';
-import { DomeBackground, DomeCard, Glass, GlassIconButton, BackPill, SectionHead } from '../components/dome';
+import Svg, { Path, Circle, Rect } from 'react-native-svg';
+import { DomeBackground, DomeCard, Glass, GlassIconButton, SectionHead, useDomeTop } from '../components/dome';
 import { SlidersIcon, BellIcon } from '../components/dome/icons';
+
+// Stroke glyphs drawn in DN-Notifications (24-unit box, 1.9 stroke).
+function Glyph({ size = 19, color = Dome.fg1, width = 1.9, children }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round">
+      {children}
+    </Svg>
+  );
+}
+const DOME_GLYPHS = {
+  people: () => <><Circle cx="9" cy="8.5" r="3.2" /><Path d="M3 19c.6-3.1 3-4.9 6-4.9s5.4 1.8 6 4.9M16 5.6a3.1 3.1 0 0 1 0 5.8M18 14.6c1.6.8 2.7 2.3 3 4.4" /></>,
+  target: () => <><Circle cx="12" cy="12" r="8" /><Circle cx="12" cy="12" r="3" /></>,
+  check: () => <Path d="M5 12.5l4.5 4.5L19 7.5" />,
+  copy: () => <><Rect x="8" y="8" width="11.5" height="11.5" rx="2.5" /><Path d="M16 5.5A1.5 1.5 0 0 0 14.5 4h-8A2.5 2.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16" /></>,
+  bars: () => <Path d="M5 19V11M12 19V5M19 19v-6" />,
+  doc: () => <><Path d="M6.5 3.5h8l4 4v11a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z" /><Path d="M14.5 3.5v4h4M8.5 12.5h7M8.5 16.5h5" /></>,
+};
+// Which drawn glyph a type takes in the dark list (others keep their Ionicon).
+const DOME_GLYPH_OF = {
+  attendance_check: 'people',
+  group_class_attendance: 'people',
+  focus_point_added: 'target',
+  focus_points_added: 'target',
+  focus_reconcile_needed: 'copy',
+  merge_request_student: 'copy',
+  merge_request: 'copy',
+  transcript_ready: 'doc',
+  coach_request_accepted: 'check',
+  age_check_adult_confirmed: 'check',
+};
+const ChevronBack = () => <Glyph size={18} width={2.2}><Path d="M15 5l-7 7 7 7" /></Glyph>;
+const MarkAllIcon = () => <Glyph size={20}><Path d="M2.5 12.5l4.5 4.5L16 7.5M12.5 16l1 1L22 7.5" /></Glyph>;
 
 // ─── Notifications (docs/design/notifications-list.html) ──────────────────────
 // The coach's stack registers this same screen and keeps this light look; the
@@ -254,6 +287,7 @@ const swipeStyles = StyleSheet.create({
 
 export default function NotificationsScreen({ navigation }) {
   const insets = useSafeAreaInsets();
+  const domeTop = useDomeTop();
   // The dancer's Notifications are dark; the coach's keep the light look.
   const [dome] = useState(() => !isCoachStack(navigation));
   const [notifications, setNotifications] = useState([]);
@@ -576,8 +610,10 @@ export default function NotificationsScreen({ navigation }) {
           <View style={dm.tile}>
             {fromCoach ? (
               <Text style={dm.tileTxt}>{initialsOf(coachName)}</Text>
+            ) : DOME_GLYPH_OF[notif.type] ? (
+              <Glyph color={isActionable ? Dome.gold : Dome.fg1}>{DOME_GLYPHS[DOME_GLYPH_OF[notif.type]]()}</Glyph>
             ) : (
-              <Ionicons name={meta.icon} size={18} color={isActionable ? Dome.gold : Dome.fg1} />
+              <Ionicons name={meta.icon} size={19} color={isActionable ? Dome.gold : Dome.fg1} />
             )}
           </View>
           <View style={dm.body}>
@@ -635,13 +671,23 @@ export default function NotificationsScreen({ navigation }) {
     return (
       <View style={{ flex: 1, backgroundColor: Dome.bg }}>
         <DomeBackground />
-        <SafeAreaView style={{ flex: 1 }} edges={['top', 'left', 'right']}>
+        <SafeAreaView style={{ flex: 1, paddingTop: domeTop }} edges={['left', 'right']}>
           <View style={dm.topBar}>
-            <BackPill label="Back" onPress={() => navigation.goBack()} />
+            <TouchableOpacity
+              onPress={() => navigation.goBack()}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+            >
+              <Glass style={dm.backPill}>
+                <ChevronBack />
+                <Text style={dm.backTxt}>Back</Text>
+              </Glass>
+            </TouchableOpacity>
             {notifications.length > 0 || !isCoach ? (
               <View style={dm.topActions}>
                 {notifications.length > 0 ? (
-                  <GlassIconButton icon="checkmark-done-outline" label="Mark all read" onPress={markAllRead} disabled={unreadCount === 0} />
+                  <GlassIconButton iconNode={<MarkAllIcon />} label="Mark all read" onPress={markAllRead} disabled={unreadCount === 0} />
                 ) : null}
                 {/* Notification settings (dancers only — the coach's live in Settings). */}
                 {!isCoach ? (
@@ -666,7 +712,7 @@ export default function NotificationsScreen({ navigation }) {
               ) : null}
               <ScrollView
                 ref={scrollRef}
-                contentContainerStyle={[dm.list, { paddingBottom: insets.bottom + 60 }]}
+                contentContainerStyle={[dm.list, { paddingBottom: notifications.length === 0 ? 44 : insets.bottom + 60 }]}
                 showsVerticalScrollIndicator={false}
                 scrollEnabled={scrollEnabled}
                 {...pull.scrollProps}
@@ -887,12 +933,14 @@ function DomeListBones() {
 
 // Dome (DN-Notifications, DX-Empty-Notifs).
 const dm = StyleSheet.create({
-  topBar: { height: 44, marginTop: 4, paddingHorizontal: Dome.side, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  topBar: { height: 44, paddingHorizontal: Dome.side, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   topActions: { flexDirection: 'row', gap: 8 },
+  backPill: { height: 44, paddingLeft: 10, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  backTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
   list: { flexGrow: 1 },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 22, paddingLeft: Dome.textSide, paddingRight: Dome.side },
   headCount: { flexDirection: 'row', alignItems: 'baseline', gap: 8, flexShrink: 1, minWidth: 0 },
-  countNum: { fontFamily: DomeType.numeric, fontSize: 44, lineHeight: 52, letterSpacing: -2, color: Dome.fg1 },
+  countNum: { fontFamily: DomeType.numeric, fontSize: 44, lineHeight: 48, letterSpacing: -2, color: Dome.fg1 },
   countWord: { fontFamily: Fonts.regular, fontSize: 15, letterSpacing: 0.3, color: Dome.fg2 },
   allRead: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: Dome.fg1 },
   filter: { height: 48, paddingHorizontal: 5, flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0 },
@@ -900,9 +948,10 @@ const dm = StyleSheet.create({
   filterBtnOn: { backgroundColor: '#FFFFFF', paddingHorizontal: 20 },
   filterTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
   filterTxtOn: { fontFamily: Fonts.semiBold, color: '#000000' },
-  groupHead: { paddingTop: 26, paddingBottom: 10, alignItems: 'baseline' },
+  // The design's h2 is 17px at line-height normal (21.4) against the kit's 22.
+  groupHead: { paddingTop: 26, paddingBottom: 9.4, alignItems: 'baseline' },
   card: { marginHorizontal: Dome.side },
-  cardContent: { paddingVertical: 5, borderRadius: Dome.radiusCard, overflow: 'hidden' },
+  cardContent: { paddingVertical: 6, borderRadius: Dome.radiusCard, overflow: 'hidden' },
   boneCard: { borderRadius: Dome.radiusCard, borderWidth: 1, borderColor: Dome.rowLine, paddingVertical: 5 },
   rowPressed: { backgroundColor: 'rgba(255,255,255,0.04)' },
   rowInner: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, paddingLeft: 20, paddingRight: 18, minHeight: 64 },
@@ -919,7 +968,7 @@ const dm = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Dome.fg1 },
   sep: { height: 1, marginLeft: 74, backgroundColor: Dome.hairline },
   filteredEmpty: { paddingTop: 40, paddingHorizontal: 34, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: Dome.fg2 },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 34, paddingBottom: 44 },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 34 },
   emptyIcon: { width: 76, height: 76, alignItems: 'center', justifyContent: 'center' },
   emptyTitle: { marginTop: 24, fontFamily: Fonts.medium, fontSize: 26, lineHeight: 32, letterSpacing: -0.3, color: Dome.fg1, textAlign: 'center' },
   emptyText: { marginTop: 8, fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: Dome.fg2, textAlign: 'center' },

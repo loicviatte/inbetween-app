@@ -36,7 +36,7 @@ export default function StyleTitle({ label, category, canSwitch, disabled, sub, 
   );
 
   return (
-    <View style={st.wrap}>
+    <View style={[st.wrap, dark && st.wrapDark]}>
       {canSwitch ? (
         <TouchableOpacity
           ref={btnRef}
@@ -106,6 +106,8 @@ const st = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   title: { fontFamily: Fonts.semiBold, fontSize: 17, letterSpacing: -0.34, color: INK, flexShrink: 1 },
   chev: { marginTop: 1 },
+  // iOS sets Outfit ~2pt higher in these line boxes than the design's CSS does.
+  wrapDark: { transform: [{ translateY: 2 }] },
   titleDark: { fontFamily: Fonts.medium, fontSize: 18, lineHeight: 22, letterSpacing: 0, color: '#FFFFFF' },
   subDark: { fontSize: 13, lineHeight: 16, color: '#B5B5B5', marginTop: 0 },
   sub: { fontFamily: Fonts.regular, fontSize: 11.5, color: INK_2, marginTop: 1 },

@@ -305,9 +305,10 @@ const dk = StyleSheet.create({
   editIcon: { color: '#000000' },
   fieldLabel: { fontFamily: Fonts.regular, fontSize: 13.5, textTransform: 'none', letterSpacing: 0, color: Dome.fg2 },
   input: {
-    backgroundColor: 'rgba(255,255,255,0.05)',
+    // The Dome text field (DX-Ask): a dark well with a light rim.
+    backgroundColor: 'rgba(0,0,0,0.30)',
     borderWidth: 1,
-    borderColor: Dome.border,
+    borderColor: 'rgba(255,255,255,0.16)',
     borderRadius: 16,
     paddingVertical: 14,
     fontSize: 16,

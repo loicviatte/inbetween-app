@@ -20,7 +20,8 @@ import TabHeader, { useIsParentAccount } from '../components/TabHeader';
 import StyleTitle from '../components/StyleTitle';
 import AccountSheet from '../components/AccountSheet';
 import { useDomeTabBarSpace } from '../components/dome/DomeTabBar';
-import { DomeBackground, DomeCard, Glass, BackPill, GoldButton, GhostButton, SectionHead, Initials } from '../components/dome';
+import { DomeBackground, DomeCard, Glass, BackPill, GoldButton, GhostButton, SectionHead, Initials, useDomeTop } from '../components/dome';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { ArrowUpRight } from '../components/dome/icons';
 import { Dome, DomeType, DomeText } from '../theme/dome';
 import MaskedView from '@react-native-masked-view/masked-view';
@@ -73,7 +74,7 @@ import {
 } from '../storage/coupleStorage';
 
 // Stats content padding, and the soft fade where it meets the header.
-const CONTENT_TOP = 2;
+const CONTENT_TOP = 0;
 const CONTENT_BOTTOM = 30;
 const EDGE_FADE = 14;
 const AVATAR_KEY = '@profile_photo';
@@ -102,8 +103,25 @@ const GOAL_CHOICES = [60, 90, 120, 150, 180, 240];
 
 // ─── Section title (Links / Settings) ─────────────────────────────────────────
 function SecLabel({ text, right }) {
-  return <SectionHead title={text} count={right || null} />;
+  return <SectionHead title={text} count={right || null} style={lk.sec} />;
 }
+
+// The designs' own line icons (19pt, 1.9 stroke) for the rows that have one.
+function LineIcon({ d, children, size = 19, color = Dome.fg1, strokeWidth = 1.9 }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+      {d ? <Path d={d} /> : null}
+      {children}
+    </Svg>
+  );
+}
+const ICONS = {
+  style: <LineIcon d="M12 7.5v6M12 9.5l-4.5 2.5M12 9.5l4.5-2M12 13.5l-3.5 6.5M12 13.5l4 2.5v4"><Circle cx="12" cy="5" r="2" /></LineIcon>,
+  bell: <LineIcon d="M6 9a6 6 0 1 1 12 0c0 6.5 2.5 8 2.5 8h-17S6 15.5 6 9ZM10 20.5a2.2 2.2 0 0 0 4 0" />,
+  heart: <LineIcon d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.3a4.3 4.3 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z" />,
+  partner: <LineIcon d="M3 19c.6-3.1 3-4.9 6-4.9s5.4 1.8 6 4.9M16 5.6a3.1 3.1 0 0 1 0 5.8M18 14.6c1.6.8 2.7 2.3 3 4.4"><Circle cx="9" cy="8.5" r="3.2" /></LineIcon>,
+};
+const initialsOf = (name) => (name || '').split(' ').filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '·';
 
 // The round "open" mark of the designs: an arrow on a faint disc.
 function OpenMark({ chevron = false }) {
@@ -133,7 +151,7 @@ function Group({ children, inset = 20, style }) {
 }
 
 // A person row of the Links view: avatar, name, a grey line, the open mark.
-function LinkRow({ avatar, title, sub, muted, dot, linked, onPress, label }) {
+function LinkRow({ avatar, title, sub, muted, dot, linked, add, onPress, label }) {
   return (
     <TouchableOpacity
       style={lk.row}
@@ -148,16 +166,16 @@ function LinkRow({ avatar, title, sub, muted, dot, linked, onPress, label }) {
         {!!sub && <Text style={lk.sub} numberOfLines={2}>{sub}</Text>}
       </View>
       {dot ? <View style={lk.dot} /> : null}
-      <OpenMark chevron={!linked} />
+      {add ? <LineIcon size={20} d="M12 5v14M5 12h14" /> : <OpenMark chevron={!linked} />}
     </TouchableOpacity>
   );
 }
 
 // The empty / pending avatar: a dark disc with a glyph.
-function GlyphAvatar({ icon, text }) {
+function GlyphAvatar({ icon, node, text }) {
   return (
     <View style={lk.glyph}>
-      {icon ? <Ionicons name={icon} size={18} color={Dome.fg2} /> : <Text style={lk.glyphTxt}>{text}</Text>}
+      {node || (icon ? <Ionicons name={icon} size={19} color={Dome.fg1} /> : <Text style={lk.glyphTxt}>{text}</Text>)}
     </View>
   );
 }
@@ -169,11 +187,12 @@ function CoachListRow({ category, coach, onPress }) {
   const name = isPending ? 'Waiting to accept…' : (coach?.name || 'Add teacher');
   return (
     <LinkRow
-      avatar={muted ? <GlyphAvatar icon={isPending ? 'time-outline' : 'add'} /> : <Initials name={coach?.name} size={40} />}
+      avatar={muted ? <GlyphAvatar icon={isPending ? 'time-outline' : 'add'} /> : <GlyphAvatar text={initialsOf(coach?.name)} />}
       title={name}
       sub={`${category || 'Coach'} · Coach`}
       muted={muted}
       linked={!muted}
+      add={!coach}
       onPress={onPress}
     />
   );
@@ -279,13 +298,14 @@ function PartnerListRow({ couple, incoming, outgoing, onPress }) {
   return (
     <LinkRow
       avatar={paired
-        ? <Initials name={partnerName || 'P'} size={40} />
-        : <GlyphAvatar icon={pending ? 'time-outline' : 'person-add-outline'} />}
+        ? <GlyphAvatar text={initialsOf(partnerName || 'P')} />
+        : pending ? <GlyphAvatar icon="time-outline" /> : <GlyphAvatar node={ICONS.partner} />}
       title={name}
       sub={sub}
       muted={!paired && !pending}
       dot={actionNeeded}
       linked={paired}
+      add={!paired && !pending}
       onPress={onPress}
     />
   );
@@ -302,7 +322,7 @@ function CoupleCoachStatusRow({ category, coach, onPress }) {
   return (
     <LinkRow
       avatar={linked
-        ? (name ? <Initials name={name} size={40} /> : <GlyphAvatar icon="checkmark" />)
+        ? (name ? <GlyphAvatar text={initialsOf(name)} /> : <GlyphAvatar icon="checkmark" />)
         : <GlyphAvatar icon="add" />}
       title={display}
       sub={`${category} · Couple coach`}
@@ -663,12 +683,12 @@ function SettingRow({ icon, label, value, onPress, danger, accessibilityRole = '
     >
       {icon ? (
         <View style={set.icon}>
-          <Ionicons name={icon} size={19} color={danger ? Dome.danger : Dome.fg1} />
+          {ICONS[icon] || <Ionicons name={icon} size={19} color={danger ? Dome.danger : Dome.fg1} />}
         </View>
       ) : null}
       <Text style={[set.label, danger && set.labelDanger]} numberOfLines={2}>{label}</Text>
       <View style={set.right}>
-        {!!value && <Text style={set.value}>{value}</Text>}
+        {!!value && <Text style={set.value} numberOfLines={1}>{value}</Text>}
         {right || <OpenMark />}
       </View>
     </TouchableOpacity>
@@ -839,6 +859,7 @@ function PartnerModal({
 }
 
 export default function StatsScreen({ navigation, route }) {
+  const domeTop = useDomeTop();
   const { setAvatarUri, setInitials, avatarUri, initials: profileInitials } = useProfile();
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const [isLoading, setIsLoading] = useState(true);
@@ -1533,7 +1554,7 @@ export default function StatsScreen({ navigation, route }) {
   return (
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
       <DomeBackground />
-      <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={[styles.safe, { paddingTop: domeTop }]} edges={['left', 'right']}>
         <Animated.View style={{ flex: 1, opacity: fadeAnim }}>
           {/* Stats: the tab's top bar, whose Links and Settings buttons open the
               other two views (PROFILE { tab }). Links and Settings: a way back. */}
@@ -1743,7 +1764,7 @@ export default function StatsScreen({ navigation, route }) {
                     {account && me?.email ? <Text style={styles.accountSub} numberOfLines={1}>Your account — not your child’s</Text> : null}
                   </View>
                   <Glass radius={20} style={styles.editPill}>
-                    <Ionicons name="pencil-outline" size={15} color={Dome.fg1} />
+                    <LineIcon size={15} strokeWidth={2} d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5zM14.5 6l3 3" />
                     <Text style={styles.editPillTxt}>Edit</Text>
                   </Glass>
                 </TouchableOpacity>
@@ -1802,21 +1823,21 @@ export default function StatsScreen({ navigation, route }) {
                 )}
 
                 <Group inset={74} style={{ marginTop: 12 }}>
-                  <SettingRow icon="musical-notes-outline" label="Dance style" value={user?.dance_style} onPress={openStyleModal} />
+                  <SettingRow icon="style" label="Dance style" value={user?.dance_style} onPress={openStyleModal} />
                   <SettingRow icon="flag-outline" label="Weekly goal" value={`${user?.weekly_goal_minutes ?? 60} min`} onPress={openGoalModal} />
                   <SettingRow icon="business-outline" label="Dance studio" value={user?.studio?.name} onPress={openStudioModal} />
                 </Group>
 
                 <Group inset={74} style={{ marginTop: 12 }}>
                   <SettingRow
-                    icon="notifications-outline"
+                    icon="bell"
                     label="Notifications"
                     value="From your coach, lessons, delivery"
                     onPress={() => navigation.navigate('NotificationSettings', { coachName: myCoach?.name || latinCoach?.name || ballroomCoach?.name || null })}
                   />
                   {!isParent && (
                     <SettingRow
-                      icon="heart-outline"
+                      icon="heart"
                       label="Health data in lessons"
                       value={healthState === 'withdrawn' ? 'Withdrawn' : healthState === 'given' ? 'Given' : 'Not given'}
                       onPress={toggleHealthConsent}
@@ -1890,7 +1911,7 @@ export default function StatsScreen({ navigation, route }) {
                                 <Text style={em.radioSub}>{c.sub}</Text>
                               </View>
                               {on ? (
-                                <View style={em.tickOn}><Ionicons name="checkmark" size={15} color="#000000" /></View>
+                                <View style={em.tickOn}><LineIcon size={13} color="#000000" strokeWidth={3.2} d="M5 12.5l4.5 4.5L19 7.5" /></View>
                               ) : (
                                 <View style={em.tickOff} />
                               )}
@@ -1918,7 +1939,7 @@ export default function StatsScreen({ navigation, route }) {
                             accessibilityLabel="Less"
                             style={less == null && { opacity: 0.35 }}
                           >
-                            <Glass radius={30} style={em.stepBtn}><Ionicons name="remove" size={26} color={Dome.fg1} /></Glass>
+                            <Glass radius={30} style={em.stepBtn}><Text style={em.stepSign}>−</Text></Glass>
                           </TouchableOpacity>
                           <Text style={em.stepNum} allowFontScaling={false} accessibilityLiveRegion="polite">{editGoal}</Text>
                           <TouchableOpacity
@@ -1929,7 +1950,7 @@ export default function StatsScreen({ navigation, route }) {
                             accessibilityLabel="More"
                             style={more == null && { opacity: 0.35 }}
                           >
-                            <Glass radius={30} style={em.stepBtn}><Ionicons name="add" size={26} color={Dome.fg1} /></Glass>
+                            <Glass radius={30} style={em.stepBtn}><Text style={em.stepSign}>+</Text></Glass>
                           </TouchableOpacity>
                         </View>
                         <Text style={em.stepUnit}>minutes a week</Text>
@@ -2171,9 +2192,10 @@ const styles = StyleSheet.create({
   addChildBtn: { marginHorizontal: Dome.side, marginTop: 12 },
   noChildText: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, paddingHorizontal: Dome.textSide, marginBottom: 2 },
 
-  // paddingBottom leaves room for the content's top fade to start below the bar.
-  header: { paddingBottom: EDGE_FADE },
-  backRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: Dome.side, height: 44, marginTop: 4 },
+  // The content starts right under the bar (as in the designs); its top fade
+  // overlaps the bar's last EDGE_FADE points, so the bar sits above it for taps.
+  header: { zIndex: 2 },
+  backRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: Dome.side, height: 44 },
   // Zero-height anchor under the header: the mark hangs in the pulled gap.
   pullLogoAnchor: { height: 0, zIndex: 0 },
   pullLogo: { position: 'absolute', top: 16, left: 0, right: 0, alignItems: 'center' },
@@ -2187,10 +2209,10 @@ const styles = StyleSheet.create({
 
   // ── Tab body — content column inside the per-tab scroll ──
   tabBody: { paddingTop: 4 },
-  pageTitle: { ...DomeText.h1, paddingHorizontal: Dome.textSide, paddingTop: 12 },
+  pageTitle: { ...DomeText.h1, paddingHorizontal: Dome.textSide, paddingTop: 22 },
 
   // ── Settings ▸ account ──
-  account: { flexDirection: 'row', alignItems: 'center', gap: 13, marginTop: 12, marginBottom: 10, marginLeft: Dome.textSide, marginRight: Dome.side, minHeight: 60 },
+  account: { flexDirection: 'row', alignItems: 'center', gap: 13, marginTop: 24, marginBottom: 10, marginLeft: Dome.textSide, marginRight: Dome.side, minHeight: 60 },
   accountPhoto: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
   accountInitials: { fontFamily: Fonts.medium, fontSize: 20, color: Dome.fg1 },
   accountName: { fontFamily: Fonts.medium, fontSize: 23, lineHeight: 27, letterSpacing: -0.3, color: Dome.fg1 },
@@ -2219,9 +2241,10 @@ const styles = StyleSheet.create({
 // ─── Links rows + cards ───────────────────────────────────────────────────────
 const lk = StyleSheet.create({
   group: { marginHorizontal: Dome.side },
+  sec: { alignItems: 'baseline' },
   groupIn: { paddingVertical: 4 },
   line: { height: 1, backgroundColor: Dome.hairline },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 13, paddingLeft: 20, paddingRight: 16, minHeight: 56 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 13, paddingLeft: 20, paddingRight: 16, minHeight: 67 },
   name: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
   nameMuted: { color: Dome.fg1 },
   sub: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2 },
@@ -2334,7 +2357,7 @@ const set = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-    minHeight: 62,
+    minHeight: 65,          // the rendered design row (40pt disc + 11 + 11, plus the line box)
     paddingVertical: 11,
     paddingLeft: 20,
     paddingRight: 16,
@@ -2350,15 +2373,15 @@ const set = StyleSheet.create({
     justifyContent: 'center',
   },
   label: {
-    flexShrink: 1,
+    flexShrink: 0,
+    maxWidth: '72%',
     fontFamily: Fonts.regular,
     fontSize: 16,
     lineHeight: 21,
     color: Dome.fg1,
   },
   labelDanger: { color: Dome.danger, fontFamily: Fonts.medium },
-  // The value takes the remaining width and wraps rather than cutting a long
-  // studio name mid-word.
+  // The value takes the remaining width and ends in an ellipsis, as drawn.
   right: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12 },
   value: {
     flexShrink: 1,
@@ -2393,7 +2416,7 @@ const em = StyleSheet.create({
     textAlign: 'center',
   },
   // A sheet that reads like a page of the designs: a big title, a grey line.
-  h1: { ...DomeText.h1, marginTop: 4 },
+  h1: { ...DomeText.h1, letterSpacing: -0.4, marginTop: 4 },
   lead: { ...DomeText.bodySecondary, fontSize: 16, lineHeight: 23, marginTop: 10 },
 
   field: { marginBottom: 18 },
@@ -2405,7 +2428,7 @@ const em = StyleSheet.create({
   },
 
   // Dance style: radio cards.
-  radios: { gap: 10, marginTop: 22, marginBottom: 22 },
+  radios: { gap: 10, marginTop: 24, marginBottom: 22 },
   radio: { marginHorizontal: -6 },
   radioOn: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)' },
   radioIn: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 16, paddingLeft: 22, paddingRight: 18 },
@@ -2415,10 +2438,11 @@ const em = StyleSheet.create({
   tickOff: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: Dome.muted },
 
   // Weekly goal: − 60 +
-  stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 18, marginTop: 36 },
+  stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 18, marginTop: 44 },
   stepBtn: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center' },
-  stepNum: { minWidth: 120, textAlign: 'center', fontFamily: DomeType.numeric, fontSize: 64, lineHeight: 84, letterSpacing: -3, color: Dome.fg1 },
-  stepUnit: { alignSelf: 'center', marginTop: 10, fontFamily: Fonts.regular, fontSize: 16, color: Dome.link },
+  stepNum: { minWidth: 96, textAlign: 'center', fontFamily: DomeType.numeric, fontSize: 80, lineHeight: 96, letterSpacing: -4, color: Dome.fg1 },
+  stepSign: { fontFamily: DomeType.light, fontSize: 28, color: Dome.fg1 },
+  stepUnit: { alignSelf: 'center', marginTop: 14, fontFamily: Fonts.regular, fontSize: 16, color: Dome.link },
 
   cancelBtn: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
   cancelBtnText: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },

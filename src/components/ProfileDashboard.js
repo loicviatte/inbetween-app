@@ -8,7 +8,7 @@
 // practice_logs query, so no two cards can disagree.
 import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import Svg, { Circle, Defs, Line, LinearGradient, Path, Polyline, Rect, Stop, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, Defs, FeGaussianBlur, Filter, Line, LinearGradient, Path, Polyline, Stop, Text as SvgText } from 'react-native-svg';
 import { Fonts } from '../theme';
 import { Dome, DomeType, DomeText } from '../theme/dome';
 import { DomeCard, Glass, Segmented } from './dome';
@@ -58,7 +58,7 @@ function Chevron({ color = Dome.fg2 }) {
 // A section title with the round open mark (or a count) on the right.
 function Head({ title, onOpen, openLabel, side }) {
   return (
-    <View style={s.head}>
+    <View style={[s.head, !onOpen && { alignItems: 'baseline' }]}>
       <Text style={[DomeText.h2, s.headTitle]} numberOfLines={2}>{title}</Text>
       {onOpen ? (
         <TouchableOpacity
@@ -173,6 +173,9 @@ function TrendHero({ trend, onOpen }) {
                   <Stop offset="0.5" stopColor={Dome.gold} stopOpacity="0.7" />
                   <Stop offset="1" stopColor={Dome.goldSoft} stopOpacity="1" />
                 </LinearGradient>
+                <Filter id="trendBlur" filterUnits="userSpaceOnUse" x="-30" y="-30" width={w + 60} height={H + 88}>
+                  <FeGaussianBlur stdDeviation="5" />
+                </Filter>
               </Defs>
 
               {[top, top / 2, 0].map((v) => (
@@ -184,9 +187,9 @@ function TrendHero({ trend, onOpen }) {
                 </React.Fragment>
               ))}
 
-              {/* a soft glow under the line, then the line */}
-              <Polyline points={pts} fill="none" stroke="url(#trendLine)" strokeWidth={8} strokeLinejoin="round" strokeLinecap="round" opacity={0.18} />
-              <Polyline points={pts} fill="none" stroke="url(#trendLine)" strokeWidth={2.2} strokeLinejoin="round" strokeLinecap="round" />
+              {/* a soft glow under the line (10px stroke, 5px blur, 40%), then the line */}
+              <Polyline points={pts} fill="none" stroke="url(#trendLine)" strokeWidth={10} strokeLinejoin="miter" filter="url(#trendBlur)" opacity={0.4} />
+              <Polyline points={pts} fill="none" stroke="url(#trendLine)" strokeWidth={2.2} strokeLinejoin="miter" strokeLinecap="round" />
 
               {/* the picked week */}
               <Line x1={x(sel)} y1={PAD_T} x2={x(sel)} y2={H} stroke="rgba(255,255,255,0.45)" strokeWidth={1} strokeDasharray="2 4" />
@@ -237,10 +240,8 @@ function EmptyHero({ onOpen }) {
         <OpenMark />
       </TouchableOpacity>
       <Glass radius={38} style={s.emptyIcon}>
-        <Svg width={30} height={30} viewBox="0 0 24 24" fill={Dome.fg1}>
-          <Rect x="3.5" y="12" width="4.5" height="8.5" rx="1.6" />
-          <Rect x="9.75" y="4" width="4.5" height="16.5" rx="1.6" />
-          <Rect x="16" y="8.5" width="4.5" height="12" rx="1.6" />
+        <Svg width={30} height={30} viewBox="0 0 24 24" fill="none">
+          <Path d="M5 19V11M12 19V5M19 19v-6" stroke={Dome.fg1} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
         </Svg>
       </Glass>
       <Text style={s.emptyTitle}>Nothing to count yet</Text>
@@ -391,7 +392,6 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
               >
                 <View style={s.fText}>
                   <Text style={s.fName} numberOfLines={2}>{f.name}</Text>
-                  <Text style={s.fMeta}>{f.tier === 'critical' ? 'Critical focus' : 'Important focus'}</Text>
                 </View>
                 <FocusProgress done={f.done ?? 0} target={f.target ?? 0} />
                 <Chevron />
@@ -429,7 +429,7 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
           </Text>
           <Meter percent={momentum.score ?? 0} style={s.tMeter} />
           <View style={s.tFoot}>
-            <Text style={s.tFootMain} numberOfLines={2}>{momentum.band || 'Not enough practice yet'}</Text>
+            <Text style={s.tFootMain} numberOfLines={1}>{momentum.band || 'Not enough practice yet'}</Text>
             {momentum.score !== null ? (
               <Text style={s.tFootSub} numberOfLines={1}>{momentum.acutePerWeek} days/week now</Text>
             ) : null}
@@ -456,7 +456,7 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
             ))}
           </View>
           <View style={s.tFoot}>
-            <Text style={s.tFootSub} numberOfLines={2}>{weeksTrained} of the last {trendWeeks} weeks</Text>
+            <Text style={s.tFootSubS} numberOfLines={1}>{weeksTrained} of the last {trendWeeks} weeks</Text>
           </View>
         </DomeCard>
       </View>
@@ -558,7 +558,7 @@ const s = StyleSheet.create({
   heroTop: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 },
   heroLeft: { flexShrink: 1, alignItems: 'flex-start' },
   heroNumRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-  heroNum: { fontFamily: DomeType.numeric, fontSize: 60, lineHeight: 64, letterSpacing: -2.5, color: Dome.fg1 },
+  heroNum: { fontFamily: DomeType.numeric, fontSize: 60, lineHeight: 80, marginVertical: -12, letterSpacing: -2.5, color: Dome.fg1 },
   heroUnit: { fontFamily: Fonts.regular, fontSize: 22, color: Dome.link },
   heroWeek: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.gold, marginTop: 4, marginLeft: 4 },
   heroRight: { alignItems: 'flex-end', gap: 2 },
@@ -581,9 +581,8 @@ const s = StyleSheet.create({
   frow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingLeft: 20, paddingRight: 14, minHeight: 44 },
   fText: { flex: 1, minWidth: 0 },
   fName: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
-  fMeta: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 17, color: Dome.fg2, marginTop: 2 },
   fProg: { alignItems: 'flex-end', gap: 7 },
-  fCount: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
+  fCount: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 20.6, color: Dome.fg1 },
   fSegs: { flexDirection: 'row', gap: 3, width: 54 },
   fSeg: { flex: 1, height: 6, borderRadius: 3, backgroundColor: Dome.muted },
   fSegOn: { backgroundColor: Dome.fg1 },
@@ -602,6 +601,7 @@ const s = StyleSheet.create({
   tFoot: { marginTop: 'auto' },
   tFootMain: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg1 },
   tFootSub: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  tFootSubS: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
   sq: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 },
   sqCell: { width: 10, height: 10, borderRadius: 5, borderWidth: 1.5, borderColor: Dome.muted },
   sqOn: { backgroundColor: Dome.fg1, borderColor: Dome.fg1 },
@@ -612,7 +612,7 @@ const s = StyleSheet.create({
   dn: { width: 92, fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
   dt: { flex: 1, height: 6, borderRadius: 3, backgroundColor: TRACK, overflow: 'hidden' },
   dtFill: { height: '100%', borderRadius: 3, backgroundColor: Dome.fg1 },
-  dv: { width: 26, textAlign: 'right', fontFamily: Fonts.medium, fontSize: 15, color: Dome.fg1 },
+  dv: { width: 24, textAlign: 'right', fontFamily: Fonts.medium, fontSize: 15, color: Dome.fg1 },
   dMuted: { color: Dome.fg3 },
   whereFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 8 },
   whereRead: { flex: 1, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },

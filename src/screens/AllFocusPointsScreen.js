@@ -13,10 +13,9 @@ import {
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
-import MaskedView from '@react-native-masked-view/masked-view';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Fonts } from '../theme';
 import { Dome, DomeText, DomeType } from '../theme/dome';
@@ -25,10 +24,8 @@ import {
   DomeCard,
   Glass,
   BackPill,
-  GoldButton,
   GhostButton,
-  Segmented,
-  SectionHead,
+  useDomeTop,
 } from '../components/dome';
 import { PlayIcon, ReplayIcon, ArrowUpRight, Caret } from '../components/dome/icons';
 import {
@@ -46,7 +43,6 @@ import { dayLabel } from '../utils/dates';
 import { categoryFromDances } from '../utils/danceCategory';
 
 const SIDE = Dome.side;
-const EDGE_FADE = 14;
 const BONE = 'rgba(255,255,255,0.08)';
 const CACHE_KEY = '@cache_all_focus_v2:'; // suffixed by dance category ('all' | 'latin' | 'ballroom')
 
@@ -88,6 +84,60 @@ function progressOf(item) {
   const target = Number.isFinite(item._target) && item._target > 0 ? item._target : 0;
   const done = target ? Math.min(item._done || 0, target) : 0;
   return { target, done, complete: target > 0 && done >= target };
+}
+
+// The card's gold action, at DA-AllFocus's own padding (0 22 0 18) — the kit's
+// GoldButton pads 19/24.
+function GoldPill({ label, icon, onPress, disabled, accessibilityLabel }) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      disabled={disabled}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || label}
+      style={[c.goldWrap, disabled && { opacity: 0.45 }]}
+    >
+      <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={c.gold}>
+        <View pointerEvents="none" style={c.goldRim} />
+        {icon}
+        <Text style={c.goldT} numberOfLines={1}>{label}</Text>
+      </LinearGradient>
+    </TouchableOpacity>
+  );
+}
+
+// The Solo | Couple | Group tabs: a glass pill that hugs its tabs, the selected
+// one white (DA-AllFocus).
+function Tabs({ options, value, onChange }) {
+  return (
+    <Glass radius={24} style={s.seg} accessibilityRole="tablist">
+      {options.map((o) => {
+        const on = o.key === value;
+        return (
+          <TouchableOpacity
+            key={o.key}
+            onPress={() => onChange(o.key)}
+            activeOpacity={0.75}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            style={[s.segItem, on && s.segOn]}
+          >
+            <Text style={[s.segT, on && s.segTOn]} numberOfLines={1}>{o.label}</Text>
+          </TouchableOpacity>
+        );
+      })}
+    </Glass>
+  );
+}
+
+function Head({ title, count }) {
+  return (
+    <View style={s.head}>
+      <Text style={s.headT} numberOfLines={1}>{title}</Text>
+      <Text style={s.headN}>{count}</Text>
+    </View>
+  );
 }
 
 // An active focus point: a warm card while it still asks for drills, a cool
@@ -135,10 +185,11 @@ function FocusCard({ item, kind, live, busy, disabled, onPractice }) {
             icon={busy ? spinner : <ReplayIcon />}
             onPress={() => onPractice(item)}
             disabled={disabled}
+            style={c.ghost}
             accessibilityLabel={`${label} ${item.name}`}
           />
         ) : (
-          <GoldButton
+          <GoldPill
             label={label}
             icon={busy ? spinner : <PlayIcon />}
             onPress={() => onPractice(item)}
@@ -192,6 +243,7 @@ function FeedSkeleton() {
 
 export default function AllFocusPointsScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
+  const top = useDomeTop();
   // Open on the same Latin/Ballroom style the user is viewing in Train. Train
   // passes its active `category` ('latin' | 'ballroom' | null) as a route param;
   // null (single-style or no filter) maps to 'all'.
@@ -377,102 +429,101 @@ export default function AllFocusPointsScreen({ navigation, route }) {
   const left = list.filter((item) => !progressOf(item).complete).length;
   const hasPast = activeTab !== 'couple';
 
+  const topBar = (
+    <View style={s.top}>
+      <BackPill label="Train" onPress={() => navigation.goBack()} />
+      {showDanceFilter && (
+        <TouchableOpacity
+          ref={styleBtnRef}
+          onPress={openStyles}
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel={`Style: ${styleLabel}. Change style`}
+        >
+          <Glass style={s.style}>
+            <Text style={s.styleT} numberOfLines={1}>{styleLabel}</Text>
+            <Caret />
+          </Glass>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+
   return (
     <View style={s.page}>
       <DomeBackground />
-      <SafeAreaView style={s.flex} edges={['top', 'left', 'right']}>
-        <View style={s.top}>
-          <BackPill label="Train" onPress={() => navigation.goBack()} />
-          {showDanceFilter && (
-            <TouchableOpacity
-              ref={styleBtnRef}
-              onPress={openStyles}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              accessibilityLabel={`Style: ${styleLabel}. Change style`}
-            >
-              <Glass style={s.style}>
-                <Text style={s.styleT} numberOfLines={1}>{styleLabel}</Text>
-                <Caret />
-              </Glass>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {loading ? (
+      {loading ? (
+        <View style={[s.flex, { paddingTop: top }]}>
+          {topBar}
           <FeedSkeleton />
-        ) : (
-          <MaskedView
-            style={s.flex}
-            maskElement={
-              <View style={s.flex}>
-                <LinearGradient colors={['transparent', '#000']} style={{ height: EDGE_FADE }} />
-                <View style={s.maskFill} />
-                <LinearGradient colors={['#000', 'rgba(0,0,0,0.5)', 'transparent']} locations={[0, 0.55, 1]} style={{ height: 34 }} />
-              </View>
-            }
+        </View>
+      ) : (
+        <ScrollView
+          ref={scrollRef}
+          style={s.flex}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingTop: top, paddingBottom: Math.max(124, insets.bottom + 30) }}
+        >
+          {topBar}
+          <View
+            style={s.hero}
+            accessible
+            accessibilityLabel={`${left} focus points left to train, ${list.length} active${hasPast ? `, ${pastList.length} past` : ''}`}
           >
-            <ScrollView
-              ref={scrollRef}
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: insets.bottom + 30 }}
-            >
-              <View
-                style={s.hero}
-                accessible
-                accessibilityLabel={`${left} focus points left to train, ${list.length} active${hasPast ? `, ${pastList.length} past` : ''}`}
-              >
-                <View>
-                  <Text style={s.heroN}>{left}</Text>
-                  <Text style={s.heroL}>left to train</Text>
-                </View>
-                <View style={s.tally}>
-                  <View style={s.tallyRow}>
-                    <Text style={s.tallyN}>{list.length}</Text>
-                    <Text style={s.tallyL}>active</Text>
-                  </View>
-                  {hasPast && (
-                    <>
-                      <View style={s.tallyLine} />
-                      <View style={s.tallyRow}>
-                        <Text style={s.tallyN}>{pastLoading ? '–' : pastList.length}</Text>
-                        <Text style={s.tallyL}>past</Text>
-                      </View>
-                    </>
-                  )}
-                </View>
+            <View>
+              <Text style={s.heroN}>{left}</Text>
+              <Text style={s.heroL}>left to train</Text>
+            </View>
+            <View style={s.tally}>
+              <View style={s.tallyRow}>
+                <Text style={s.tallyN}>{list.length}</Text>
+                <Text style={s.tallyL}>active</Text>
               </View>
-
-              <Segmented
-                options={tabs}
-                value={activeTab}
-                onChange={setTab}
-                style={s.tabs}
-              />
-
-              <SectionHead title="Active" count={list.length} style={s.head} />
-              {list.length ? (
-                <View style={s.cards}>
-                  {list.map((item) => <FocusCard key={item.id} {...rowProps(item)} />)}
-                </View>
-              ) : (
-                <Text style={s.none}>{EMPTY[activeTab]}</Text>
+              {hasPast && (
+                <>
+                  <View style={s.tallyLine} />
+                  <View style={s.tallyRow}>
+                    <Text style={s.tallyN}>{pastLoading ? '–' : pastList.length}</Text>
+                    <Text style={s.tallyL}>past</Text>
+                  </View>
+                </>
               )}
+            </View>
+          </View>
 
-              {pastList.length > 0 && (
-                <View onLayout={(e) => setPastAt(e.nativeEvent.layout.y)}>
-                  <SectionHead title="Past" count={pastList.length} style={s.head} />
-                </View>
-              )}
-              {pastList.length > 0 && (
-                <DomeCard tone="cool" style={s.pastCard} contentStyle={s.pastInner}>
-                  {pastList.map((item, i) => <PastRow key={item.id} {...rowProps(item)} first={i === 0} />)}
-                </DomeCard>
-              )}
-            </ScrollView>
-          </MaskedView>
-        )}
-      </SafeAreaView>
+          <View style={s.tabsRow}>
+            <Tabs options={tabs} value={activeTab} onChange={setTab} />
+          </View>
+
+          <Head title="Active" count={list.length} />
+          {list.length ? (
+            <View style={s.cards}>
+              {list.map((item) => <FocusCard key={item.id} {...rowProps(item)} />)}
+            </View>
+          ) : (
+            <Text style={s.none}>{EMPTY[activeTab]}</Text>
+          )}
+
+          {pastList.length > 0 && (
+            <View onLayout={(e) => setPastAt(e.nativeEvent.layout.y)}>
+              <Head title="Past" count={pastList.length} />
+            </View>
+          )}
+          {pastList.length > 0 && (
+            <DomeCard tone="cool" style={s.pastCard} contentStyle={s.pastInner}>
+              {pastList.map((item, i) => <PastRow key={item.id} {...rowProps(item)} first={i === 0} />)}
+            </DomeCard>
+          )}
+        </ScrollView>
+      )}
+
+      {/* The page fades into the ground under the home indicator (DA-AllFocus). */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.9)', Dome.bg]}
+        locations={[0, 0.7, 1]}
+        style={s.bottomFade}
+      />
 
       <StyleMenu
         at={styleMenu}
@@ -488,7 +539,8 @@ export default function AllFocusPointsScreen({ navigation, route }) {
 // ─── Cards ────────────────────────────────────────────────────────────────────
 const c = StyleSheet.create({
   card: { marginHorizontal: SIDE },
-  inner: { paddingTop: 20, paddingBottom: 18, paddingLeft: 22, paddingRight: 18 },
+  // +1 on every side: the design's 1px card border sits outside its padding.
+  inner: { paddingTop: 21, paddingBottom: 19, paddingLeft: 23, paddingRight: 19 },
   meta: DomeText.meta,
   name: { ...DomeText.cardTitle, marginTop: 4 },
   cue: { ...DomeText.bodySecondary, marginTop: 6, paddingRight: 6 },
@@ -501,6 +553,15 @@ const c = StyleSheet.create({
   count: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.link, fontVariant: ['tabular-nums'] },
   countDone: { color: Dome.fg2 },
   spin: { width: 14, height: 14, transform: [{ scale: 0.7 }] },
+
+  goldWrap: {
+    height: 48, borderRadius: 24, flexShrink: 0,
+    shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 1, shadowOffset: { width: 0, height: 1 },
+  },
+  gold: { height: 48, borderRadius: 24, paddingLeft: 18, paddingRight: 22, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  goldRim: { ...StyleSheet.absoluteFillObject, borderRadius: 24, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.5)' },
+  goldT: { fontFamily: Fonts.semiBold, fontSize: 16, color: Dome.onGold },
+  ghost: { paddingLeft: 17, paddingRight: 20, borderColor: 'rgba(255,255,255,0.42)', flexShrink: 0 },
 
   rowLine: { height: 1, marginLeft: 22, backgroundColor: Dome.hairline },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 44, paddingVertical: 14, paddingLeft: 22, paddingRight: 16 },
@@ -520,7 +581,7 @@ const s = StyleSheet.create({
   flex: { flex: 1 },
 
   top: {
-    height: 44, marginTop: 4, paddingHorizontal: SIDE,
+    height: 44, paddingHorizontal: SIDE,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
   },
   style: { height: 44, paddingLeft: 16, paddingRight: 14, flexDirection: 'row', alignItems: 'center', gap: 7 },
@@ -530,23 +591,34 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16,
     paddingTop: 30, paddingBottom: 6, paddingLeft: Dome.textSide, paddingRight: 24,
   },
-  heroN: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 92, letterSpacing: -4, color: Dome.fg1 },
+  heroN: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 100, marginTop: -4, marginBottom: -20, letterSpacing: -4, color: Dome.fg1 },
   heroL: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2, marginTop: 4, marginLeft: 5 },
-  tally: { gap: 10, paddingBottom: 2 },
+  tally: { gap: 10, paddingBottom: 0 },
   tallyRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'flex-end', gap: 8 },
   tallyN: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: Dome.fg1, fontVariant: ['tabular-nums'] },
   tallyL: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
   tallyLine: { height: 1, backgroundColor: 'rgba(255,255,255,0.16)' },
 
-  tabs: { marginTop: 24, marginHorizontal: SIDE },
-  head: { paddingTop: 26, paddingBottom: 10, paddingHorizontal: Dome.textSide },
+  tabsRow: { flexDirection: 'row', paddingTop: 24, paddingHorizontal: SIDE },
+  seg: { height: 48, paddingHorizontal: 5, flexDirection: 'row', alignItems: 'center', gap: 2 },
+  segItem: { height: 38, borderRadius: 19, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
+  segOn: { backgroundColor: '#FFFFFF', paddingHorizontal: 20 },
+  segT: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  segTOn: { fontFamily: Fonts.semiBold, color: '#000000' },
+
+  head: {
+    flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between',
+    paddingTop: 26, paddingBottom: 10, paddingHorizontal: Dome.textSide,
+  },
+  headT: { fontFamily: Fonts.medium, fontSize: 17, color: Dome.fg1 },
+  headN: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
   cards: { gap: 10 },
   none: { ...DomeText.bodySecondary, marginHorizontal: Dome.textSide },
 
   pastCard: { marginHorizontal: SIDE },
-  pastInner: { paddingVertical: 5 },
+  pastInner: { paddingVertical: 6, paddingHorizontal: 1 },
 
-  maskFill: { flex: 1, backgroundColor: '#000' },
+  bottomFade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 120 },
 
   skel: { paddingHorizontal: SIDE, paddingTop: 30 },
   skelMk: { marginBottom: 14, marginLeft: 6, backgroundColor: BONE },

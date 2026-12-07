@@ -142,7 +142,7 @@ export default function StudentAppNavigator() {
         <Stack.Screen
           name="AttendanceConfirm"
           getComponent={() => require('../screens/AttendanceConfirmScreen').default}
-          options={{ animation: 'slide_from_bottom', presentation: 'modal' }}
+          options={{ animation: 'slide_from_bottom', presentation: 'fullScreenModal' }}
         />
       </Stack.Navigator>
     </ProfileProvider>

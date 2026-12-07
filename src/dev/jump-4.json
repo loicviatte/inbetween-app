@@ -1,1 +1,1 @@
-{ "route": "TRAIN", "params": null, "n": 10 }
+{ "route": "PROFILE", "params": {"tab":"stats"}, "n": 43 }

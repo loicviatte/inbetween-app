@@ -6,11 +6,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 import { useFocusEffect } from '@react-navigation/native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Fonts } from '../theme';
 import { Dome, DomeType, DomeText } from '../theme/dome';
-import { DomeBackground, DomeCard, BackPill, GoldButton, GhostButton, SectionHead, Initials } from '../components/dome';
+import { DomeBackground, DomeCard, Glass, GoldButton, GhostButton, SectionHead, useDomeTop } from '../components/dome';
+import { ArrowUpRight } from '../components/dome/icons';
 import { getChildQuestions, getUser, getQuestionFocus } from '../storage/storage';
 import { openFocusSession } from '../utils/openFocusSession';
 import { markQuestionsSeen } from '../storage/questionsSeen';
@@ -25,6 +27,25 @@ const BONE = { backgroundColor: 'rgba(255,255,255,0.08)' };
 function splitFocus(message) {
   const m = /\s*\[Focus:\s*([^\]]+)\]\s*$/i.exec(message || '');
   return m ? { text: message.slice(0, m.index).trim(), focus: m[1].trim() } : { text: (message || '').trim(), focus: null };
+}
+
+// The back chevron drawn in DO-ChildQuestions.
+function ChevronBack() {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={Dome.fg1} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M15 5l-7 7 7 7" />
+    </Svg>
+  );
+}
+
+// The coach's 32pt avatar on the answer (DX-Answer: 11pt initials, 0.14 rim).
+function CoachAvatar({ name }) {
+  const txt = (name || '').split(' ').filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '·';
+  return (
+    <View style={s.avatar}>
+      <Text style={s.avatarT} allowFontScaling={false}>{txt}</Text>
+    </View>
+  );
 }
 
 const firstName = (name) => (name || '').trim().split(/\s+/)[0] || '';
@@ -48,7 +69,7 @@ function Row({ q, first, onPress }) {
     <>
       {!first && <View style={s.rowSep} />}
       <Pressable
-        style={({ pressed }) => [s.row, pressed && { backgroundColor: 'rgba(255,255,255,0.04)' }]}
+        style={({ pressed }) => [s.row, !answered && s.rowWaiting, pressed && { backgroundColor: 'rgba(255,255,255,0.04)' }]}
         onPress={onPress}
         accessibilityRole="button"
         accessibilityLabel={`${text}. ${answered ? 'Answered' : outcome === 'closed' ? 'Closed' : 'Waiting for an answer'}`}
@@ -59,7 +80,7 @@ function Row({ q, first, onPress }) {
         </View>
         {answered ? (
           <View style={s.replied}>
-            <Ionicons name="chatbubble-ellipses-outline" size={15} color={Dome.fg1} />
+            <ArrowUpRight size={12} />
           </View>
         ) : (
           <View style={s.statePill}>
@@ -68,6 +89,17 @@ function Row({ q, first, onPress }) {
         )}
       </Pressable>
     </>
+  );
+}
+
+function TouchableBack({ label, onPress }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`Back to ${label}`} style={({ pressed }) => pressed && { opacity: 0.75 }}>
+      <Glass style={s.backPill}>
+        <ChevronBack />
+        <Text style={s.backTxt} numberOfLines={1}>{label}</Text>
+      </Glass>
+    </Pressable>
   );
 }
 
@@ -87,7 +119,7 @@ function Thread({ q, asker }) {
       {outcome === 'written' && (
         <DomeCard tone="warm" style={s.answerCard} contentStyle={s.answerIn}>
           <View style={s.answerWho}>
-            <Initials name={q.coach?.name || coach} size={32} />
+            <CoachAvatar name={q.coach?.name || coach} />
             <Text style={s.answerWhoT} numberOfLines={1}>{coach}{q.replied_at ? ` · ${dayLabel(q.replied_at)}` : ''}</Text>
           </View>
           <Text style={s.answerT}>{q.reply}</Text>
@@ -119,6 +151,7 @@ function Thread({ q, asker }) {
 
 export default function ChildQuestionsScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
+  const top = useDomeTop();
   const isParent = useIsParentAccount();
   const openId = route?.params?.openId ?? null;
   // Where Back goes: Train's header, or the Notifications list (a coach's reply).
@@ -189,9 +222,9 @@ export default function ChildQuestionsScreen({ navigation, route }) {
   return (
     <View style={s.page}>
       <DomeBackground />
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={{ flex: 1, paddingTop: top }} edges={['left', 'right']}>
         <View style={s.top}>
-          <BackPill label={backLabel} onPress={() => navigation.goBack()} />
+          <TouchableBack label={backLabel} onPress={() => navigation.goBack()} />
         </View>
 
         {questions === null ? (
@@ -306,7 +339,9 @@ export default function ChildQuestionsScreen({ navigation, route }) {
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: Dome.bg },
-  top: { flexDirection: 'row', alignItems: 'center', paddingTop: 6, paddingHorizontal: Dome.side, height: 50 },
+  top: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: Dome.side, height: 44 },
+  backPill: { height: 44, paddingLeft: 10, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  backTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
 
   list: { paddingTop: 0 },
   hero: {
@@ -319,7 +354,7 @@ const s = StyleSheet.create({
     paddingRight: 24,
     paddingBottom: 6,
   },
-  heroN: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 90, letterSpacing: -4, color: Dome.fg1 },
+  heroN: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 96, marginBottom: -20, letterSpacing: -4, color: Dome.fg1 },
   heroL: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2, marginTop: 4, marginLeft: 5 },
   heroSide: { gap: 10, paddingBottom: 2, minWidth: 110 },
   heroStat: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'flex-end', gap: 8 },
@@ -328,10 +363,12 @@ const s = StyleSheet.create({
   heroLine: { height: 1, backgroundColor: 'rgba(255,255,255,0.16)' },
   who: { ...DomeText.meta, paddingHorizontal: Dome.textSide + 5, paddingTop: 10 },
 
-  sectionHead: { paddingTop: 26 },
+  // The design's h2 is 17px at line-height normal (21.4) against the kit's 22.
+  sectionHead: { paddingTop: 26, paddingBottom: 9.4 },
   card: { marginHorizontal: Dome.side },
-  cardIn: { paddingVertical: 4 },
+  cardIn: { paddingVertical: 5 }, // 4pt + the card's 1pt rim (a CSS border adds to the box)
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingLeft: 22, paddingRight: 16, minHeight: 56 },
+  rowWaiting: { paddingRight: 18 },
   rowSep: { height: 1, marginLeft: 22, backgroundColor: Dome.hairline },
   body: { flex: 1, minWidth: 0, gap: 3 },
   q: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
@@ -367,8 +404,10 @@ const s = StyleSheet.create({
   sheetEyebrow: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.link, paddingHorizontal: 6 },
   sheetMeta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2, paddingHorizontal: 6 },
   sheetTitle: { fontFamily: Fonts.medium, fontSize: 24, lineHeight: 30, letterSpacing: -0.2, color: Dome.fg1, marginTop: 8, paddingHorizontal: 6 },
-  answerCard: { marginTop: 22 },
-  answerIn: { paddingTop: 18, paddingBottom: 20, paddingLeft: 22, paddingRight: 20 },
+  answerCard: { marginTop: 24 },
+  answerIn: { paddingTop: 19, paddingBottom: 19, paddingLeft: 23, paddingRight: 21 }, // + the 1pt rim
+  avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: Dome.avatar, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
+  avatarT: { fontFamily: Fonts.medium, fontSize: 11, color: Dome.fg1 },
   answerWho: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   answerWhoT: { flexShrink: 1, fontFamily: Fonts.regular, fontSize: 14, color: Dome.link },
   answerT: { ...DomeText.body, marginTop: 12 },

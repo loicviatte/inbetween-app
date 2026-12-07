@@ -9,7 +9,26 @@ import { Fonts } from '../theme';
 import { getUser, saveUserPreferences } from '../storage/storage';
 import { supabase } from '../services/supabase/client';
 import { Dome } from '../theme/dome';
-import { DomeBackground, DomeCard, BackPill, SectionHead } from '../components/dome';
+import Svg, { Path } from 'react-native-svg';
+import { DomeBackground, DomeCard, Glass, SectionHead, useDomeTop } from '../components/dome';
+import { ArrowUpRight } from '../components/dome/icons';
+
+// Drawn in DN-NotifSettings.
+function ChevronBack() {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={Dome.fg1} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M15 5l-7 7 7 7" />
+    </Svg>
+  );
+}
+function PauseIcon({ color }) {
+  return (
+    <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round">
+      <Path d="M9 6v12M15 6v12" />
+    </Svg>
+  );
+}
+const G165 = { start: { x: 0.37, y: 0 }, end: { x: 0.63, y: 1 } };
 
 // ─── Notification settings (docs/design/notifications.html) ───────────────────
 // One switch per notification the app really sends a dancer, under the
@@ -163,16 +182,24 @@ function DomeToggle({ value, disabled }) {
     >
       <Animated.View
         style={[dsw.knob, {
-          backgroundColor: t.interpolate({ inputRange: [0, 1], outputRange: [Dome.muted, '#1B1E26'] }),
+          backgroundColor: Dome.muted,
+          shadowOpacity: t.interpolate({ inputRange: [0, 1], outputRange: [0, 0.5] }),
           transform: [{ translateX: t.interpolate({ inputRange: [0, 1], outputRange: [0, 20] }) }],
         }]}
-      />
+      >
+        {/* On: the dark glass knob (165deg #2a2e39 → #14171d). */}
+        <Animated.View style={[StyleSheet.absoluteFill, { borderRadius: 13, overflow: 'hidden', opacity: t }]}>
+          <LinearGradient colors={['#2A2E39', Dome.glassBottom]} {...G165} style={StyleSheet.absoluteFill} />
+        </Animated.View>
+      </Animated.View>
     </Animated.View>
   );
 }
 
 // The whole row is the switch: a bigger target, read as one control.
-function DomeSwitchRow({ title, sub, value, onChange, disabled, first }) {
+// The design shows a row's title alone (Push keeps its "On this phone"); the
+// explanation is still read out as the accessibility hint.
+function DomeSwitchRow({ title, sub, value, onChange, disabled, first, showSub = false }) {
   return (
     <>
       {!first ? <View style={dst.sep} /> : null}
@@ -187,7 +214,7 @@ function DomeSwitchRow({ title, sub, value, onChange, disabled, first }) {
       >
         <View style={dst.rowText}>
           <Text style={dst.rowTitle}>{title}</Text>
-          {sub ? <Text style={dst.rowSub} numberOfLines={2}>{sub}</Text> : null}
+          {sub && showSub ? <Text style={dst.rowSub} numberOfLines={1}>{sub}</Text> : null}
         </View>
         <DomeToggle value={value} disabled={disabled} />
       </TouchableOpacity>
@@ -213,7 +240,7 @@ function DomeValueRow({ title, sub, value, onPress, first }) {
         <View style={dst.valueWrap}>
           <Text style={dst.value} numberOfLines={1}>{value}</Text>
           <View style={dst.chev}>
-            <Ionicons name="chevron-forward" size={14} color={Dome.fg1} />
+            <ArrowUpRight size={12} />
           </View>
         </View>
       </TouchableOpacity>
@@ -232,6 +259,7 @@ function pausedLabel(iso) {
 
 export default function NotificationSettingsScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
+  const domeTop = useDomeTop();
   const [prefs, setPrefs] = useState(DEFAULT_PREFS);
   const [lessonReady, setLessonReady] = useState(true);
   const [coachName, setCoachName] = useState(route?.params?.coachName || null);
@@ -324,13 +352,23 @@ export default function NotificationSettingsScreen({ navigation, route }) {
     return (
       <View style={{ flex: 1, backgroundColor: Dome.bg }}>
         <DomeBackground />
-        <SafeAreaView style={{ flex: 1 }} edges={['top', 'left', 'right']}>
+        <SafeAreaView style={{ flex: 1, paddingTop: domeTop }} edges={['left', 'right']}>
           <View style={dst.topBar}>
-            <BackPill label={from === 'Notifications' ? 'Notifications' : 'Back'} onPress={() => navigation.goBack()} />
+            <TouchableOpacity
+              onPress={() => navigation.goBack()}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel={`Back to ${from === 'Notifications' ? 'Notifications' : 'the previous screen'}`}
+            >
+              <Glass style={dst.backPill}>
+                <ChevronBack />
+                <Text style={dst.backTxt}>{from === 'Notifications' ? 'Notifications' : 'Back'}</Text>
+              </Glass>
+            </TouchableOpacity>
           </View>
 
           <ScrollView
-            contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 12) + 40 }}
+            contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 26, 60) }}
             showsVerticalScrollIndicator={false}
           >
             <View style={dst.head}>
@@ -340,7 +378,7 @@ export default function NotificationSettingsScreen({ navigation, route }) {
 
             {/* Delivery first: how anything reaches the phone. */}
             <DomeCard tone="warm" style={[dst.card, { marginTop: 22 }]} contentStyle={dst.cardContent}>
-              <DomeSwitchRow first title="Push" sub="On this phone"
+              <DomeSwitchRow first showSub title="Push" sub="On this phone"
                 value={prefs.push === 'on'} onChange={(v) => setPref('push', v ? 'on' : 'off')} />
               {isChild ? (
                 <DomeValueRow title="Quiet hours" sub="At least 21:00 – 7:00 under 18"
@@ -388,7 +426,7 @@ export default function NotificationSettingsScreen({ navigation, route }) {
               activeOpacity={0.8}
               accessibilityRole="button"
             >
-              <Ionicons name="notifications-off-outline" size={18} color={paused ? '#000000' : Dome.fg1} />
+              <PauseIcon color={paused ? '#000000' : Dome.fg1} />
               <Text style={[dst.muteTxt, paused && { color: '#000000' }]}>
                 {paused ? pausedLabel(prefs.paused_until) : 'Pause all for 24 hours'}
               </Text>
@@ -543,13 +581,16 @@ const dsw = StyleSheet.create({
 });
 
 const dst = StyleSheet.create({
-  topBar: { height: 44, marginTop: 4, paddingHorizontal: Dome.side, flexDirection: 'row', alignItems: 'center' },
+  topBar: { height: 44, paddingHorizontal: Dome.side, flexDirection: 'row', alignItems: 'center' },
+  backPill: { height: 44, paddingLeft: 10, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  backTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
   head: { paddingTop: 26, paddingHorizontal: Dome.textSide },
   h1: { fontFamily: Fonts.medium, fontSize: 29, lineHeight: 34, letterSpacing: -0.3, color: Dome.fg1 },
   lead: { marginTop: 8, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2 },
-  section: { paddingTop: 26, paddingBottom: 10, alignItems: 'baseline' },
+  // The design's h2 is 17px at line-height normal (21.4) against the kit's 22.
+  section: { paddingTop: 26, paddingBottom: 9.4, alignItems: 'baseline' },
   card: { marginHorizontal: Dome.side },
-  cardContent: { paddingVertical: 3 },
+  cardContent: { paddingVertical: 4 }, // 3pt + the card's 1pt rim (CSS border adds to the box)
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 14, minHeight: 58, paddingVertical: 13, paddingLeft: 22, paddingRight: 18 },
   sep: { height: 1, marginLeft: 22, backgroundColor: Dome.hairline },
   rowText: { flex: 1, minWidth: 0, gap: 2 },

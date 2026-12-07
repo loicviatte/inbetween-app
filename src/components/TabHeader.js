@@ -12,7 +12,7 @@ import { locallyRespondedAttendance } from '../storage/attendanceState';
 import { supabase } from '../services/supabase/client';
 import AccountSheet from './AccountSheet';
 import { useChildPhoneNudge, ChildPhoneBanner, ChildPhoneHeaderIcon } from './ChildPhoneNudge';
-import { Glass, GlassIconButton } from './dome';
+import { Glass, GlassIconButton, useDomeTop } from './dome';
 import { LinkIcon, SlidersIcon, BellIcon } from './dome/icons';
 
 // A parent's account shows their child's training through the same screens,
@@ -55,7 +55,9 @@ export function HeaderIconButton({ icon, onPress, on = false, badge = 0, label }
 
 // dome: the dark redesign's bar — avatar, the screen's title, then the
 // screen's own buttons, Links, Settings and the bell, all round glass buttons.
-export default function TabHeader({ navigation, onProfilePress, editMode = false, center = null, right = null, lead = null, style = null, actions = null, hideChildNudge = false, dome = false }) {
+// The row starts right at the top of its parent; `domeTop` pads it down to
+// useDomeTop() (58pt in the designs) for a screen that doesn't do that itself.
+export default function TabHeader({ navigation, onProfilePress, editMode = false, center = null, right = null, lead = null, style = null, actions = null, hideChildNudge = false, dome = false, domeTop = false }) {
   const { avatarUri, initials: contextInitials, setInitials } = useProfile();
 
   const [cachedPhoto, setCachedPhoto] = useState(null);
@@ -63,6 +65,7 @@ export default function TabHeader({ navigation, onProfilePress, editMode = false
   const [unreadCount, setUnreadCount] = useState(0);
   const isParent = useIsParentAccount();
   const nudge = useChildPhoneNudge(isParent && !hideChildNudge, navigation);
+  const topPad = useDomeTop();
 
   useEffect(() => {
     let alive = true;
@@ -139,7 +142,7 @@ export default function TabHeader({ navigation, onProfilePress, editMode = false
 
   if (dome) {
     return (
-      <View>
+      <View style={domeTop ? { paddingTop: topPad } : null}>
         <View style={[styles.domeRow, style]}>
           <TouchableOpacity
             onPress={handleProfilePress}
@@ -276,9 +279,9 @@ export default function TabHeader({ navigation, onProfilePress, editMode = false
 const PARENT_INK = '#7A5710';
 
 const styles = StyleSheet.create({
-  domeRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, height: 44, marginTop: 4 },
+  domeRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, height: 44 },
   domeAvatar: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  domeInitials: { fontFamily: Fonts.medium, fontSize: 14, color: '#FFFFFF' },
+  domeInitials: { fontFamily: Fonts.medium, fontSize: 14, color: '#FFFFFF', transform: [{ translateY: 1.3 }] },
   domeLead: { flex: 1, minWidth: 0, justifyContent: 'center' },
   domeParent: { fontFamily: Fonts.medium, fontSize: 16, color: '#FFFFFF' },
   header: {

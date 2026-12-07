@@ -1,7 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { View, StyleSheet, Animated } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { DomeBackground } from './dome';
+import { DomeBackground, useDomeTop } from './dome';
 import { Dome } from '../theme/dome';
 
 // Loading state for Lessons — same frame as the screen (header, season figures,
@@ -15,6 +14,7 @@ function Bone({ width, height, radius = 8, style }) {
 
 export default function LogSkeleton() {
   const pulse = useRef(new Animated.Value(0.4)).current;
+  const top = useDomeTop();
 
   useEffect(() => {
     const loop = Animated.loop(
@@ -30,7 +30,7 @@ export default function LogSkeleton() {
   return (
     <View style={sk.root}>
       <DomeBackground />
-      <SafeAreaView style={sk.safe} edges={['top', 'left', 'right']}>
+      <View style={[sk.safe, { paddingTop: top }]}>
         <Animated.View style={{ flex: 1, opacity: pulse }}>
           {/* Header: avatar · title · links · settings · bell */}
           <View style={sk.header}>
@@ -48,15 +48,15 @@ export default function LogSkeleton() {
           <View style={sk.figures}>
             {[0, 1, 2].map((i) => (
               <View key={i} style={[sk.figure, i === 1 && { alignItems: 'center' }, i === 2 && { alignItems: 'flex-end' }]}>
-                <Bone width={56} height={38} radius={8} />
-                <Bone width={70} height={12} radius={4} style={{ marginTop: 8 }} />
+                <Bone width={56} height={36} radius={8} style={{ marginVertical: 4 }} />
+                <Bone width={70} height={12} radius={4} style={{ marginTop: 5.5, marginBottom: 3.5 }} />
               </View>
             ))}
           </View>
 
           {/* All · Group · Private, then notes and calendar */}
           <View style={sk.tabs}>
-            <Bone width={214} height={48} radius={24} />
+            <Bone width={250} height={48} radius={24} />
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <Bone width={48} height={48} radius={24} />
               <Bone width={48} height={48} radius={24} />
@@ -73,11 +73,11 @@ export default function LogSkeleton() {
               <View key={i}>
                 {i > 0 ? <View style={sk.rowSep} /> : null}
                 <View style={sk.row}>
-                  <View style={{ width: 40, alignItems: 'center', gap: 5 }}>
+                  <View style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', gap: 5 }}>
                     <Bone width={28} height={20} radius={5} />
                     <Bone width={24} height={10} radius={3} />
                   </View>
-                  <View style={{ flex: 1, gap: 8 }}>
+                  <View style={{ flex: 1, height: 42, justifyContent: 'center', gap: 10 }}>
                     <Bone width="78%" height={15} radius={5} />
                     <Bone width="52%" height={11} radius={4} />
                   </View>
@@ -86,7 +86,7 @@ export default function LogSkeleton() {
             ))}
           </View>
         </Animated.View>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }
@@ -99,7 +99,7 @@ const sk = StyleSheet.create({
   figures: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 26, paddingTop: 34, paddingBottom: 6 },
   figure: { alignItems: 'flex-start' },
   tabs: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Dome.side, paddingTop: 24 },
-  monthHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Dome.textSide, paddingTop: 28, paddingBottom: 12 },
+  monthHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Dome.textSide, paddingTop: 26, paddingBottom: 10, height: 58 },
   card: { marginHorizontal: Dome.side, borderRadius: Dome.radiusCard, paddingVertical: 5, backgroundColor: 'rgba(255,255,255,0.03)', borderWidth: 1, borderColor: Dome.border },
   row: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 15, paddingHorizontal: 20 },
   rowSep: { height: 1, marginLeft: 76, backgroundColor: Dome.hairline },

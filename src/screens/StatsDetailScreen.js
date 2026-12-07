@@ -19,6 +19,7 @@ import { openFocusSession } from '../utils/openFocusSession';
 const GOLD_BAR = ['rgba(232,181,48,0.10)', Dome.gold, Dome.goldSoft];
 const GOLD_BAR_AT = [0, 0.6, 1];
 const WHITE_BAR = ['rgba(255,255,255,0.05)', 'rgba(255,255,255,0.6)'];
+const WHITE_BAR_DANCE = ['rgba(255,255,255,0.05)', 'rgba(255,255,255,0.65)'];
 const GOLD_PIP = [Dome.gold, Dome.goldSoft];
 const H = { start: { x: 0, y: 0.5 }, end: { x: 1, y: 0.5 } };
 const RAIL = 'rgba(255,255,255,0.12)';
@@ -52,13 +53,13 @@ function Meter({ percent }) {
 }
 
 // A horizontal 2pt track, gold when it carries a met goal / the leader, white otherwise.
-function Track({ percent, gold }) {
+function Track({ percent, gold, white = WHITE_BAR }) {
   const p = Math.max(0, Math.min(100, percent || 0));
   return (
     <View style={s.track}>
       {p > 0 && (
         <LinearGradient
-          colors={gold ? GOLD_BAR : WHITE_BAR}
+          colors={gold ? GOLD_BAR : white}
           locations={gold ? GOLD_BAR_AT : undefined}
           {...H}
           style={[s.trackFill, { width: `${p}%` }]}
@@ -115,14 +116,14 @@ function About({ q, paras }) {
   );
 }
 
-function Row({ label, value, sub, first }) {
+function Row({ label, value, sub, first, big }) {
   return (
     <>
       {!first && <Sep />}
       <View style={s.lrow}>
         <Text style={s.ll}>{label}</Text>
         <View style={s.lr}>
-          <Text style={s.lv}>{value}</Text>
+          <Text style={[s.lv, big && s.lvBig]}>{value}</Text>
           {!!sub && <Text style={s.ls}>{sub}</Text>}
         </View>
       </View>
@@ -434,7 +435,7 @@ function build(kind, d, navigation, scrollRef, coupleId) {
                     >
                       <View style={s.fwText}>
                         <View style={s.fdh}>
-                          <Text style={s.fdn} numberOfLines={2}>{f.name}</Text>
+                          <Text style={s.fdn} numberOfLines={1}>{f.name}</Text>
                           <View style={[s.tier, crit && s.tierCrit]}>
                             <Text style={[s.tierTxt, crit && s.tierTxtCrit]}>{crit ? 'Critical' : 'Important'}</Text>
                           </View>
@@ -457,8 +458,8 @@ function build(kind, d, navigation, scrollRef, coupleId) {
               })}
             </Card>
             <Card title="The count">
-              <Row first label="Sessions needed" value={String(needed)} />
-              <Row label="Sessions done" value={String(done)} sub={`${readiness?.percent ?? 0}%`} />
+              <Row first big label="Sessions needed" value={String(needed)} />
+              <Row big label="Sessions done" value={String(done)} />
             </Card>
           </>
         ),
@@ -471,6 +472,7 @@ function build(kind, d, navigation, scrollRef, coupleId) {
         n: String(weeksAtGoal), unit: `/ ${trendWeeks}`, word: 'weeks at goal',
         stats: [[String(weeklyGoal), 'min goal'], [String(streakWeeks), streakWeeks === 1 ? 'week in a row' : 'weeks in a row']],
         noMeter: true,
+        heroBottom: 6,
         percent: Math.round((weeksAtGoal / Math.max(1, trendWeeks)) * 100),
         note: `Goal ${weeklyGoal} min a week · ${totalMinutes} min trained`,
         about: {
@@ -561,10 +563,13 @@ function build(kind, d, navigation, scrollRef, coupleId) {
         body: (
           <Card title="Week by week" side={`${trendWeeks} weeks`} contentStyle={s.streakIn}>
             <View style={s.grid} accessible accessibilityLabel={`${weeksTrained} of the last ${trendWeeks} weeks trained`}>
-              {trend.map((t) => (
-                t.minutes > 0
-                  ? <LinearGradient key={t.week} colors={GOLD_PIP} {...H} style={s.cell} />
-                  : <View key={t.week} style={[s.cell, s.cellOff]} />
+              {trend.map((t, i) => (
+                <View key={t.week} style={s.cellCol}>
+                  {t.minutes > 0
+                    ? <LinearGradient colors={GOLD_PIP} {...H} style={s.cell} />
+                    : <View style={[s.cell, s.cellOff]} />}
+                  {i === trend.length - 1 ? <Text style={s.cellNow}>now</Text> : null}
+                </View>
               ))}
             </View>
             <View style={s.legend}>
@@ -611,7 +616,7 @@ function build(kind, d, navigation, scrollRef, coupleId) {
                       {` session${d2.sessions > 1 ? 's' : ''} · ${Math.round((d2.sessions / totalDanceSessions) * 100)}%`}
                     </Text>
                   </View>
-                  <Track percent={(d2.sessions / dances[0].sessions) * 100} gold={!i} />
+                  <Track percent={(d2.sessions / dances[0].sessions) * 100} gold={!i} white={WHITE_BAR_DANCE} />
                 </View>
               </React.Fragment>
             ))}
@@ -679,7 +684,7 @@ export default function StatsDetailScreen({ route, navigation }) {
       </View>
 
       <ScrollView ref={scrollRef} contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
-        <View style={s.hero}>
+        <View style={[s.hero, v.heroBottom ? { paddingBottom: v.heroBottom } : null]}>
           <View style={s.heroLeft}>
             <View style={s.lede}>
               <Text style={s.heroNum} allowFontScaling={false}>{v.n}</Text>
@@ -712,7 +717,7 @@ export default function StatsDetailScreen({ route, navigation }) {
 }
 
 const s = StyleSheet.create({
-  nav: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: Dome.side, paddingTop: 4, minHeight: 44 },
+  nav: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: Dome.side, height: 44 },
   nt: { flex: 1, textAlign: 'right', fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
 
   scroll: { paddingBottom: 60 },
@@ -724,7 +729,7 @@ const s = StyleSheet.create({
   },
   heroLeft: { flexShrink: 1 },
   lede: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-  heroNum: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 88, letterSpacing: -4, color: Dome.fg1 },
+  heroNum: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 76, letterSpacing: -4, color: Dome.fg1 },
   heroUnit: { fontFamily: Fonts.regular, fontSize: 22, color: Dome.link },
   heroWord: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2, marginTop: 4, marginLeft: 5 },
   heroSide: { gap: 10, paddingBottom: 2 },
@@ -771,11 +776,12 @@ const s = StyleSheet.create({
   ll: { flexShrink: 1, fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg2 },
   lr: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
   lv: { fontFamily: Fonts.medium, fontSize: 18, color: Dome.fg1, textAlign: 'right' },
+  lvBig: { fontSize: 20 },
   ls: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
 
   // ── readiness ──
   fdet: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 44, paddingVertical: 14, paddingLeft: 22, paddingRight: 16 },
-  fdh: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
+  fdh: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   fdn: { flexShrink: 1, fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
   tier: { height: 22, paddingHorizontal: 9, borderRadius: 11, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', justifyContent: 'center' },
   tierCrit: { borderColor: 'rgba(255,255,255,0.7)' },
@@ -794,7 +800,7 @@ const s = StyleSheet.create({
   wd: { width: 116, fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
   wdOn: { fontFamily: Fonts.medium, color: Dome.fg1 },
   wtrackBox: { flex: 1 },
-  wv: { width: 58, textAlign: 'right', fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2, fontVariant: ['tabular-nums'] },
+  wv: { width: 54, textAlign: 'right', fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2, fontVariant: ['tabular-nums'] },
   wvMet: { color: Dome.fg1 },
   track: { height: 2, borderRadius: 1, backgroundColor: RAIL, overflow: 'hidden' },
   trackFill: { height: '100%', borderRadius: 1 },
@@ -844,9 +850,11 @@ const s = StyleSheet.create({
   // ── streak ──
   streakIn: { paddingTop: 24, paddingHorizontal: 22, paddingBottom: 18 },
   grid: { flexDirection: 'row', gap: 6 },
-  cell: { flex: 1, height: 3, borderRadius: 2 },
+  cellCol: { flex: 1, alignItems: 'center', gap: 8 },
+  cell: { alignSelf: 'stretch', height: 3, borderRadius: 2 },
+  cellNow: { fontFamily: Fonts.regular, fontSize: 11.5, color: Dome.fg1 },
   cellOff: { backgroundColor: IDLE },
-  legend: { flexDirection: 'row', gap: 18, marginTop: 18 },
+  legend: { flexDirection: 'row', gap: 18, marginTop: 10 },
   legItem: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   legSw: { width: 16, height: 3, borderRadius: 2 },
   legTxt: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },

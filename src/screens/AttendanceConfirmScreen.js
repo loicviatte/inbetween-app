@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Fonts } from '../theme';
 import { Dome, DomeText } from '../theme/dome';
 import { DomeScreen, GoldButton, GhostButton } from '../components/dome';
@@ -23,6 +24,9 @@ export default function AttendanceConfirmScreen({ navigation, route }) {
   const [responding, setResponding] = useState(false);
   const [done, setDone] = useState(false);
   const [answer, setAnswer] = useState(null);
+  // The actions sit 44pt above the screen's foot (DX-Attendance).
+  const insets = useSafeAreaInsets();
+  const footPad = Math.max(44, insets.bottom + 10);
 
   async function respond(response) {
     setResponding(true);
@@ -47,7 +51,7 @@ export default function AttendanceConfirmScreen({ navigation, route }) {
   }
 
   return (
-    <DomeScreen edges={['top', 'left', 'right', 'bottom']}>
+    <DomeScreen>
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={s.content}
@@ -59,13 +63,13 @@ export default function AttendanceConfirmScreen({ navigation, route }) {
         <View style={s.copy}>
           {!!classDate && <Text style={DomeText.meta}>{classDate}</Text>}
           <Text style={[DomeText.h1, { letterSpacing: -0.4, marginTop: classDate ? 6 : 0 }]} accessibilityRole="header">
-            Were you at {coachName ?? 'your coach'}'s group lesson?
+            Were you at {coachName ?? 'your coach'}’s group lesson?
           </Text>
-          <Text style={s.sub}>Confirm your attendance to receive your focus points from this lesson.</Text>
+          <Text style={s.sub}>Confirm to receive your focus points from this lesson.</Text>
         </View>
       </ScrollView>
 
-      <View style={s.actions}>
+      <View style={[s.actions, { paddingBottom: footPad }]}>
         {done ? (
           <View style={s.doneWrap} accessibilityLiveRegion="polite">
             <Ionicons name="checkmark-circle" size={20} color={Dome.success} />
@@ -83,13 +87,13 @@ export default function AttendanceConfirmScreen({ navigation, route }) {
               textStyle={{ fontSize: 18 }}
             />
             <GhostButton
-              label="No, I wasn't"
+              label="No, I wasn’t"
               icon={responding && answer === 'no' ? <ActivityIndicator color={Dome.fg1} /> : null}
               onPress={() => respond('no')}
               disabled={responding}
               height={56}
               full
-              style={{ marginTop: 10, borderColor: 'rgba(255,255,255,0.42)' }}
+              style={{ marginTop: 16, borderColor: 'rgba(255,255,255,0.42)' }}
             />
           </>
         )}
@@ -126,7 +130,6 @@ const s = StyleSheet.create({
   },
   actions: {
     paddingHorizontal: Dome.side,
-    paddingBottom: 16,
   },
   doneWrap: {
     minHeight: 58,

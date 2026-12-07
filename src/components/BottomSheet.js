@@ -143,6 +143,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderBottomWidth: 0,
     borderColor: Dome.border,
+    borderTopColor: Dome.borderTop, // the glass rim's top highlight
   },
   handle: { width: 32, height: 3, borderRadius: 2, alignSelf: 'center', backgroundColor: 'rgba(13,13,18,0.1)' },
   handleDome: { width: 36, height: 4, backgroundColor: 'rgba(255,255,255,0.25)' },

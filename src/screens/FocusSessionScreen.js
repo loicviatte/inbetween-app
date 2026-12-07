@@ -17,6 +17,7 @@ import {
   LayoutAnimation,
   UIManager,
   Alert,
+  Image,
 } from 'react-native';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -42,11 +43,11 @@ import Svg, {
   Line as SvgLine,
   Text as SvgText,
 } from 'react-native-svg';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { Fonts } from '../theme';
 import { Dome, DomeType, DomeText } from '../theme/dome';
-import { DomeBackground, Glass, DomeCard, BackPill, GoldButton, GhostButton } from '../components/dome';
+import { DomeBackground, Glass, DomeCard, BackPill, GoldButton, GhostButton, useDomeTop } from '../components/dome';
 import { PlayIcon } from '../components/dome/icons';
 
 // Sessions shorter than this don't count as a real practice — the prompt
@@ -268,18 +269,36 @@ function FocusPager({ focusPoint }) {
 
 // ─── Dome pieces local to this screen ─────────────────────────────────────────
 
-// The assistant mark on the round glass button: a gold four-point star.
-function AssistantMark({ size = 26 }) {
+// The assistant mark on the round glass button: the gold InBetween mark.
+const AI_MARK = require('../../assets/ai-mark.png');
+
+// The "Read more / Read less" chevron, drawn as in the design (13pt, 2.2 stroke).
+function ReadChevron({ up }) {
   return (
-    <Svg width={size} height={size} viewBox="-14 -14 28 28">
-      <Defs>
-        <SvgLinearGradient id="asstMark" x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0" stopColor={Dome.goldSoft} />
-          <Stop offset="1" stopColor={Dome.goldDeep} />
-        </SvgLinearGradient>
-      </Defs>
-      <SvgPath d={STAR_PATH} fill="url(#asstMark)" />
+    <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke={Dome.link} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <SvgPath d={up ? 'M5 15l7-7 7 7' : 'M5 9l7 7 7-7'} />
     </Svg>
+  );
+}
+
+// The big gold bar of this screen (Start session, Resume, Done): centred
+// content with no side padding, gap 10, the design's drop shadow.
+function GoldBar({ label, icon, onPress, disabled, height = 60, style, accessibilityLabel }) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      disabled={disabled}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || label}
+      style={[styles.goldBar, { height, borderRadius: height / 2 }, disabled && { opacity: 0.45 }, style]}
+    >
+      <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={[styles.goldBarFill, { height, borderRadius: height / 2 }]}>
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.goldBarRim, { borderRadius: height / 2 }]} />
+        {icon || null}
+        <Text style={styles.goldBarText} numberOfLines={1}>{label}</Text>
+      </LinearGradient>
+    </TouchableOpacity>
   );
 }
 
@@ -293,7 +312,7 @@ function AssistantButton({ open, onPress }) {
       style={styles.asstBtn}
     >
       <Glass radius={30} style={styles.asstGlass}>
-        {open ? <Ionicons name="close" size={24} color={Dome.fg1} /> : <AssistantMark />}
+        {open ? <Ionicons name="close" size={24} color={Dome.fg1} /> : <Image source={AI_MARK} style={styles.asstImg} />}
       </Glass>
     </TouchableOpacity>
   );
@@ -376,7 +395,7 @@ function ArcTimer({ width, progress, timeLeft, duration, overTime }) {
         <SvgPath d={d} fill="none" stroke="url(#fsTrack)" strokeWidth={1} />
         {p > 0 ? (
           <>
-            <SvgPath d={d} fill="none" stroke="url(#fsArc)" strokeWidth={14} strokeLinecap="round" strokeDasharray={dash} opacity={0.22} />
+            <SvgPath d={d} fill="none" stroke="url(#fsArc)" strokeWidth={16} strokeLinecap="round" strokeDasharray={dash} opacity={0.22} />
             <SvgPath d={d} fill="none" stroke="url(#fsArc)" strokeWidth={5} strokeLinecap="round" strokeDasharray={dash} />
           </>
         ) : null}
@@ -415,7 +434,12 @@ function LineTimer({ progress, timeLeft, duration, overTime }) {
           end={{ x: 1, y: 0 }}
           style={styles.lineTrack}
         />
-        <View style={[styles.lineGlow, { width: pct }]} />
+        <LinearGradient
+          colors={['rgba(232,181,48,0)', Dome.gold]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={[styles.lineGlow, { width: pct }]}
+        />
         <LinearGradient
           colors={['rgba(232,181,48,0.18)', Dome.gold, Dome.goldSoft]}
           locations={[0, 0.5, 1]}
@@ -756,6 +780,7 @@ function SessionCountBadge({ prev, next, visible, onComplete }) {
 function SessionFeelingModal({ visible, focusName, prevSessionCount, onSave, onSkip }) {
   const { height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const domeTop = useDomeTop();
   const [feelingIdx, setFeelingIdx] = useState(2);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -776,7 +801,7 @@ function SessionFeelingModal({ visible, focusName, prevSessionCount, onSave, onS
       const kbHeight = e.endCoordinates?.height ?? 0;
       // Lift the card just above the keyboard. Subtract the bottom safe-area
       // inset because the card already sits that far above the screen edge.
-      const lift = Math.max(0, kbHeight - insets.bottom - 8);
+      const lift = Math.max(0, kbHeight - FM_BOTTOM + 8);
       Animated.timing(cardLift, {
         toValue: -lift,
         duration: e.duration ?? 250,
@@ -864,24 +889,26 @@ function SessionFeelingModal({ visible, focusName, prevSessionCount, onSave, onS
         <DomeBackground />
         <CineBackdrop pulse={contentFade} />
 
-        <Animated.View style={[fm.badgeFloater, { top: insets.top + 24, transform: [{ translateY: badgeTranslateY }] }]}>
-          <Animated.View style={[fm.eyebrowBlock, { opacity: contentFade }]}>
-            <Text style={fm.eyebrowFocus} numberOfLines={1}>Session done · {focusName || ''}</Text>
-          </Animated.View>
+        {/* DX-Session-Done: the eyebrow under the (empty) back row, at the left. */}
+        <Animated.View style={[fm.eyebrowBlock, { top: domeTop + 44 + 26, opacity: contentFade }]}>
+          <Text style={fm.eyebrowFocus} numberOfLines={1}>Session done · {focusName || ''}</Text>
+        </Animated.View>
+
+        <Animated.View style={[fm.badgeFloater, { top: domeTop + 44 + 26 + 18, transform: [{ translateY: badgeTranslateY }] }]}>
           <SessionCountBadge
             prev={prevSessionCount}
             next={nextCount}
             visible={visible}
             onComplete={handleAnimationComplete}
           />
-          <Animated.View style={[fm.eyebrowBlock, { opacity: contentFade }]}>
+          <Animated.View style={[fm.sessionsBlock, { opacity: contentFade }]}>
             <Text style={fm.eyebrowSessions}>
               {nextCount === 1 ? 'session' : 'sessions'} on this focus
             </Text>
           </Animated.View>
         </Animated.View>
 
-        <Animated.View style={[fm.glassCard, { opacity: contentFade, bottom: insets.bottom + 14, transform: [{ translateY: cardLift }] }]}>
+        <Animated.View style={[fm.glassCard, { opacity: contentFade, bottom: FM_BOTTOM, transform: [{ translateY: cardLift }] }]}>
           <View style={fm.glassInner}>
             <Text style={fm.questionText}>How did it go?</Text>
 
@@ -935,13 +962,11 @@ function SessionFeelingModal({ visible, focusName, prevSessionCount, onSave, onS
               keyboardAppearance="dark"
             />
 
-            <GoldButton
+            <GoldBar
               label={saving ? 'Saving…' : 'Done'}
               onPress={handleSave}
               disabled={saving}
               height={58}
-              full
-              textStyle={fm.ctaText}
             />
           </View>
         </Animated.View>
@@ -950,6 +975,9 @@ function SessionFeelingModal({ visible, focusName, prevSessionCount, onSave, onS
     </Modal>
   );
 }
+
+// The Done bar sits 44pt above the bottom edge (DX-Session-Done).
+const FM_BOTTOM = 44;
 
 // ─── Duration Picker ─────────────────────────────────────────────────────────
 // A horizontal ruler: the minutes scroll under a gold needle, the one on the
@@ -1013,16 +1041,15 @@ function DurationPicker({ value, onChange }) {
           const inputRange = [center - 3 * ITEM_W, center - 2 * ITEM_W, center - ITEM_W, center, center + ITEM_W, center + 2 * ITEM_W, center + 3 * ITEM_W];
           const bigOpacity = scrollX.interpolate({ inputRange, outputRange: [0, 0, 0, 1, 0, 0, 0], extrapolate: 'clamp' });
           const smallOpacity = scrollX.interpolate({ inputRange, outputRange: [0, 0.35, 0.75, 0, 0.75, 0.35, 0], extrapolate: 'clamp' });
-          const tickOpacity = scrollX.interpolate({ inputRange, outputRange: [0, 0.45, 1, 1, 1, 0.45, 0], extrapolate: 'clamp' });
+          const tickOpacity = scrollX.interpolate({ inputRange, outputRange: [0, 0.3, 1, 1, 1, 0.3, 0], extrapolate: 'clamp' });
           return (
             <View key={d} style={dp.item}>
               <View style={dp.numBox}>
                 <Animated.Text style={[dp.numSmall, { opacity: smallOpacity }]} allowFontScaling={false}>{d}</Animated.Text>
                 <Animated.View style={[dp.bigRow, { opacity: bigOpacity }]}>
-                  <Text style={[dp.unit, { opacity: 0 }]} allowFontScaling={false}>min</Text>
                   <Text style={dp.numBig} allowFontScaling={false}>{d}</Text>
-                  <Text style={dp.unit} allowFontScaling={false}>min</Text>
                 </Animated.View>
+                <Animated.Text style={[dp.unit, { opacity: bigOpacity }]} allowFontScaling={false}>min</Animated.Text>
               </View>
               <Animated.View style={{ opacity: tickOpacity }}>
               <Svg width={ITEM_W} height={30}>
@@ -1034,7 +1061,7 @@ function DurationPicker({ value, onChange }) {
                     y1={o === 0 ? 4 : 12}
                     y2={26}
                     stroke="#ffffff"
-                    strokeOpacity={o === 0 ? 0.5 : 0.32}
+                    strokeOpacity={0.5}
                     strokeWidth={o === 0 ? 1.5 : 1}
                   />
                 ))}
@@ -1889,6 +1916,7 @@ I don't have that in your data, but you can send the question to your coach if y
     navigation.goBack();
   }
 
+  const domeTop = useDomeTop();
   const progress = sessionActive ? 1 - timeLeft / (duration * 60) : sessionDone ? 1 : 0;
   const slotLabel = rank === 0 ? 'Main focus' : 'Secondary focus';
 
@@ -1930,7 +1958,7 @@ I don't have that in your data, but you can send the question to your coach if y
   return (
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
     <DomeBackground />
-    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+    <View style={[styles.safe, { paddingTop: domeTop }]}>
 
       {/* ── Fixed header ── */}
       <View style={styles.header}>
@@ -1950,9 +1978,10 @@ I don't have that in your data, but you can send the question to your coach if y
             )}
           </View>
           <View style={styles.pausedActions}>
-            <GoldButton label="Resume" icon={<PlayIcon size={16} />} onPress={resumeSession} height={58} full textStyle={styles.bigBtnText} />
-            <GhostButton label="Restart session" onPress={() => setShowStopConfirm(true)} height={56} full style={styles.ghostSoft} />
-            {holdToEnd}
+            <GoldBar label="Resume" icon={<PlayIcon size={14} />} onPress={resumeSession} height={58} />
+            <GhostButton label="Restart session" onPress={() => setShowStopConfirm(true)} height={56} full style={[styles.ghostSoft, styles.ghostCentred]} />
+            {/* Not drawn in DX-Session-Paused: it takes the 44pt under the actions. */}
+            <View style={styles.pausedHold}>{holdToEnd}</View>
           </View>
         </View>
       ) : (
@@ -1970,7 +1999,7 @@ I don't have that in your data, but you can send the question to your coach if y
           <DomeCard
             tone={couple ? 'warm' : 'cool'}
             style={[styles.focusCard, sessionActive && { marginTop: compactTimer ? 18 : 10 }]}
-            contentStyle={[styles.focusCardInner, sessionActive && !contextExpanded && !aiOpen && { paddingTop: 16, paddingBottom: 12 }]}
+            contentStyle={[styles.focusCardInner, sessionActive && !contextExpanded && !aiOpen && { paddingTop: 17, paddingBottom: 13 }]}
           >
             {/* Skeleton bones — visible while loading */}
             {!dataReady && <SessionSkeletonBones />}
@@ -1990,13 +2019,13 @@ I don't have that in your data, but you can send the question to your coach if y
               ) : null}
               {focusPoint?.context ? (
                 <>
-                  <Text style={[styles.focusContext, { position: 'absolute', opacity: 0, zIndex: -1 }]} onLayout={e => { if (!contextHeight) setContextHeight(e.nativeEvent.layout.height + 4); }}>
+                  <Text style={[styles.focusContext, { position: 'absolute', opacity: 0, zIndex: -1 }]} onLayout={e => { if (!contextHeight) setContextHeight(e.nativeEvent.layout.height + 12); }}>
                     {focusPoint.context}
                   </Text>
                   <Animated.View style={{ height: contextAnim.interpolate({ inputRange: [0, 1], outputRange: [0, Math.min(contextHeight || 200, 200)], extrapolate: 'clamp' }), overflow: 'hidden' }}>
                     <ScrollView
                       style={{ flex: 1 }}
-                      contentContainerStyle={{ paddingBottom: 4 }}
+                      contentContainerStyle={{ paddingBottom: 2 }}
                       nestedScrollEnabled
                       showsVerticalScrollIndicator
                       indicatorStyle="white"
@@ -2017,7 +2046,7 @@ I don't have that in your data, but you can send the question to your coach if y
                   accessibilityState={{ expanded: contextExpanded }}
                 >
                   <Text style={styles.readMoreText}>{contextExpanded ? 'Read less' : 'Read more'}</Text>
-                  <Ionicons name={contextExpanded ? 'chevron-up' : 'chevron-down'} size={13} color={Dome.link} />
+                  <ReadChevron up={contextExpanded} />
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -2185,7 +2214,7 @@ I don't have that in your data, but you can send the question to your coach if y
                       <Text style={styles.drillChipText}>
                         {chips.map((c, i) => (
                           <Text key={i}>
-                            {i > 0 ? <Text style={styles.drillDot}>{'  ·  '}</Text> : null}
+                            {i > 0 ? <Text style={styles.drillDot}>{' · '}</Text> : null}
                             {c}
                           </Text>
                         ))}
@@ -2202,7 +2231,7 @@ I don't have that in your data, but you can send the question to your coach if y
                 <Text style={styles.doneTitle}>Session complete!</Text>
               </View>
             ) : !sessionActive ? (
-              <View style={{ marginTop: focusPoint?.drill ? 34 : 22 }}>
+              <View style={{ marginTop: !focusPoint?.drill ? 22 : contextExpanded ? 16 : 34 }}>
                 <DurationPicker value={duration} onChange={(d) => { setDuration(d); setTimeLeft(d * 60); }} />
               </View>
             ) : null}
@@ -2210,17 +2239,15 @@ I don't have that in your data, but you can send the question to your coach if y
         </KeyboardAvoidingView>
 
         {/* CTA — outside KAV, always pinned to the bottom */}
-        <View style={styles.ctaWrap}>
+        <View style={[styles.ctaWrap, { paddingBottom: sessionActive && !partnerView ? 28 : 36 }]}>
           {!sessionActive && !sessionDone && (
             <View style={styles.ctaRow}>
-              <GoldButton
+              <GoldBar
                 label="Start session"
                 icon={<PlayIcon size={16} />}
                 onPress={startSession}
                 height={60}
-                full
                 style={{ flex: 1 }}
-                textStyle={styles.bigBtnText}
               />
               {dataReady && <AssistantButton open={aiOpen} onPress={toggleAiPanel} />}
             </View>
@@ -2324,7 +2351,7 @@ I don't have that in your data, but you can send the question to your coach if y
           </TouchableOpacity>
         </View>
       </DomeDialog>
-    </SafeAreaView>
+    </View>
     </View>
   );
 }
@@ -2338,8 +2365,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: Dome.side,
-    paddingTop: 4,
-    height: 48,
+    height: 44,
   },
 
   // ── Focus card (DF-Start / DF-Active) ──
@@ -2347,10 +2373,11 @@ const styles = StyleSheet.create({
     marginHorizontal: Dome.side,
     marginTop: 14,
   },
+  // +1 on every side: the design's 1px card border sits outside its padding.
   focusCardInner: {
-    paddingHorizontal: Dome.textSide,
-    paddingTop: 22,
-    paddingBottom: 14,
+    paddingHorizontal: Dome.textSide + 1,
+    paddingTop: 23,
+    paddingBottom: 15,
   },
   sessionLabel: {
     ...DomeText.meta,
@@ -2436,10 +2463,12 @@ const styles = StyleSheet.create({
   },
   arcTime: {
     fontFamily: DomeType.numeric,
-    fontSize: 58,
+    fontSize: 62,
     lineHeight: 66,
     letterSpacing: -2,
     color: Dome.fg1,
+    // Michroma sits higher in RN than in CSS: drop the glyphs onto the design's line.
+    transform: [{ translateY: 11 }],
     fontVariant: ['tabular-nums'],
   },
   arcCaption: {
@@ -2468,15 +2497,17 @@ const styles = StyleSheet.create({
   },
   lineTime: {
     fontFamily: DomeType.numeric,
-    fontSize: 34,
+    fontSize: 36,
     lineHeight: 42,
     letterSpacing: -1,
     color: Dome.fg1,
+    transform: [{ translateY: 3 }], // Michroma sits higher in RN than in CSS
   },
   lineCaption: {
     fontFamily: Fonts.regular,
     fontSize: 15,
     color: Dome.fg2,
+    transform: [{ translateY: 5 }], // onto the Michroma baseline, as in CSS
   },
   lineTrackWrap: {
     height: 5,
@@ -2495,8 +2526,7 @@ const styles = StyleSheet.create({
     top: -3,
     height: 11,
     borderRadius: 6,
-    backgroundColor: Dome.gold,
-    opacity: 0.18,
+    opacity: 0.3,
   },
   lineFill: {
     position: 'absolute',
@@ -2525,10 +2555,11 @@ const styles = StyleSheet.create({
   },
   pausedTime: {
     fontFamily: DomeType.numeric,
-    fontSize: 70,
+    fontSize: 76,
     lineHeight: 84,
     letterSpacing: -3,
     color: Dome.fg1,
+    transform: [{ translateY: 9 }], // Michroma sits higher in RN than in CSS
     fontVariant: ['tabular-nums'],
   },
   pausedCaption: {
@@ -2538,14 +2569,18 @@ const styles = StyleSheet.create({
   },
   pausedActions: {
     paddingHorizontal: Dome.side,
-    paddingBottom: 8,
+    paddingBottom: 0,
     gap: 10,
+  },
+  pausedHold: {
+    marginTop: -10,
+    height: 44,
+    alignItems: 'center',
   },
 
   // ── Bottom actions ──
   ctaWrap: {
     paddingHorizontal: Dome.side,
-    paddingBottom: 8,
     paddingTop: 10,
     gap: 2,
   },
@@ -2559,6 +2594,36 @@ const styles = StyleSheet.create({
   },
   ghostSoft: {
     borderColor: 'rgba(255,255,255,0.42)',
+  },
+  ghostCentred: {
+    paddingLeft: 0,
+    paddingRight: 0,
+    justifyContent: 'center',
+  },
+  goldBar: {
+    shadowColor: '#000',
+    shadowOpacity: 0.45,
+    shadowRadius: 15,
+    shadowOffset: { width: 0, height: 14 },
+  },
+  goldBarFill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  goldBarRim: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.5)',
+  },
+  goldBarText: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 18,
+    color: Dome.onGold,
+  },
+  asstImg: {
+    width: 44,
+    height: 44,
   },
   asstBtn: {
     width: 60,
@@ -2576,6 +2641,9 @@ const styles = StyleSheet.create({
   },
   darkPillInner: {
     height: 60,
+    shadowOpacity: 0.55,
+    shadowRadius: 17,
+    shadowOffset: { width: 0, height: 14 },
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -2589,7 +2657,7 @@ const styles = StyleSheet.create({
   holdBtn: {
     alignSelf: 'center',
     height: 44,
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     borderRadius: 22,
     flexDirection: 'row',
     alignItems: 'center',
@@ -2791,21 +2859,25 @@ const dp = StyleSheet.create({
   bigRow: {
     position: 'absolute',
     bottom: 0,
-    left: -60,
-    right: -60,
+    left: -20,
+    right: -20,
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'center',
-    gap: 6,
   },
   numBig: {
     fontFamily: DomeType.numeric,
-    fontSize: 40,
+    fontSize: 44,
     lineHeight: 50,
     letterSpacing: -1,
     color: Dome.fg1,
+    transform: [{ translateY: 5 }], // Michroma sits higher in RN than in CSS
   },
+  // "min" sits at a fixed spot right of the needle (left 242 on a 390 canvas).
   unit: {
+    position: 'absolute',
+    left: ITEM_W / 2 + 47,
+    bottom: 30,
     fontFamily: Fonts.regular,
     fontSize: 13.5,
     color: Dome.fg2,
@@ -3035,20 +3107,22 @@ const fm = StyleSheet.create({
   },
   badgeFloater: {
     position: 'absolute',
-    top: 90,
     left: 0,
     right: 0,
     alignItems: 'center',
   },
   eyebrowBlock: {
+    position: 'absolute',
+    left: Dome.textSide,
+    right: Dome.textSide,
+  },
+  sessionsBlock: {
     width: '100%',
     alignItems: 'center',
     paddingHorizontal: Dome.textSide,
   },
   eyebrowFocus: {
     ...DomeText.meta,
-    fontSize: 15,
-    textAlign: 'center',
   },
   eyebrowSessions: {
     fontFamily: Fonts.regular,
@@ -3109,8 +3183,7 @@ const fm = StyleSheet.create({
   },
   pillsRow: {
     flexDirection: 'row',
-    gap: 6,
-    marginBottom: 6,
+    gap: 8,
   },
   pillTouch: {
     flex: 1,
@@ -3127,7 +3200,7 @@ const fm = StyleSheet.create({
   },
   pillText: {
     fontFamily: Fonts.regular,
-    fontSize: 15,
+    fontSize: 16,
     color: Dome.fg1,
   },
   pillTextSel: {
@@ -3139,7 +3212,7 @@ const fm = StyleSheet.create({
     alignItems: 'baseline',
     justifyContent: 'space-between',
     paddingHorizontal: Dome.textSide - Dome.side,
-    paddingTop: 20,
+    paddingTop: 26,
     paddingBottom: 10,
   },
   noteTitle: {
@@ -3150,7 +3223,7 @@ const fm = StyleSheet.create({
   },
   noteDark: {
     width: '100%',
-    minHeight: 84,
+    minHeight: 96,
     borderRadius: 22,
     paddingHorizontal: 18,
     paddingTop: 16,
@@ -3161,7 +3234,7 @@ const fm = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.30)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.16)',
-    marginBottom: 16,
+    marginBottom: 22,
   },
   ctaText: {
     fontSize: 18,

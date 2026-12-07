@@ -1,7 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import { View, StyleSheet, Animated, Dimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { DomeBackground } from './dome';
+import { DomeBackground, useDomeTop } from './dome';
+import { useDomeTabBarSpace } from './dome/DomeTabBar';
 import { Dome } from '../theme/dome';
 
 // Loading state for Train — same frame as the Dome screen (top bar, dome,
@@ -27,12 +28,14 @@ export default function HomeSkeleton() {
 
   const W = Dimensions.get('window').width;
   const cardWidth = W - 60;
+  const top = useDomeTop();
+  const tabBarSpace = useDomeTabBarSpace();
 
   return (
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
       <DomeBackground />
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'left', 'right']}>
-        <Animated.View style={{ flex: 1, opacity: pulse }}>
+      <SafeAreaView style={{ flex: 1, paddingTop: top }} edges={['left', 'right']}>
+        <Animated.View style={{ flex: 1, opacity: pulse, paddingBottom: tabBarSpace }}>
           {/* Top bar: avatar · title · three round buttons */}
           <View style={sk.header}>
             <Bone width={44} height={44} radius={22} />
@@ -49,7 +52,7 @@ export default function HomeSkeleton() {
           <View style={sk.hero}>
             <Bone width={150} height={70} radius={14} />
             <Bone width={60} height={12} radius={4} style={{ marginTop: 14 }} />
-            <Bone width={240} height={16} radius={5} style={{ marginTop: 26 }} />
+            <Bone width={240} height={16} radius={5} style={{ marginTop: 21 }} />
           </View>
 
           {/* Tiles */}
@@ -64,8 +67,8 @@ export default function HomeSkeleton() {
             <Bone width={60} height={14} radius={4} />
           </View>
           <View style={sk.track}>
-            <Bone width={cardWidth} height={232} radius={28} />
-            <Bone width={cardWidth} height={232} radius={28} />
+            <Bone width={cardWidth} height={undefined} radius={28} style={sk.card} />
+            <Bone width={cardWidth} height={undefined} radius={28} style={sk.card} />
           </View>
         </Animated.View>
       </SafeAreaView>
@@ -74,9 +77,10 @@ export default function HomeSkeleton() {
 }
 
 const sk = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, height: 44, marginTop: 4 },
-  hero: { alignItems: 'center', paddingTop: 70 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, height: 44 },
+  hero: { alignItems: 'center', paddingTop: 88 },
   tiles: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingTop: 24 },
-  label: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 28, paddingBottom: 12 },
-  track: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, overflow: 'hidden' },
+  label: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 28, paddingBottom: 14 },
+  track: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, overflow: 'hidden', flexGrow: 1, flexShrink: 1, minHeight: 192, maxHeight: 278 },
+  card: { alignSelf: 'stretch' },
 });

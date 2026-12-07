@@ -12,7 +12,7 @@ import {
   Dimensions,
   Easing,
 } from 'react-native';
-import Svg, { Path, G, Defs, Stop, LinearGradient as SvgLinear } from 'react-native-svg';
+import Svg, { Path, G, Defs, Stop, Filter, FeGaussianBlur, LinearGradient as SvgLinear } from 'react-native-svg';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -78,6 +78,11 @@ function persistStyleData(cat, d) {
 
 // ─── Train (Dome redesign) ─────────────────────────────────────────────────────
 const CARD_GAP = 10;
+// The focus cards' track: between 218 and 304pt tall with the free height of
+// the page, 26pt of it under the cards for their shadow.
+const CAROUSEL_MIN = 218;
+const CAROUSEL_MAX = 304;
+const CAROUSEL_PAD = 26;
 // Pull to refresh on a page that doesn't scroll: how far the page must be
 // pulled (after the rubber-band damping) to refresh, and where it rests while
 // the refresh runs.
@@ -161,7 +166,8 @@ function WeekTile({ activity, goal, onPress }) {
       <View style={tl.dots}>
         {DAY_LETTERS.map((_, i) => {
           const trained = (activity?.[i]?.sessions?.length ?? 0) > 0;
-          if (trained) return <View key={i} style={[tl.dot, tl.dotOn]} />;
+          // Trained today: the white dot inside a ring (CSS box-shadow 0 0 0 2px card, 0 0 0 3.5px #fff).
+          if (trained) return <View key={i} style={[tl.dot, tl.dotOn]}>{i === today ? <View style={tl.dotRing} /> : null}</View>;
           if (i === today) return <View key={i} style={[tl.dot, tl.dotToday]}><View style={tl.dotCore} /></View>;
           return <View key={i} style={tl.dot} />;
         })}
@@ -197,6 +203,7 @@ function LessonTile({ lesson, onPress }) {
 // filled in gold as far as that focus point is drilled. Everything scales with
 // the screen width from the 390pt design.
 const ARC_R = [250, 228, 206];
+const GLOW_PAD = 30; // room around the arcs for the blurred glow (the design's filter region)
 function Dome3({ percent, arcs, onPress, disabled, label }) {
   const W = Dimensions.get('window').width;
   const k = W / 390;
@@ -205,7 +212,14 @@ function Dome3({ percent, arcs, onPress, disabled, label }) {
   const cy = 262 * k;
   const half = (W / 2) - 16 * k;
   const pc = Math.max(0, Math.min(100, Math.round(percent || 0)));
+  const fs = pc >= 100 ? 66 : 78;
+  // CSS centres the Michroma glyphs in the 78pt line; iOS sits them on its
+  // bottom (measured): move the row down by the difference.
+  const figTop = 76 + 0.705 * fs - 39;
   const shown = arcs.length ? arcs.slice(0, 3) : [null, null, null];
+  // The % sits 5pt after the number without moving it off centre (a 0-wide box in the design).
+  const [pctW, setPctW] = useState(0);
+  const P = GLOW_PAD * k;
   return (
     <TouchableOpacity
       activeOpacity={0.8}
@@ -213,68 +227,134 @@ function Dome3({ percent, arcs, onPress, disabled, label }) {
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={label}
-      style={{ width: W, height: H + 10 * k }}
+      style={{ width: W, height: H }}
     >
-      <Svg width={W} height={H} style={{ overflow: 'visible' }}>
-        <Defs>
-          <SvgLinear id="domeGuide" x1="0" y1="0" x2={W} y2="0" gradientUnits="userSpaceOnUse">
-            <Stop offset="0" stopColor="#ffffff" stopOpacity="0" />
-            <Stop offset="0.16" stopColor="#ffffff" stopOpacity="0.46" />
-            <Stop offset="0.84" stopColor="#ffffff" stopOpacity="0.46" />
-            <Stop offset="1" stopColor="#ffffff" stopOpacity="0" />
-          </SvgLinear>
-          <SvgLinear id="domeGold" x1={cx - half} y1="0" x2={cx + half} y2="0" gradientUnits="userSpaceOnUse">
-            <Stop offset="0" stopColor="#e8b530" stopOpacity="0.18" />
-            <Stop offset="0.5" stopColor="#f0c24a" stopOpacity="0.65" />
-            <Stop offset="1" stopColor="#f9df9b" stopOpacity="1" />
-          </SvgLinear>
-        </Defs>
-        {shown.map((a, i) => {
-          const r = ARC_R[i] * k;
-          const y = cy - Math.sqrt(Math.max(0, r * r - half * half));
-          const d = `M ${cx - half} ${y} A ${r} ${r} 0 0 1 ${cx + half} ${y}`;
-          const len = r * 2 * Math.asin(Math.min(1, half / r));
-          // A focus point that has barely started still shows a visible stretch.
-          const frac = a && a.target > 0 ? (a.done > 0 ? Math.max(0.06, Math.min(1, a.done / a.target)) : 0) : 0;
-          return (
-            <G key={i}>
-              <Path d={d} fill="none" stroke="url(#domeGuide)" strokeWidth={1} />
-              {frac > 0 ? (
-                <>
-                  <Path d={d} fill="none" stroke="url(#domeGold)" strokeWidth={14 * k} strokeLinecap="round" strokeDasharray={[len * frac, len]} opacity={0.16} />
-                  <Path d={d} fill="none" stroke="url(#domeGold)" strokeWidth={5 * k} strokeLinecap="round" strokeDasharray={[len * frac, len]} />
-                </>
-              ) : null}
-            </G>
-          );
-        })}
-      </Svg>
-      <View style={[dm.figure, { top: 76 * k }]} pointerEvents="none">
-        <Text style={[dm.num, { fontSize: (pc >= 100 ? 66 : 78) * k, lineHeight: 78 * k }]} allowFontScaling={false}>{pc}</Text>
-        <View style={{ width: 0 }}>
-          <Text style={[dm.pct, { fontSize: 28 * k }]} allowFontScaling={false}>%</Text>
-        </View>
+      <View pointerEvents="none" style={{ position: 'absolute', left: -P, top: -P }}>
+        <Svg width={W + 2 * P} height={H + 2 * P} viewBox={`${-P} ${-P} ${W + 2 * P} ${H + 2 * P}`}>
+          <Defs>
+            <SvgLinear id="domeGuide" x1="0" y1="0" x2={W} y2="0" gradientUnits="userSpaceOnUse">
+              <Stop offset="0" stopColor="#ffffff" stopOpacity="0" />
+              <Stop offset="0.16" stopColor="#ffffff" stopOpacity="0.46" />
+              <Stop offset="0.84" stopColor="#ffffff" stopOpacity="0.46" />
+              <Stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+            </SvgLinear>
+            {shown.map((a, i) => {
+              const r = ARC_R[i] * k;
+              const frac = fracOf(a);
+              // The gold runs from the arc's start to where its fill ends.
+              const a0 = Math.asin(Math.min(1, half / r));
+              const x2 = cx + r * Math.sin(-a0 + 2 * a0 * frac);
+              return (
+                <SvgLinear key={i} id={`domeGold${i}`} x1={cx - half} y1="0" x2={Math.max(x2, cx - half + 1)} y2="0" gradientUnits="userSpaceOnUse">
+                  <Stop offset="0" stopColor="#e8b530" stopOpacity="0.18" />
+                  <Stop offset="0.5" stopColor="#f0c24a" stopOpacity="0.65" />
+                  <Stop offset="1" stopColor="#f9df9b" stopOpacity="1" />
+                </SvgLinear>
+              );
+            })}
+            <Filter id="domeSoft" filterUnits="userSpaceOnUse" x={-P} y={-P} width={W + 2 * P} height={H + 2 * P}>
+              <FeGaussianBlur stdDeviation={6 * k} />
+            </Filter>
+          </Defs>
+          {shown.map((a, i) => {
+            const r = ARC_R[i] * k;
+            const y = cy - Math.sqrt(Math.max(0, r * r - half * half));
+            const d = `M ${cx - half} ${y} A ${r} ${r} 0 0 1 ${cx + half} ${y}`;
+            const len = r * 2 * Math.asin(Math.min(1, half / r));
+            const frac = fracOf(a);
+            return (
+              <G key={i}>
+                <Path d={d} fill="none" stroke="url(#domeGuide)" strokeWidth={1} />
+                {frac > 0 ? (
+                  <>
+                    <Path d={d} fill="none" stroke={`url(#domeGold${i})`} strokeWidth={16 * k} strokeLinecap="round" strokeDasharray={[len * frac, len]} filter="url(#domeSoft)" opacity={0.55} />
+                    <Path d={d} fill="none" stroke={`url(#domeGold${i})`} strokeWidth={5 * k} strokeLinecap="round" strokeDasharray={[len * frac, len]} />
+                  </>
+                ) : null}
+              </G>
+            );
+          })}
+        </Svg>
+      </View>
+      <View style={[dm.figure, { top: figTop * k }]} pointerEvents="none">
+        <Text style={[dm.num, { fontSize: fs * k, lineHeight: 78 * k }]} allowFontScaling={false}>{pc}</Text>
+        <Text
+          style={[dm.pct, { fontSize: 28 * k, marginRight: -(5 + pctW) }]}
+          allowFontScaling={false}
+          onLayout={(e) => setPctW(e.nativeEvent.layout.width)}
+        >%</Text>
       </View>
       <Text style={[dm.ready, { top: 158 * k }]} allowFontScaling={false}>ready</Text>
     </TouchableOpacity>
   );
 }
 
+// How far an arc is filled: a focus point that has barely started still shows a visible stretch.
+function fracOf(a) {
+  return a && a.target > 0 ? (a.done > 0 ? Math.max(0.06, Math.min(1, a.done / a.target)) : 0) : 0;
+}
+
 // ─── A focus point card ───────────────────────────────────────────────────────
 // A thin arc in the bottom-right corner fills in gold as the drills are done.
-function FocusSlide({ width, couple, focus, done, target, action, who }) {
+// The corner arc: centre (330,184) r 110 in a 330x184 box pinned to the card's
+// bottom-right (the design's svg, preserveAspectRatio xMaxYMax slice). The box
+// is min(184, card height - 132) tall and fades in over its top 26pt.
+const CORNER_ARC = 'M 250.5 108.0 A 110 110 0 0 1 330 74';
+const CORNER_LEN = 88.9;
+// Gradient stops along the corner arc's chord: t = position, m = the top fade
+// of a boxH-tall box, g/c = the gold's opacity/colour (gold from x 250.5 to endX).
+function cornerStops(boxH, endX) {
+  const P1 = [250.5, 108]; const d = [79.5, -34]; const dd = d[0] * d[0] + d[1] * d[1];
+  const top = 184 - boxH;
+  const mix = (a, b, f) => Math.round(a + (b - a) * f);
+  const out = [];
+  for (let i = 0; i <= 12; i++) {
+    const ang = (-136.28 + (46.28 * i) / 12) * Math.PI / 180;
+    const x = 330 + 110 * Math.cos(ang);
+    const y = 184 + 110 * Math.sin(ang);
+    const tt = Math.max(0, Math.min(1, ((x - P1[0]) * d[0] + (y - P1[1]) * d[1]) / dd));
+    const m = Math.max(0, Math.min(1, (y - top) / 26));
+    const f = endX ? Math.max(0, Math.min(1, (x - 250.5) / Math.max(1, endX - 250.5))) : 0;
+    const c = `rgb(${mix(0xe8, 0xf9, f)},${mix(0xb5, 0xdf, f)},${mix(0x30, 0x9b, f)})`;
+    out.push({ t: tt, m, g: f, c });
+  }
+  return out;
+}
+const TICKS_MAX = 6; // past this many drills the steps show as one bar
+function FocusSlide({ width, height, couple, focus, done, target, action, who }) {
   const full = target > 0 && done >= target;
   const frac = target > 0 ? Math.min(1, done / target) : 0;
+  // The design says min(184, 100% - 132); its render shows the box ~26pt shorter
+  // than that reads on a 250pt card, so match the render.
+  const boxH = height ? Math.max(0, Math.min(184, height - 158)) : 184;
+  const a0 = -136.28 * Math.PI / 180; // angle of the arc's start round its centre
+  const endX = 330 + 110 * Math.cos(a0 + frac * 46.28 * Math.PI / 180);
   return (
-    <DomeCard tone="warm" style={[fc.card, { width }]} contentStyle={fc.inner}>
-      <View pointerEvents="none" style={fc.corner}>
-        <Svg width={130} height={110} viewBox="200 0 130 110">
-          <Path d="M 250.5 108.0 A 110 110 0 0 1 330 74" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={1} />
-          {frac > 0 ? (
-            <Path d="M 250.5 108.0 A 110 110 0 0 1 330 74" fill="none" stroke={Dome.goldSoft} strokeWidth={2} strokeLinecap="round" opacity={0.85} strokeDasharray={[89 * frac, 89]} />
-          ) : null}
-        </Svg>
-      </View>
+    <DomeCard tone="warm" style={[fc.card, { width }, height ? { height } : null]} contentStyle={fc.inner}>
+      {boxH > 0 ? (
+        <View pointerEvents="none" style={[fc.corner, { height: boxH }]}>
+          <Svg width={130} height={boxH} viewBox={`200 ${184 - boxH} 130 ${boxH}`}>
+            {/* No SVG mask on iOS: both fades (gold from the left, the box's
+                26pt top fade) are baked into gradients along the arc's chord. */}
+            <Defs>
+              <SvgLinear id="cornerBase" x1="250.5" y1="108" x2="330" y2="74" gradientUnits="userSpaceOnUse">
+                {cornerStops(boxH, null).map((st, i) => (
+                  <Stop key={i} offset={st.t} stopColor="#ffffff" stopOpacity={0.08 * st.m} />
+                ))}
+              </SvgLinear>
+              <SvgLinear id="cornerGold" x1="250.5" y1="108" x2="330" y2="74" gradientUnits="userSpaceOnUse">
+                {cornerStops(boxH, endX).map((st, i) => (
+                  <Stop key={i} offset={st.t} stopColor={st.c} stopOpacity={st.g * st.m} />
+                ))}
+              </SvgLinear>
+            </Defs>
+            <Path d={CORNER_ARC} fill="none" stroke="url(#cornerBase)" strokeWidth={1} />
+            {frac > 0 ? (
+              <Path d={CORNER_ARC} fill="none" stroke="url(#cornerGold)" strokeWidth={2} strokeLinecap="round" opacity={full ? 0.85 : 0.45} strokeDasharray={[CORNER_LEN * frac, CORNER_LEN]} />
+            ) : null}
+          </Svg>
+        </View>
+      ) : null}
       {couple && who ? (
         <View style={fc.who}>
           <Initials initials={who[0]} size={24} />
@@ -287,11 +367,17 @@ function FocusSlide({ width, couple, focus, done, target, action, who }) {
       <View style={fc.foot}>
         {target > 0 ? (
           <View style={fc.steps}>
-            <View style={fc.ticks}>
-              {Array.from({ length: target }).map((_, i) => (
-                <View key={i} style={[fc.tick, i < done && fc.tickOn]} />
-              ))}
-            </View>
+            {target > TICKS_MAX ? (
+              <View style={fc.bar}>
+                <View style={[fc.barFill, { width: `${Math.round(frac * 100)}%` }]} />
+              </View>
+            ) : (
+              <View style={fc.ticks}>
+                {Array.from({ length: target }).map((_, i) => (
+                  <View key={i} style={[fc.tick, i < done && fc.tickOn]} />
+                ))}
+              </View>
+            )}
             <Text style={fc.stepsTxt} numberOfLines={1}>{done} of {target} drilled</Text>
           </View>
         ) : <View />}
@@ -463,6 +549,7 @@ export default function HomeScreen({ navigation }) {
   // the content is taller than the screen (small phones) it scrolls normally,
   // with the system pull to refresh.
   const [viewportH, setViewportH] = useState(0);
+  const [carouselH, setCarouselH] = useState(0);
   const [contentH, setContentH] = useState(0);
   const overflow = viewportH > 0 && contentH > viewportH + 1;
   const pullY = useRef(new Animated.Value(0)).current;
@@ -1328,12 +1415,15 @@ export default function HomeScreen({ navigation }) {
   return (
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
     <DomeBackground />
-    <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
-      <Animated.View style={{ flex: 1, opacity: fadeAnim, paddingBottom: tabBarSpace }}>
+    <SafeAreaView style={s.safe} edges={['left', 'right']}>
+      {/* The cards end 74pt above the screen foot; their track keeps 26pt of
+          that for their shadow, so the page itself stops at tabBarSpace - 26. */}
+      <Animated.View style={{ flex: 1, opacity: fadeAnim, paddingBottom: tabBarSpace - CAROUSEL_PAD }}>
 
       <TabHeader
         navigation={navigation}
         dome
+        domeTop
         // What the dancer asked their coach while training, and the answers (a
         // parent follows their child's). Shown once there is something to read.
         actions={unseenAnswers > 0 ? (
@@ -1402,7 +1492,7 @@ export default function HomeScreen({ navigation }) {
         {(categorySwitching || (!initialLoadDone && !slot1 && !coupleSlots?.slot1)) ? (
           <TrainSwitchSkeleton cardWidth={cardWidth} />
         ) : (
-          <Animated.View style={modeSlideStyle}>
+          <Animated.View style={[{ flexGrow: 1 }, modeSlideStyle]}>
             {/* The dome opens the readiness detail — once there is something
                 to break down. */}
             <View style={s.hero}>
@@ -1453,6 +1543,7 @@ export default function HomeScreen({ navigation }) {
             {items.length > 0 ? (
               <>
                 <SectionHead
+                  top={24}
                   title="Focus points"
                   link={`See all ${seeAllCount}`}
                   onLink={() => navigation.navigate('AllFocusPoints', { category, tab: shownMode, canSwitch: showFilter })}
@@ -1463,6 +1554,7 @@ export default function HomeScreen({ navigation }) {
                   ref={carouselRef}
                   horizontal
                   style={fp.carousel}
+                  onLayout={(e) => setCarouselH(e.nativeEvent.layout.height)}
                   showsHorizontalScrollIndicator={false}
                   decelerationRate="fast"
                   snapToInterval={interval}
@@ -1484,6 +1576,7 @@ export default function HomeScreen({ navigation }) {
                       <FocusSlide
                         key={f.id}
                         width={cardWidth}
+                        height={carouselH > 0 ? carouselH - CAROUSEL_PAD : null}
                         couple={isCouple}
                         who={who}
                         focus={f}
@@ -1513,9 +1606,9 @@ const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: 'transparent' },
   tabs: { marginTop: 14, marginHorizontal: Dome.side },
   pullSpinner: { position: 'absolute', top: (PULL_REST - 27) / 2, left: 0, right: 0, alignItems: 'center' },
-  scrollContent: { flexGrow: 1, paddingBottom: 16 },
+  scrollContent: { flexGrow: 1 },
   hero: { alignItems: 'center', paddingTop: 6 },
-  lead: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1, marginTop: 4, paddingHorizontal: 28, textAlign: 'center' },
+  lead: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1, marginTop: 10, paddingHorizontal: 28, textAlign: 'center' },
   sub: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: Dome.fg2, marginTop: 6, paddingHorizontal: 36, textAlign: 'center' },
   cta: { paddingVertical: 10, paddingHorizontal: 12 },
   ctaTxt: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.gold },
@@ -1526,14 +1619,15 @@ const s = StyleSheet.create({
 // ─── Tiles (this week, last lesson) ───────────────────────────────────────────
 const tl = StyleSheet.create({
   tile: { flex: 1, minWidth: 0, height: 92 },
-  inner: { flex: 1, paddingVertical: 16, paddingHorizontal: 20, justifyContent: 'space-between' },
+  inner: { flex: 1, paddingVertical: 16, paddingHorizontal: 22, justifyContent: 'space-between' },
   line: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
   big: { fontFamily: Fonts.medium, fontSize: 22, color: Dome.fg1 },
   dots: { flexDirection: 'row', justifyContent: 'space-between' },
   dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 1.5, borderColor: Dome.muted },
   dotOn: { backgroundColor: '#FFFFFF', borderWidth: 0 },
   dotToday: { borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
-  dotCore: { width: 4, height: 4, borderRadius: 2, backgroundColor: '#FFFFFF' },
+  dotCore: { width: 4.6, height: 4.6, borderRadius: 2.3, backgroundColor: '#FFFFFF' },
+  dotRing: { position: 'absolute', left: -3.5, top: -3.5, width: 19, height: 19, borderRadius: 9.5, borderWidth: 1.5, borderColor: '#FFFFFF' },
   foot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   small: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, flexShrink: 1 },
 });
@@ -1542,7 +1636,7 @@ const tl = StyleSheet.create({
 const dm = StyleSheet.create({
   figure: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center' },
   num: { fontFamily: DomeType.numeric, letterSpacing: -3, color: Dome.fg1, fontVariant: ['tabular-nums'] },
-  pct: { position: 'absolute', left: 5, bottom: -2, width: 40, fontFamily: Fonts.regular, color: Dome.link },
+  pct: { marginLeft: 5, fontFamily: Fonts.regular, color: Dome.link },
   ready: { position: 'absolute', left: 0, right: 0, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2 },
 });
 
@@ -1550,15 +1644,15 @@ const dm = StyleSheet.create({
 const fp = StyleSheet.create({
   // A ScrollView grows by default; the cards keep their own height instead of
   // filling the free space of the page.
-  carousel: { flexGrow: 0 },
-  track: { paddingHorizontal: Dome.side, gap: CARD_GAP, alignItems: 'stretch', paddingBottom: 8 },
+  carousel: { flexGrow: 1, flexShrink: 1, minHeight: CAROUSEL_MIN, maxHeight: CAROUSEL_MAX },
+  track: { paddingHorizontal: Dome.side, gap: CARD_GAP, alignItems: 'stretch', paddingBottom: CAROUSEL_PAD },
 });
 
 // ─── Focus card ───────────────────────────────────────────────────────────────
 const fc = StyleSheet.create({
-  card: { minHeight: 232 },
+  card: { minHeight: CAROUSEL_MIN - CAROUSEL_PAD },
   inner: { flex: 1, paddingTop: 22, paddingRight: 18, paddingBottom: 18, paddingLeft: 22 },
-  corner: { position: 'absolute', right: -18, bottom: 56 },
+  corner: { position: 'absolute', right: 0, bottom: 0, width: 130 },
   who: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
   whoTxt: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, marginLeft: 8 },
   title: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: Dome.fg1 },
@@ -1568,6 +1662,8 @@ const fc = StyleSheet.create({
   ticks: { flexDirection: 'row', gap: 3, width: 84 },
   tick: { flex: 1, height: 6, borderRadius: 3, backgroundColor: Dome.muted },
   tickOn: { backgroundColor: '#FFFFFF' },
+  bar: { width: 84, height: 6, borderRadius: 3, backgroundColor: Dome.muted, overflow: 'hidden' },
+  barFill: { height: 6, borderRadius: 3, backgroundColor: '#FFFFFF' },
   stepsTxt: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, fontVariant: ['tabular-nums'] },
   live: { height: 48, borderRadius: 24, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
   liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Dome.gold },

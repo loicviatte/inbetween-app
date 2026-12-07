@@ -104,10 +104,11 @@ const s = StyleSheet.create({
     lineHeight: 18,
     color: Dome.fg2,
   },
+  // The question as DX-Answer sets it (24/30).
   message: {
     fontFamily: Fonts.medium,
-    fontSize: 20,
-    lineHeight: 26,
+    fontSize: 24,
+    lineHeight: 30,
     letterSpacing: -0.2,
     color: Dome.fg1,
   },

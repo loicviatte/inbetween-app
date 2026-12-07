@@ -9,6 +9,8 @@ import {
   FlatList,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Path } from 'react-native-svg';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Fonts } from '../theme';
 import { Dome, DomeText } from '../theme/dome';
@@ -17,13 +19,13 @@ import { ArrowUpRight } from '../components/dome/icons';
 import { getClassInputs, getNotesLinkedToClass, getNotes, saveNote } from '../storage/storage';
 import { getQuestionsCoveredInClass } from '../storage/coachStorage';
 import { SkeletonBox } from '../components/Skeleton';
-import { longDate } from '../utils/dates';
+import { longDate, dayLabel } from '../utils/dates';
 
 // Skeleton bones on the dark ground.
 const BONE = 'rgba(255,255,255,0.08)';
 
-// The detail page's own heading carries the date in full.
-const formatDate = (isoOrTs) => longDate(isoOrTs);
+// The heading's date reads like the rest of the app ("Tue 17 Nov").
+const formatDate = (isoOrTs) => dayLabel(isoOrTs) || longDate(isoOrTs);
 
 function isPrivateLesson(lessonType) {
   return lessonType !== 'group' && lessonType !== 'public';
@@ -120,6 +122,44 @@ function NotePicker({ visible, allNotes, linkedIds, onToggle, onDone }) {
 
 // ─── Sub-components ───────────────────────────────────────────────────
 
+// Icons drawn in the designs.
+function ChevronDown({ size = 13, up = false }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={Dome.link} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <Path d={up ? 'M5 15l7-7 7 7' : 'M5 9l7 7 7-7'} />
+    </Svg>
+  );
+}
+function PlusIcon() {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={Dome.fg1} strokeWidth={2.2} strokeLinecap="round">
+      <Path d="M12 5v14M5 12h14" />
+    </Svg>
+  );
+}
+
+// A question the coach covered: tap to read the reply, when there is one.
+function QuestionRow({ q }) {
+  const [open, setOpen] = useState(false);
+  const reply = (q.reply || '').trim();
+  return (
+    <TouchableOpacity
+      style={s.questionRow}
+      onPress={() => setOpen((v) => !v)}
+      disabled={!reply}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: open, disabled: !reply }}
+    >
+      <View style={s.questionHead}>
+        <Text style={s.questionText}>{q.message}</Text>
+        {reply ? <ChevronDown size={14} up={open} /> : null}
+      </View>
+      {open && reply ? <Text style={s.questionReply}>{reply}</Text> : null}
+    </TouchableOpacity>
+  );
+}
+
 // Summary / Focus points / Notes — the glass pill of DL-ClassDetail, with the
 // design's widths (the middle tab carries the longest label).
 const TAB_FLEX = { summary: 1, focus: 1.35, notes: 0.9 };
@@ -161,7 +201,7 @@ function FocusCard({ index, total, focus }) {
       <Text style={DomeText.meta}>Focus {index + 1}</Text>
       <Text style={s.focusTitle} numberOfLines={2}>{focus.name}</Text>
       {!!focus.subtitle && (
-        <Text style={s.focusBody} numberOfLines={3}>{focus.subtitle}</Text>
+        <Text style={s.focusBody} numberOfLines={2}>{focus.subtitle}</Text>
       )}
     </DomeCard>
   );
@@ -177,11 +217,13 @@ function LinkedNoteCard({ note, onPress }) {
       accessibilityLabel={`Your note: ${note.title || 'Untitled'}`}
     >
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={s.noteTitle} numberOfLines={1}>{note.title || 'Untitled'}</Text>
-        {!!note.content && (
-          <Text style={s.noteBody} numberOfLines={4}>{note.content}</Text>
-        )}
-        <Text style={[DomeText.meta, { marginTop: 8 }]}>Your note</Text>
+        {note.title && note.content ? (
+          <Text style={s.noteHead} numberOfLines={1}>{note.title}</Text>
+        ) : null}
+        <Text style={s.noteBody} numberOfLines={4}>{note.content || note.title || 'Untitled'}</Text>
+        <Text style={s.noteMeta} numberOfLines={1}>
+          {['Your note', dayLabel(note.updated_at || note.created_at)].filter(Boolean).join(' · ')}
+        </Text>
       </View>
       <View style={s.noteArrow}>
         <ArrowUpRight size={12} color={Dome.fg1} />
@@ -230,7 +272,9 @@ export default function ClassDetailScreen({ route, navigation }) {
   }
 
   const backLabel = backLabelFor(navigation, route);
-  const bottomPad = Math.max(insets.bottom, 16) + 32;
+  // The note button floats at the foot, where the tab bar sits on the tabs.
+  const footBottom = Math.max(insets.bottom - 8, 14);
+  const bottomPad = footBottom + 60 + 38;
 
   if (!item) {
     return (
@@ -343,7 +387,7 @@ export default function ClassDetailScreen({ route, navigation }) {
                     style={s.readMore}
                   >
                     <Text style={s.readMoreText}>{summaryOpen ? 'Show less' : 'Read more'}</Text>
-                    <Ionicons name={summaryOpen ? 'chevron-up' : 'chevron-down'} size={13} color={Dome.link} />
+                    <ChevronDown up={summaryOpen} />
                   </TouchableOpacity>
                 ) : (
                   <View style={{ height: 14 }} />
@@ -362,9 +406,7 @@ export default function ClassDetailScreen({ route, navigation }) {
                   {coveredQuestions.map((q, i) => (
                     <View key={q.id}>
                       {i > 0 && <View style={s.rowLine} />}
-                      <View style={s.questionRow}>
-                        <Text style={s.questionText}>{q.message}</Text>
-                      </View>
+                      <QuestionRow q={q} />
                     </View>
                   ))}
                 </DomeCard>
@@ -423,6 +465,26 @@ export default function ClassDetailScreen({ route, navigation }) {
         )}
       </ScrollView>
 
+      {/* The page fades out under the foot's note button. */}
+      <LinearGradient
+        colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.9)', Dome.bg]}
+        locations={[0, 0.7, 1]}
+        style={s.fade}
+        pointerEvents="none"
+      />
+      <TouchableOpacity
+        style={[s.noteBtn, { bottom: footBottom }]}
+        onPress={() => navigation.navigate('NoteDetail', { linked_class_input_id: inputId, backLabel: title })}
+        activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityLabel="Add a note to this lesson"
+      >
+        <Glass radius={30} style={s.noteBtnIn}>
+          <PlusIcon />
+          <Text style={s.noteBtnTxt}>Note</Text>
+        </Glass>
+      </TouchableOpacity>
+
       <NotePicker
         visible={pickerVisible}
         allNotes={allNotes}
@@ -440,8 +502,7 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: Dome.side,
-    paddingTop: 4,
-    height: 48,
+    height: 44,
   },
   header: {
     paddingHorizontal: Dome.textSide,
@@ -475,7 +536,7 @@ const s = StyleSheet.create({
   tab: {
     height: 38,
     borderRadius: 19,
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
     alignItems: 'center',
     justifyContent: 'center',
     minWidth: 0,
@@ -533,7 +594,18 @@ const s = StyleSheet.create({
     paddingLeft: 22,
     paddingRight: 20,
   },
+  questionHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  questionReply: {
+    ...DomeText.bodySecondary,
+    marginTop: 8,
+  },
   questionText: {
+    flex: 1,
+    minWidth: 0,
     fontFamily: Fonts.regular,
     fontSize: 16,
     lineHeight: 21,
@@ -548,7 +620,7 @@ const s = StyleSheet.create({
   // ── Focus point cards ──────────────────────────────────
   focusCardInner: {
     paddingTop: 20,
-    paddingBottom: 20,
+    paddingBottom: 18,
     paddingLeft: 22,
     paddingRight: 18,
   },
@@ -578,10 +650,33 @@ const s = StyleSheet.create({
     lineHeight: 22,
     color: Dome.fg1,
   },
+  noteHead: {
+    fontFamily: Fonts.medium,
+    fontSize: 16,
+    lineHeight: 23,
+    color: Dome.fg1,
+  },
   noteBody: {
     ...DomeText.body,
-    marginTop: 4,
   },
+  noteMeta: {
+    ...DomeText.meta,
+    marginTop: 8,
+  },
+  fade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 120 },
+  noteBtn: { position: 'absolute', left: Dome.side, height: 60 },
+  noteBtnIn: {
+    height: 60,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingLeft: 20,
+    paddingRight: 24,
+    shadowOpacity: 0.55,
+    shadowRadius: 17,
+    shadowOffset: { width: 0, height: 14 },
+  },
+  noteBtnTxt: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
   noteArrow: {
     width: 30,
     height: 30,

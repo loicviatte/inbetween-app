@@ -14,14 +14,16 @@ import {
   Keyboard,
   Animated,
   AppState,
+  useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Path, Rect } from 'react-native-svg';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from '@react-navigation/native';
 import { Fonts } from '../theme';
 import { Dome } from '../theme/dome';
-import { DomeBackground, DomeCard, Glass, GlassIconButton, BackPill } from '../components/dome';
+import { DomeBackground, DomeCard, Glass, GlassIconButton, useDomeTop } from '../components/dome';
+import { PlayIcon } from '../components/dome/icons';
 import { getNoteById, saveNote, deleteNote, getClassInputs } from '../storage/storage';
 
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -57,6 +59,32 @@ function formatNoteTimestamp(ts) {
   if (d.getFullYear() === now.getFullYear()) return `${MONTHS[d.getMonth()]} ${d.getDate()} at ${time}`;
   return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 }
+
+// ─── Icons drawn in the design (DX-Note) ─────────────────────────────────────
+
+function StrokeIcon({ size = 18, color = Dome.fg1, width = 2, children }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round">
+      {children}
+    </Svg>
+  );
+}
+const ChevronBack = () => <StrokeIcon size={18} width={2.2}><Path d="M15 5l-7 7 7 7" /></StrokeIcon>;
+const TrashIcon = () => (
+  <StrokeIcon size={19} width={1.9}>
+    <Path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4l.8-12" />
+  </StrokeIcon>
+);
+const CalendarIcon = () => (
+  <StrokeIcon size={16} width={1.9}>
+    <Rect x="3.5" y="5" width="17" height="15.5" rx="3.5" />
+    <Path d="M3.5 10.5h17M8 3v4M16 3v4" />
+  </StrokeIcon>
+);
+const PlusIcon = () => <StrokeIcon size={18}><Path d="M12 5v14M5 12h14" /></StrokeIcon>;
+const LinkGlyph = ({ color }) => (
+  <StrokeIcon size={18} color={color}><Path d="M10 16.5H7.5a4.5 4.5 0 0 1 0-9H10M14 7.5h2.5a4.5 4.5 0 0 1 0 9H14M8.5 12h7" /></StrokeIcon>
+);
 
 // ─── Video player modal ───────────────────────────────────────────────────────
 
@@ -144,12 +172,16 @@ function ClassPickerModal({ visible, onClose, onSelect, currentId }) {
 
 // ─── Main screen ──────────────────────────────────────────────────────────────
 
-// The Add video / Link lesson row: 56pt buttons + 12pt above, 10pt below.
-const BOTTOM_BAR_H = 78;
+// The Add video / Link lesson row: 56pt buttons, 26pt off the bottom edge.
+const BOTTOM_BAR_H = 82;
 
 export default function NoteDetailScreen({ route, navigation }) {
   const { noteId, linked_class_input_id: initialLinkedId, backLabel } = route.params || {};
   const isNew = !noteId;
+  const top = useDomeTop();
+  const { width: winW } = useWindowDimensions();
+  // Two clips side by side fill the 16pt gutters with a 10pt gap (design: flex 1 each).
+  const tileW = Math.floor((winW - 32 - 10) / 2);
 
   const idRef = useRef(noteId || null);
   const [title, setTitle] = useState('');
@@ -349,15 +381,26 @@ export default function NoteDetailScreen({ route, navigation }) {
   return (
     <View style={styles.root}>
       <DomeBackground />
-      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <View style={[styles.safe, { paddingTop: top }]}>
 
         {/* ── Header ── */}
         <View style={styles.header}>
-          <BackPill label={backLabel || 'Notes'} onPress={() => navigation.goBack()} style={{ flexShrink: 1 }} />
+          <TouchableOpacity
+            onPress={() => navigation.goBack()}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel={`Back to ${backLabel || 'Notes'}`}
+            style={{ flexShrink: 1 }}
+          >
+            <Glass style={styles.backPill}>
+              <ChevronBack />
+              <Text style={styles.backTxt} numberOfLines={1}>{backLabel || 'Notes'}</Text>
+            </Glass>
+          </TouchableOpacity>
           <GlassIconButton
             label="Delete note"
             onPress={handleDelete}
-            iconNode={<Ionicons name="trash-outline" size={19} color={Dome.fg1} />}
+            iconNode={<TrashIcon />}
           />
         </View>
 
@@ -390,7 +433,7 @@ export default function NoteDetailScreen({ route, navigation }) {
                 >
                   <Glass style={styles.classLinkedPill}>
                     <View style={styles.classLinkedIcon}>
-                      <Ionicons name="link" size={16} color={Dome.fg1} />
+                      <CalendarIcon />
                     </View>
                     <Text style={styles.classLinkedText} numberOfLines={1}>
                       {linkedClass.title || formatDate(linkedClass.created_at)}
@@ -436,7 +479,7 @@ export default function NoteDetailScreen({ route, navigation }) {
                     key={i}
                     tone="cool"
                     radius={22}
-                    style={styles.videoTile}
+                    style={[styles.videoTile, { width: tileW }]}
                     contentStyle={styles.videoTileInner}
                   >
                     <TouchableOpacity
@@ -448,7 +491,7 @@ export default function NoteDetailScreen({ route, navigation }) {
                       accessibilityLabel={`Play ${clip.filename.split('/').pop()}`}
                     >
                       <View style={styles.videoPlay}>
-                        <Ionicons name="play" size={16} color={Dome.fg1} style={{ marginLeft: 2 }} />
+                        <PlayIcon size={16} color={Dome.fg1} />
                       </View>
                       {clip.duration != null && (
                         <Text style={styles.videoDuration}>{formatClipDuration(clip.duration)}</Text>
@@ -491,26 +534,23 @@ export default function NoteDetailScreen({ route, navigation }) {
             </View>
           </ScrollView>
 
-          {/* Bottom actions */}
+          {/* Bottom actions — over a 130pt fade to the ground */}
           <View style={styles.bottomBar}>
             <LinearGradient
               pointerEvents="none"
-              colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.9)']}
+              colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.9)', Dome.bg]}
+              locations={[0, 0.66, 1]}
               style={styles.bottomFade}
             />
             <TouchableOpacity style={styles.bottomAction} onPress={pickVideo} activeOpacity={0.75} accessibilityRole="button">
               <Glass radius={28} style={styles.bottomGlass}>
-                <Ionicons name="videocam-outline" size={18} color={Dome.fg1} />
+                <PlusIcon />
                 <Text style={styles.bottomActionText}>Add video</Text>
               </Glass>
             </TouchableOpacity>
             <TouchableOpacity style={styles.bottomAction} onPress={() => setPickerVisible(true)} activeOpacity={0.75} accessibilityRole="button">
               <Glass radius={28} style={styles.bottomGlass}>
-                <Ionicons
-                  name={linked_class_input_id ? 'link' : 'link-outline'}
-                  size={18}
-                  color={linked_class_input_id ? Dome.gold : Dome.fg1}
-                />
+                <LinkGlyph color={linked_class_input_id ? Dome.gold : Dome.fg1} />
                 <Text style={styles.bottomActionText}>
                   {linked_class_input_id ? 'Lesson linked' : 'Link lesson'}
                 </Text>
@@ -548,7 +588,7 @@ export default function NoteDetailScreen({ route, navigation }) {
           onClose={() => setPlayingVideoUri(null)}
         />
 
-      </SafeAreaView>
+      </View>
     </View>
   );
 }
@@ -565,9 +605,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
     paddingHorizontal: Dome.side,
-    paddingTop: 6,
-    height: 50,
+    height: 44,
   },
+  backPill: { height: 44, paddingLeft: 10, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  backTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
 
   scrollContent: { paddingBottom: 40 },
 
@@ -630,7 +671,7 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
     gap: 10,
   },
-  videoTile: { width: 170, height: 132 },
+  videoTile: { height: 134 }, // 132 + the 1pt rim top and bottom (CSS content-box border)
   videoTileInner: { flex: 1 },
   videoTileTap: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   videoPlay: {
@@ -663,7 +704,7 @@ const styles = StyleSheet.create({
   bodyRow: {
     flexDirection: 'row',
     gap: 16,
-    marginTop: 22,
+    marginTop: 26,
     marginHorizontal: Dome.side,
     paddingVertical: 4,
     paddingHorizontal: 6,
@@ -705,13 +746,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
     paddingHorizontal: Dome.side,
-    paddingTop: 12,
-    paddingBottom: 10,
+    paddingBottom: 26,
   },
-  bottomFade: { position: 'absolute', left: 0, right: 0, top: -30, height: 42 },
+  // 130pt from the screen edge: the 82pt bar + 48pt above it.
+  bottomFade: { position: 'absolute', left: 0, right: 0, top: -48, height: 130 },
   bottomAction: { flex: 1 },
   bottomGlass: {
     height: 56,
+    shadowOpacity: 0.55,
+    shadowRadius: 17,
+    shadowOffset: { width: 0, height: 14 },
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
