@@ -4,11 +4,13 @@
 // read only (the child and the coach talk). A coach's reply notification opens
 // straight onto its question (route param openId).
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Pressable, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Fonts } from '../theme';
+import { Dome, DomeType, DomeText } from '../theme/dome';
+import { DomeBackground, DomeCard, BackPill, GoldButton, GhostButton, SectionHead, Initials } from '../components/dome';
 import { getChildQuestions, getUser, getQuestionFocus } from '../storage/storage';
 import { openFocusSession } from '../utils/openFocusSession';
 import { markQuestionsSeen } from '../storage/questionsSeen';
@@ -17,16 +19,7 @@ import { dateLabel, dayLabel } from '../utils/dates';
 import BottomSheet from '../components/BottomSheet';
 import { Pulse, Bone } from '../components/GroupSwitchSkeleton';
 
-const PAGE = '#F2F0EB';
-const INK = '#0A0A0A';
-const INK_62 = 'rgba(10,10,10,0.62)';
-const INK_45 = 'rgba(10,10,10,0.45)';
-const LINE = 'rgba(10,10,10,0.12)';
-const HAIR = 'rgba(10,10,10,0.07)';
-const TILE = '#F4F2EC';
-const GOLD_100 = '#FCEFC9';
-const GOLD_INK = '#8A6414';
-const SIDE = 20;
+const BONE = { backgroundColor: 'rgba(255,255,255,0.08)' };
 
 // The session screen appends the focus point it was asked from: "… [Focus: X]".
 function splitFocus(message) {
@@ -46,41 +39,35 @@ function outcomeOf(q) {
   return 'waiting';
 }
 
-function Marker({ label, count }) {
-  return (
-    <View style={s.mk}>
-      <Text style={s.mkT}>{label}</Text>
-      <View style={s.mkLine} />
-      <Text style={s.mkN}>{count}</Text>
-    </View>
-  );
-}
-
 function Row({ q, first, onPress }) {
   const { text, focus } = splitFocus(q.message);
   const outcome = outcomeOf(q);
   const answered = outcome === 'written' || outcome === 'lesson';
   const meta = [`Asked ${dayLabel(q.created_at)}`, focus].filter(Boolean).join(' · ');
   return (
-    <Pressable
-      style={({ pressed }) => [s.row, !first && s.rowSep, pressed && { backgroundColor: '#FBFAF7' }]}
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`${text}. ${answered ? 'Answered' : outcome === 'closed' ? 'Closed' : 'Waiting for an answer'}`}
-    >
-      <View style={s.body}>
-        <Text style={s.q} numberOfLines={3}>{text}</Text>
-        <Text style={s.meta} numberOfLines={1}>{meta}</Text>
-      </View>
-      {answered ? (
-        <View style={s.replied}>
-          <Ionicons name="chatbubble-ellipses" size={15} color={GOLD_INK} />
+    <>
+      {!first && <View style={s.rowSep} />}
+      <Pressable
+        style={({ pressed }) => [s.row, pressed && { backgroundColor: 'rgba(255,255,255,0.04)' }]}
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={`${text}. ${answered ? 'Answered' : outcome === 'closed' ? 'Closed' : 'Waiting for an answer'}`}
+      >
+        <View style={s.body}>
+          <Text style={[s.q, !answered && outcome === 'waiting' && s.qWaiting]} numberOfLines={3}>{text}</Text>
+          <Text style={s.meta} numberOfLines={1}>{meta}</Text>
         </View>
-      ) : (
-        <Text style={s.state}>{outcome === 'closed' ? 'Closed' : 'Waiting'}</Text>
-      )}
-      <Ionicons name="chevron-forward" size={13} color="rgba(10,10,10,0.3)" />
-    </Pressable>
+        {answered ? (
+          <View style={s.replied}>
+            <Ionicons name="chatbubble-ellipses-outline" size={15} color={Dome.fg1} />
+          </View>
+        ) : (
+          <View style={s.statePill}>
+            <Text style={s.state}>{outcome === 'closed' ? 'Closed' : 'Waiting'}</Text>
+          </View>
+        )}
+      </Pressable>
+    </>
   );
 }
 
@@ -90,25 +77,25 @@ function Thread({ q, asker }) {
   const outcome = outcomeOf(q);
   const coach = firstName(q.coach?.name) || 'The coach';
   const lessonDay = q.lesson?.created_at ? dateLabel(q.lesson.created_at) : null;
+  const askedMeta = [`${asker === 'You' ? 'You asked' : `${asker} asked`} · ${dayLabel(q.created_at)}`, focus].filter(Boolean).join(' · ');
   return (
     <View style={s.thread}>
-      <Text style={s.sheetTitle}>Question to {coach}</Text>
-      {!!focus && <Text style={s.sheetFocus}>About · {focus}</Text>}
-
-      <View style={s.msg}>
-        <Text style={s.who}>{asker} · {dayLabel(q.created_at)}</Text>
-        <View style={s.bubble}><Text style={s.bubbleT}>{text}</Text></View>
-      </View>
+      <Text style={s.sheetEyebrow}>Question to {coach}</Text>
+      <Text style={s.sheetMeta}>{askedMeta}</Text>
+      <Text style={s.sheetTitle}>{text}</Text>
 
       {outcome === 'written' && (
-        <View style={[s.msg, s.msgCoach]}>
-          <Text style={[s.who, s.whoCoach]}>{coach}{q.replied_at ? ` · ${dayLabel(q.replied_at)}` : ''}</Text>
-          <View style={[s.bubble, s.bubbleCoach]}><Text style={[s.bubbleT, s.bubbleCoachT]}>{q.reply}</Text></View>
-        </View>
+        <DomeCard tone="warm" style={s.answerCard} contentStyle={s.answerIn}>
+          <View style={s.answerWho}>
+            <Initials name={q.coach?.name || coach} size={32} />
+            <Text style={s.answerWhoT} numberOfLines={1}>{coach}{q.replied_at ? ` · ${dayLabel(q.replied_at)}` : ''}</Text>
+          </View>
+          <Text style={s.answerT}>{q.reply}</Text>
+        </DomeCard>
       )}
       {outcome === 'lesson' && (
         <View style={s.note}>
-          <Ionicons name="school-outline" size={15} color={GOLD_INK} />
+          <Ionicons name="school-outline" size={16} color={Dome.gold} />
           <Text style={s.noteT}>
             {coach} answered it in person, in {lessonDay ? `the lesson of ${lessonDay}` : 'a lesson'}.
           </Text>
@@ -116,13 +103,13 @@ function Thread({ q, asker }) {
       )}
       {outcome === 'closed' && (
         <View style={s.note}>
-          <Ionicons name="close-circle-outline" size={15} color={INK_62} />
+          <Ionicons name="close-circle-outline" size={16} color={Dome.fg2} />
           <Text style={s.noteT}>{coach} closed it without a written answer.</Text>
         </View>
       )}
       {outcome === 'waiting' && (
         <View style={s.note}>
-          <Ionicons name="time-outline" size={15} color={INK_62} />
+          <Ionicons name="time-outline" size={16} color={Dome.fg2} />
           <Text style={s.noteT}>Waiting for {coach} to answer.</Text>
         </View>
       )}
@@ -134,6 +121,8 @@ export default function ChildQuestionsScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
   const isParent = useIsParentAccount();
   const openId = route?.params?.openId ?? null;
+  // Where Back goes: Train's header, or the Notifications list (a coach's reply).
+  const [backLabel] = useState(() => (route?.params && 'openId' in route.params ? 'Notifications' : 'Train'));
   const [questions, setQuestions] = useState(null); // null while loading
   const [failed, setFailed] = useState(false);
   const [child, setChild] = useState('');
@@ -191,33 +180,35 @@ export default function ChildQuestionsScreen({ navigation, route }) {
   const done = (questions || []).filter((q) => outcomeOf(q) !== 'waiting');
   const coach = firstName(questions?.find((q) => q.coach?.name)?.coach?.name);
 
+  const answeredCount = done.filter((q) => { const o = outcomeOf(q); return o === 'written' || o === 'lesson'; }).length;
+  const total = (questions || []).length;
+  const who = isParent
+    ? (child ? `${child} and ${coach || 'their coach'}` : 'Your child and their coach')
+    : `You and ${coach || 'your coach'}`;
+
   return (
     <View style={s.page}>
-      <SafeAreaView style={s.page} edges={['top', 'left', 'right']}>
+      <DomeBackground />
+      <SafeAreaView style={{ flex: 1 }} edges={['top', 'left', 'right']}>
         <View style={s.top}>
-          <TouchableOpacity style={s.back} onPress={() => navigation.goBack()} activeOpacity={0.7}
-            accessibilityRole="button" accessibilityLabel="Back">
-            <Ionicons name="chevron-back" size={19} color={INK} />
-          </TouchableOpacity>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={s.h1} numberOfLines={1}>Questions</Text>
-            <Text style={s.sub} numberOfLines={1}>
-              {isParent
-                ? (child ? `${child} and ${coach || 'their coach'}` : 'Your child and their coach')
-                : `You and ${coach || 'your coach'}`}
-            </Text>
-          </View>
+          <BackPill label={backLabel} onPress={() => navigation.goBack()} />
         </View>
 
         {questions === null ? (
           <Pulse style={s.list}>
-            <View style={s.mk}><Bone w={70} h={9} r={3} /></View>
-            <View style={s.card}>
+            <View style={s.hero}>
+              <View style={{ gap: 10 }}>
+                <Bone w={64} h={70} r={12} style={BONE} />
+                <Bone w={140} h={12} r={4} style={BONE} />
+              </View>
+            </View>
+            <View style={s.skHead}><Bone w={150} h={12} r={4} style={BONE} /></View>
+            <View style={s.skCard}>
               {[0, 1, 2].map((i) => (
-                <View key={i} style={[s.row, i > 0 && s.rowSep]}>
-                  <View style={[s.body, { gap: 7 }]}>
-                    <Bone w={i % 2 ? '70%' : '86%'} h={12} r={4} />
-                    <Bone w="40%" h={9} r={4} />
+                <View key={i} style={[s.row, { paddingVertical: 18 }]}>
+                  <View style={[s.body, { gap: 8 }]}>
+                    <Bone w={i % 2 ? '70%' : '86%'} h={13} r={4} style={BONE} />
+                    <Bone w="40%" h={10} r={4} style={BONE} />
                   </View>
                 </View>
               ))}
@@ -227,11 +218,11 @@ export default function ChildQuestionsScreen({ navigation, route }) {
           <ScrollView
             contentContainerStyle={[s.list, { paddingBottom: insets.bottom + 40 }]}
             showsVerticalScrollIndicator={false}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={INK_45} />}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Dome.fg2} />}
           >
             {questions.length === 0 ? (
               <View style={s.empty}>
-                <View style={s.emptyIcon}><Ionicons name="chatbubbles-outline" size={22} color={GOLD_INK} /></View>
+                <View style={s.emptyIcon}><Ionicons name="chatbubbles-outline" size={22} color={Dome.gold} /></View>
                 <Text style={s.emptyT}>{failed ? 'Couldn’t load the questions' : 'No questions yet'}</Text>
                 <Text style={s.emptyB}>
                   {failed
@@ -243,20 +234,40 @@ export default function ChildQuestionsScreen({ navigation, route }) {
               </View>
             ) : (
               <>
+                {/* Hero: how many still wait, against answered and asked */}
+                <View style={s.hero}>
+                  <View style={{ flexShrink: 1 }}>
+                    <Text style={s.heroN} allowFontScaling={false}>{waiting.length}</Text>
+                    <Text style={s.heroL} numberOfLines={2}>waiting for {coach || 'your coach'}</Text>
+                  </View>
+                  <View style={s.heroSide}>
+                    <View style={s.heroStat}>
+                      <Text style={s.heroStatN}>{answeredCount}</Text>
+                      <Text style={s.heroStatL}>answered</Text>
+                    </View>
+                    <View style={s.heroLine} />
+                    <View style={s.heroStat}>
+                      <Text style={s.heroStatN}>{total}</Text>
+                      <Text style={s.heroStatL}>asked</Text>
+                    </View>
+                  </View>
+                </View>
+                <Text style={s.who} numberOfLines={1}>{who}</Text>
+
                 {waiting.length > 0 && (
                   <>
-                    <Marker label="Waiting for an answer" count={waiting.length} />
-                    <View style={s.card}>
+                    <SectionHead title="Waiting for an answer" count={waiting.length} style={s.sectionHead} />
+                    <DomeCard tone="cool" style={s.card} contentStyle={s.cardIn}>
                       {waiting.map((q, i) => <Row key={q.id} q={q} first={i === 0} onPress={() => setOpen(q)} />)}
-                    </View>
+                    </DomeCard>
                   </>
                 )}
                 {done.length > 0 && (
                   <>
-                    <Marker label="Answered" count={done.length} />
-                    <View style={s.card}>
+                    <SectionHead title="Answered" count={done.length} style={s.sectionHead} />
+                    <DomeCard tone="cool" style={s.card} contentStyle={s.cardIn}>
                       {done.map((q, i) => <Row key={q.id} q={q} first={i === 0} onPress={() => setOpen(q)} />)}
-                    </View>
+                    </DomeCard>
                   </>
                 )}
                 {isParent && (
@@ -268,72 +279,113 @@ export default function ChildQuestionsScreen({ navigation, route }) {
         )}
       </SafeAreaView>
 
-      <BottomSheet visible={!!open} onClose={() => setOpen(null)} sheetStyle={s.sheet}>
+      <BottomSheet dome visible={!!open} onClose={() => setOpen(null)} sheetStyle={s.sheet} overlayColor="rgba(0,0,0,0.6)">
         <View style={s.handle} />
         <Thread q={open} asker={isParent ? (child || 'Your child') : 'You'} />
         {!!openFocus && (
-          <TouchableOpacity style={s.toFocus} onPress={goToFocus} activeOpacity={0.85} accessibilityRole="button">
-            <Ionicons name="locate-outline" size={16} color="#FFFFFF" />
-            <Text style={s.toFocusT}>Open the focus point</Text>
-          </TouchableOpacity>
+          <GoldButton
+            label="Open the focus point"
+            icon="locate-outline"
+            onPress={goToFocus}
+            full
+            height={52}
+            style={s.toFocus}
+          />
         )}
-        <TouchableOpacity style={[s.close, !!openFocus && s.closeAfterFocus]} onPress={() => setOpen(null)} activeOpacity={0.8} accessibilityRole="button">
-          <Text style={s.closeT}>Close</Text>
-        </TouchableOpacity>
+        <GhostButton
+          label="Close"
+          onPress={() => setOpen(null)}
+          full
+          height={52}
+          style={[s.close, !!openFocus && s.closeAfterFocus]}
+        />
       </BottomSheet>
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  page: { flex: 1, backgroundColor: PAGE },
-  top: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingTop: 6, paddingHorizontal: SIDE },
-  back: {
-    width: 36, height: 36, borderRadius: 11, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center',
-    shadowColor: INK, shadowOpacity: 0.07, shadowOffset: { width: 0, height: 1 }, shadowRadius: 2, elevation: 1,
+  page: { flex: 1, backgroundColor: Dome.bg },
+  top: { flexDirection: 'row', alignItems: 'center', paddingTop: 6, paddingHorizontal: Dome.side, height: 50 },
+
+  list: { paddingTop: 0 },
+  hero: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 16,
+    paddingTop: 30,
+    paddingLeft: Dome.textSide,
+    paddingRight: 24,
+    paddingBottom: 6,
   },
-  h1: { fontFamily: Fonts.bold, fontSize: 26, letterSpacing: -1.04, lineHeight: 30, color: INK },
-  sub: { fontFamily: Fonts.regular, fontSize: 12, color: INK_62, marginTop: 1 },
+  heroN: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 90, letterSpacing: -4, color: Dome.fg1 },
+  heroL: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2, marginTop: 4, marginLeft: 5 },
+  heroSide: { gap: 10, paddingBottom: 2, minWidth: 110 },
+  heroStat: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'flex-end', gap: 8 },
+  heroStatN: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: Dome.fg1 },
+  heroStatL: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  heroLine: { height: 1, backgroundColor: 'rgba(255,255,255,0.16)' },
+  who: { ...DomeText.meta, paddingHorizontal: Dome.textSide + 5, paddingTop: 10 },
 
-  list: { paddingHorizontal: SIDE, paddingTop: 6 },
-  mk: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingTop: 18, paddingBottom: 9, paddingHorizontal: 2 },
-  mkT: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.6, textTransform: 'uppercase', color: INK_62 },
-  mkLine: { flex: 1, height: 1, backgroundColor: LINE },
-  mkN: { fontFamily: Fonts.bold, fontSize: 12, color: INK, fontVariant: ['tabular-nums'] },
+  sectionHead: { paddingTop: 26 },
+  card: { marginHorizontal: Dome.side },
+  cardIn: { paddingVertical: 4 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingLeft: 22, paddingRight: 16, minHeight: 56 },
+  rowSep: { height: 1, marginLeft: 22, backgroundColor: Dome.hairline },
+  body: { flex: 1, minWidth: 0, gap: 3 },
+  q: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  qWaiting: { fontFamily: Fonts.medium },
+  meta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  replied: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center' },
+  statePill: { height: 26, paddingHorizontal: 10, borderRadius: 13, borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)', justifyContent: 'center' },
+  state: { fontFamily: Fonts.regular, fontSize: 12.5, color: Dome.link },
+  foot: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: Dome.fg2, textAlign: 'center', paddingTop: 18, paddingHorizontal: 32 },
 
-  card: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: HAIR, overflow: 'hidden' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 15, backgroundColor: '#FFFFFF' },
-  rowSep: { borderTopWidth: 1, borderTopColor: HAIR },
-  body: { flex: 1, minWidth: 0, gap: 4 },
-  q: { fontFamily: Fonts.semiBold, fontSize: 14.5, lineHeight: 19.5, letterSpacing: -0.2, color: INK },
-  meta: { fontFamily: Fonts.regular, fontSize: 11.5, color: INK_62 },
-  replied: { width: 30, height: 30, borderRadius: 15, backgroundColor: GOLD_100, alignItems: 'center', justifyContent: 'center' },
-  state: { fontFamily: Fonts.semiBold, fontSize: 11, color: INK_45 },
-  foot: { fontFamily: Fonts.regular, fontSize: 11.5, lineHeight: 17, color: INK_45, textAlign: 'center', paddingTop: 16, paddingHorizontal: 12 },
+  skHead: { paddingHorizontal: Dome.textSide, paddingTop: 30, paddingBottom: 14 },
+  skCard: { marginHorizontal: Dome.side, borderRadius: Dome.radiusCard, borderWidth: 1, borderColor: Dome.rowLine, paddingVertical: 4 },
 
-  empty: { paddingTop: 60, paddingHorizontal: 20, alignItems: 'center', gap: 8 },
-  emptyIcon: { width: 48, height: 48, borderRadius: 14, backgroundColor: GOLD_100, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
-  emptyT: { fontFamily: Fonts.semiBold, fontSize: 16, color: INK, textAlign: 'center' },
-  emptyB: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 19, color: INK_62, textAlign: 'center' },
+  empty: { paddingTop: 80, paddingHorizontal: 32, alignItems: 'center', gap: 8 },
+  emptyIcon: { width: 52, height: 52, borderRadius: 26, backgroundColor: Dome.goldWash, borderWidth: 1, borderColor: 'rgba(240,194,74,0.3)', alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  emptyT: { ...DomeText.h2, textAlign: 'center' },
+  emptyB: { ...DomeText.bodySecondary, textAlign: 'center' },
 
-  sheet: { backgroundColor: PAGE, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: SIDE, paddingTop: 10, paddingBottom: 34 },
-  handle: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(10,10,10,0.18)', marginBottom: 16 },
-  thread: { gap: 14 },
-  sheetTitle: { fontFamily: Fonts.bold, fontSize: 21, letterSpacing: -0.7, color: INK },
-  sheetFocus: { fontFamily: Fonts.semiBold, fontSize: 10, letterSpacing: 1.3, textTransform: 'uppercase', color: GOLD_INK, marginTop: -8 },
-  msg: { gap: 5, alignItems: 'flex-start' },
-  msgCoach: { alignItems: 'flex-end' },
-  who: { fontFamily: Fonts.semiBold, fontSize: 10.5, color: INK_62, paddingHorizontal: 4 },
-  whoCoach: { color: GOLD_INK },
-  bubble: { maxWidth: '88%', backgroundColor: '#FFFFFF', borderRadius: 16, borderTopLeftRadius: 5, paddingVertical: 11, paddingHorizontal: 14, borderWidth: 1, borderColor: HAIR },
-  bubbleCoach: { backgroundColor: INK, borderColor: INK, borderTopLeftRadius: 16, borderTopRightRadius: 5 },
-  bubbleT: { fontFamily: Fonts.regular, fontSize: 14.5, lineHeight: 20.5, color: INK },
-  bubbleCoachT: { color: '#FFFFFF' },
-  note: { flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: TILE, borderRadius: 12, paddingVertical: 11, paddingHorizontal: 13 },
-  noteT: { flex: 1, fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: INK },
-  toFocus: { marginTop: 20, height: 48, borderRadius: 999, backgroundColor: INK, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center' },
-  toFocusT: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: '#FFFFFF' },
+  sheet: {
+    backgroundColor: Dome.glassBottom,
+    borderTopLeftRadius: Dome.radiusCard,
+    borderTopRightRadius: Dome.radiusCard,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: Dome.border,
+    borderTopColor: Dome.borderTop,
+    paddingHorizontal: Dome.side,
+    paddingTop: 10,
+    paddingBottom: 34,
+  },
+  handle: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.22)', marginBottom: 18 },
+  thread: { gap: 0 },
+  sheetEyebrow: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.link, paddingHorizontal: 6 },
+  sheetMeta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2, paddingHorizontal: 6 },
+  sheetTitle: { fontFamily: Fonts.medium, fontSize: 24, lineHeight: 30, letterSpacing: -0.2, color: Dome.fg1, marginTop: 8, paddingHorizontal: 6 },
+  answerCard: { marginTop: 22 },
+  answerIn: { paddingTop: 18, paddingBottom: 20, paddingLeft: 22, paddingRight: 20 },
+  answerWho: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  answerWhoT: { flexShrink: 1, fontFamily: Fonts.regular, fontSize: 14, color: Dome.link },
+  answerT: { ...DomeText.body, marginTop: 12 },
+  note: {
+    marginTop: 22,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1,
+    borderColor: Dome.rowLine,
+    borderRadius: 18,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+  },
+  noteT: { flex: 1, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg1 },
+  toFocus: { marginTop: 24 },
   closeAfterFocus: { marginTop: 10 },
-  close: { marginTop: 20, height: 48, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(10,10,10,0.16)', alignItems: 'center', justifyContent: 'center' },
-  closeT: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: INK },
+  close: { marginTop: 24 },
 });

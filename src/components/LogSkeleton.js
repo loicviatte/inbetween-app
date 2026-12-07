@@ -1,9 +1,12 @@
 import React, { useEffect, useRef } from 'react';
 import { View, StyleSheet, Animated } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { DomeBackground } from './dome';
+import { Dome } from '../theme/dome';
 
-// Loading state for Lessons — same frame as the screen (header, season tiles,
-// filter tabs, a month of lesson rows) so the content lands without a jump.
+// Loading state for Lessons — same frame as the screen (header, season figures,
+// filter pill with the notes and calendar buttons, a month of lesson rows) so
+// the content lands without a jump.
 function Bone({ width, height, radius = 8, style }) {
   return (
     <View style={[sk.bone, { width, height, borderRadius: radius }, style]} />
@@ -25,62 +28,80 @@ export default function LogSkeleton() {
   }, []);
 
   return (
-    <SafeAreaView style={sk.safe} edges={['top']}>
-      <Animated.View style={{ flex: 1, opacity: pulse }}>
-        {/* Header: bell · title · calendar · notes · avatar */}
-        <View style={sk.header}>
-          <Bone width={36} height={36} radius={11} />
-          <View style={sk.headerMid}>
-            <Bone width={72} height={15} radius={5} />
-            <Bone width={120} height={10} radius={4} style={{ marginTop: 6 }} />
+    <View style={sk.root}>
+      <DomeBackground />
+      <SafeAreaView style={sk.safe} edges={['top', 'left', 'right']}>
+        <Animated.View style={{ flex: 1, opacity: pulse }}>
+          {/* Header: avatar · title · links · settings · bell */}
+          <View style={sk.header}>
+            <Bone width={44} height={44} radius={22} />
+            <View style={sk.headerMid}>
+              <Bone width={72} height={16} radius={5} />
+              <Bone width={110} height={11} radius={4} style={{ marginTop: 6 }} />
+            </View>
+            <Bone width={44} height={44} radius={22} />
+            <Bone width={44} height={44} radius={22} />
+            <Bone width={44} height={44} radius={22} />
           </View>
-          <Bone width={36} height={36} radius={11} style={{ marginRight: 9 }} />
-          <Bone width={36} height={36} radius={11} style={{ marginRight: 9 }} />
-          <Bone width={36} height={36} radius={18} />
-        </View>
 
-        {/* Season tiles */}
-        <View style={sk.tiles}>
-          {[0, 1, 2].map((i) => <View key={i} style={sk.tile} />)}
-        </View>
+          {/* Lessons · corrections · on the floor */}
+          <View style={sk.figures}>
+            {[0, 1, 2].map((i) => (
+              <View key={i} style={[sk.figure, i === 1 && { alignItems: 'center' }, i === 2 && { alignItems: 'flex-end' }]}>
+                <Bone width={56} height={38} radius={8} />
+                <Bone width={70} height={12} radius={4} style={{ marginTop: 8 }} />
+              </View>
+            ))}
+          </View>
 
-        {/* All · Group · Private */}
-        <View style={sk.tabs}>
-          <Bone width={24} height={13} radius={4} />
-          <Bone width={46} height={13} radius={4} />
-          <Bone width={52} height={13} radius={4} />
-        </View>
+          {/* All · Group · Private, then notes and calendar */}
+          <View style={sk.tabs}>
+            <Bone width={214} height={48} radius={24} />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Bone width={48} height={48} radius={24} />
+              <Bone width={48} height={48} radius={24} />
+            </View>
+          </View>
 
-        {/* A month of lessons */}
-        <View style={sk.list}>
-          <Bone width={110} height={9} radius={3} style={{ marginBottom: 10 }} />
+          {/* A month of lessons */}
+          <View style={sk.monthHead}>
+            <Bone width={120} height={15} radius={5} />
+            <Bone width={60} height={12} radius={4} />
+          </View>
           <View style={sk.card}>
             {[0, 1, 2].map((i) => (
-              <View key={i} style={[sk.row, i > 0 && sk.rowSep]}>
-                <Bone width={36} height={36} radius={10} />
-                <View style={{ flex: 1, gap: 7 }}>
-                  <Bone width="78%" height={13} radius={4} />
-                  <Bone width="46%" height={9} radius={3} />
+              <View key={i}>
+                {i > 0 ? <View style={sk.rowSep} /> : null}
+                <View style={sk.row}>
+                  <View style={{ width: 40, alignItems: 'center', gap: 5 }}>
+                    <Bone width={28} height={20} radius={5} />
+                    <Bone width={24} height={10} radius={3} />
+                  </View>
+                  <View style={{ flex: 1, gap: 8 }}>
+                    <Bone width="78%" height={15} radius={5} />
+                    <Bone width="52%" height={11} radius={4} />
+                  </View>
                 </View>
               </View>
             ))}
           </View>
-        </View>
-      </Animated.View>
-    </SafeAreaView>
+        </Animated.View>
+      </SafeAreaView>
+    </View>
   );
 }
 
 const sk = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F2F0EB' },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 6 },
-  headerMid: { flex: 1, marginHorizontal: 11 },
-  tiles: { flexDirection: 'row', gap: 8, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 14 },
-  tile: { flex: 1, height: 64, borderRadius: 13, backgroundColor: '#FFFFFF' },
-  tabs: { flexDirection: 'row', gap: 22, paddingHorizontal: 20, paddingBottom: 12, marginHorizontal: 20, paddingLeft: 0, borderBottomWidth: 1, borderBottomColor: 'rgba(10,10,10,0.12)' },
-  list: { paddingHorizontal: 20, paddingTop: 20 },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 16, overflow: 'hidden' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 13, paddingHorizontal: 15 },
-  rowSep: { borderTopWidth: 1, borderTopColor: 'rgba(10,10,10,0.07)' },
-  bone: { backgroundColor: 'rgba(10,10,10,0.07)' },
+  root: { flex: 1, backgroundColor: Dome.bg },
+  safe: { flex: 1 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: Dome.side, height: 44, marginTop: 4 },
+  headerMid: { flex: 1 },
+  figures: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 26, paddingTop: 34, paddingBottom: 6 },
+  figure: { alignItems: 'flex-start' },
+  tabs: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Dome.side, paddingTop: 24 },
+  monthHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Dome.textSide, paddingTop: 28, paddingBottom: 12 },
+  card: { marginHorizontal: Dome.side, borderRadius: Dome.radiusCard, paddingVertical: 5, backgroundColor: 'rgba(255,255,255,0.03)', borderWidth: 1, borderColor: Dome.border },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 15, paddingHorizontal: 20 },
+  rowSep: { height: 1, marginLeft: 76, backgroundColor: Dome.hairline },
+  bone: { backgroundColor: 'rgba(255,255,255,0.08)' },
 });

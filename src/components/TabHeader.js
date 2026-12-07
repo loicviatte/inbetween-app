@@ -179,6 +179,7 @@ export default function TabHeader({ navigation, onProfilePress, editMode = false
         </View>
         {nudge.mode === 'banner' ? <ChildPhoneBanner nudge={nudge} style={{ marginTop: 12 }} /> : null}
         <AccountSheet
+          dome
           visible={accountOpen}
           onClose={() => setAccountOpen(false)}
           onOpenSettings={() => navigation.navigate('PROFILE', { tab: 'settings' })}

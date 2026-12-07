@@ -22,7 +22,6 @@ import {
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
-import Slider from '@react-native-community/slider';
 import {
   AudioModule,
   RecordingPresets,
@@ -30,7 +29,6 @@ import {
   useAudioRecorder,
 } from 'expo-audio';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, {
@@ -40,17 +38,21 @@ import Svg, {
   Stop,
   Circle as SvgCircle,
   Path as SvgPath,
+  Rect as SvgRect,
+  Line as SvgLine,
   Text as SvgText,
 } from 'react-native-svg';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
-import { Colors, Fonts, Spacing } from '../theme';
-import HeroCardGradient from '../components/HeroCardGradient';
+import { Fonts } from '../theme';
+import { Dome, DomeType, DomeText } from '../theme/dome';
+import { DomeBackground, Glass, DomeCard, BackPill, GoldButton, GhostButton } from '../components/dome';
+import { PlayIcon } from '../components/dome/icons';
 
 // Sessions shorter than this don't count as a real practice — the prompt
 // asks the user to keep training or cancel outright.
 const MIN_SESSION_SECONDS = 180; // 3 minutes
-import { getFocusPointById, getClassInputsForFocus, getClassInputs, getTrainingSessionsThisWeek, getTeacherContextForAI, askCoach } from '../storage/storage';
+import { getFocusPointById, getClassInputsForFocus, getTrainingSessionsThisWeek, getTeacherContextForAI, askCoach } from '../storage/storage';
 import { callClaudeChat } from '../services/ai/anthropic';
 import { supabase } from '../services/supabase/client';
 import { completeTrainingSession, getSessionLabel } from '../utils/algorithm';
@@ -155,7 +157,7 @@ function UrgencyDots({ value }) {
   return (
     <View style={modal.urgencyDots}>
       {[1, 2, 3, 4, 5].map((n) => (
-        <View key={n} style={[modal.urgencyDot, n <= value && { backgroundColor: Colors.activeLog }]} />
+        <View key={n} style={[modal.urgencyDot, n <= value && { backgroundColor: Dome.gold }]} />
       ))}
     </View>
   );
@@ -172,15 +174,23 @@ function ClassInputModal({ input, onClose }) {
           {/* Header */}
           <View style={modal.header}>
             <Text style={modal.date}>{formatDate(input.created_at)}</Text>
-            <TouchableOpacity onPress={onClose} style={modal.closeBtn} activeOpacity={0.7}>
-              <Text style={modal.closeIcon}>✕</Text>
+            <TouchableOpacity
+              onPress={onClose}
+              style={modal.closeBtn}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+            >
+              <Glass radius={18} style={modal.closeGlass}>
+                <Ionicons name="close" size={18} color={Dome.fg1} />
+              </Glass>
             </TouchableOpacity>
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false}>
             {/* Your Notes */}
             <View style={modal.section}>
-              <Text style={modal.sectionLabel}>Your Notes</Text>
+              <Text style={modal.sectionLabel}>Your notes</Text>
 
               {!!input.class_summary && (
                 <View style={[modal.card, { marginBottom: 10 }]}>
@@ -221,7 +231,7 @@ function ClassInputModal({ input, onClose }) {
               <>
                 <View style={modal.divider} />
                 <View style={modal.section}>
-                  <Text style={modal.sectionLabel}>Linked Focus</Text>
+                  <Text style={modal.sectionLabel}>Linked focus</Text>
                   {!!input.ai_primary_focus && (
                     <View style={[modal.focusChip, { marginBottom: input.ai_secondary_focus ? 8 : 0 }]}>
                       <View style={modal.fpDot} />
@@ -230,7 +240,7 @@ function ClassInputModal({ input, onClose }) {
                   )}
                   {!!input.ai_secondary_focus && (
                     <View style={modal.focusChip}>
-                      <View style={[modal.fpDot, { backgroundColor: Colors.activeFocus }]} />
+                      <View style={[modal.fpDot, { backgroundColor: Dome.blueSoft }]} />
                       <Text style={modal.focusChipText}>{input.ai_secondary_focus}</Text>
                     </View>
                   )}
@@ -256,30 +266,180 @@ function FocusPager({ focusPoint }) {
   );
 }
 
-// ─── Feeling Slider ───────────────────────────────────────────────────────────
+// ─── Dome pieces local to this screen ─────────────────────────────────────────
 
-function FeelingSlider({ value, onChange }) {
-  const sliderValue = value !== null ? value : 2; // default center
-
+// The assistant mark on the round glass button: a gold four-point star.
+function AssistantMark({ size = 26 }) {
   return (
-    <View style={sl.wrap}>
-      <Slider
-        style={sl.slider}
-        minimumValue={0}
-        maximumValue={4}
-        step={1}
-        value={sliderValue}
-        onValueChange={onChange}
-        minimumTrackTintColor={Colors.orange}
-        maximumTrackTintColor="rgba(17,12,17,0.12)"
-        thumbTintColor={Colors.orange}
-      />
-      <View style={sl.row}>
-        {FEELINGS.map((f, i) => (
-          <Text key={i} style={[sl.label, value === i && sl.labelOn]}>{f.label}</Text>
-        ))}
+    <Svg width={size} height={size} viewBox="-14 -14 28 28">
+      <Defs>
+        <SvgLinearGradient id="asstMark" x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor={Dome.goldSoft} />
+          <Stop offset="1" stopColor={Dome.goldDeep} />
+        </SvgLinearGradient>
+      </Defs>
+      <SvgPath d={STAR_PATH} fill="url(#asstMark)" />
+    </Svg>
+  );
+}
+
+function AssistantButton({ open, onPress }) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.8}
+      accessibilityRole="button"
+      accessibilityLabel={open ? 'Close the AI coach assistant' : 'Ask your AI coach assistant'}
+      style={styles.asstBtn}
+    >
+      <Glass radius={30} style={styles.asstGlass}>
+        {open ? <Ionicons name="close" size={24} color={Dome.fg1} /> : <AssistantMark />}
+      </Glass>
+    </TouchableOpacity>
+  );
+}
+
+function PauseGlyph({ size = 16, color = Dome.fg1 }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <SvgRect x="5" y="4" width="5" height="16" rx="1.6" fill={color} />
+      <SvgRect x="14" y="4" width="5" height="16" rx="1.6" fill={color} />
+    </Svg>
+  );
+}
+
+function StopGlyph({ size = 14, color = Dome.link }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <SvgRect x="6" y="6" width="12" height="12" rx="2.5" stroke={color} strokeWidth={2} />
+    </Svg>
+  );
+}
+
+// The dark pill of the running session (Pause): glass gradient, 60pt.
+function DarkPillButton({ label, icon, onPress, accessibilityLabel }) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || label}
+      style={styles.darkPill}
+    >
+      <Glass radius={30} style={styles.darkPillInner}>
+        {icon}
+        <Text style={styles.darkPillText}>{label}</Text>
+      </Glass>
+    </TouchableOpacity>
+  );
+}
+
+// The session timer drawn as a dome: a thin white arc with the gold
+// progress riding along it, the time in the middle.
+function ArcTimer({ width, progress, timeLeft, duration, overTime }) {
+  const H = 192;
+  const x0 = 16;
+  const x1 = width - 16;
+  const half = (x1 - x0) / 2;
+  const r = 250 * (width / 390);
+  const h = Math.sqrt(Math.max(0, r * r - half * half));
+  const sag = r - h;
+  const y0 = 42 + sag;
+  const cx = width / 2;
+  const cy = y0 + h;
+  const theta = 2 * Math.asin(Math.min(1, half / r));
+  const arcLen = r * theta;
+  const p = Math.max(0, Math.min(1, progress));
+  const phi0 = Math.atan2(y0 - cy, x0 - cx);
+  const tipX = cx + r * Math.cos(phi0 + p * theta);
+  const d = `M ${x0} ${y0} A ${r} ${r} 0 0 1 ${x1} ${y0}`;
+  const dash = `${(p * arcLen).toFixed(1)} ${arcLen.toFixed(1)}`;
+  const label = overTime > 0
+    ? `${formatTime(timeLeft)}, ${formatTime(overTime)} over your ${duration} minutes`
+    : `${formatTime(timeLeft)} left of ${duration} minutes`;
+  return (
+    <View style={[styles.arcWrap, { height: H }]} accessibilityRole="timer" accessibilityLabel={label}>
+      <Svg width={width} height={176} style={StyleSheet.absoluteFill}>
+        <Defs>
+          <SvgLinearGradient id="fsTrack" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={width} y2="0">
+            <Stop offset="0" stopColor="#ffffff" stopOpacity="0" />
+            <Stop offset="0.16" stopColor="#ffffff" stopOpacity="0.46" />
+            <Stop offset="0.84" stopColor="#ffffff" stopOpacity="0.46" />
+            <Stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+          </SvgLinearGradient>
+          <SvgLinearGradient id="fsArc" gradientUnits="userSpaceOnUse" x1={x0} y1="0" x2={Math.max(x0 + 1, tipX)} y2="0">
+            <Stop offset="0" stopColor={Dome.goldDeep} stopOpacity="0.18" />
+            <Stop offset="0.5" stopColor={Dome.gold} stopOpacity="0.65" />
+            <Stop offset="1" stopColor={Dome.goldSoft} stopOpacity="1" />
+          </SvgLinearGradient>
+        </Defs>
+        <SvgPath d={d} fill="none" stroke="url(#fsTrack)" strokeWidth={1} />
+        {p > 0 ? (
+          <>
+            <SvgPath d={d} fill="none" stroke="url(#fsArc)" strokeWidth={14} strokeLinecap="round" strokeDasharray={dash} opacity={0.22} />
+            <SvgPath d={d} fill="none" stroke="url(#fsArc)" strokeWidth={5} strokeLinecap="round" strokeDasharray={dash} />
+          </>
+        ) : null}
+      </Svg>
+      <View style={styles.arcCenter}>
+        <Text style={styles.arcTime}>{formatTime(timeLeft)}</Text>
+        {overTime > 0 ? (
+          <Text style={styles.overTimeText}>+ {formatTime(overTime)}</Text>
+        ) : (
+          <Text style={styles.arcCaption}>left of {duration} min</Text>
+        )}
       </View>
     </View>
+  );
+}
+
+// Compact timer (when the card is read in full or the assistant is open):
+// the time on one line and a straight gold progress bar under it.
+function LineTimer({ progress, timeLeft, duration, overTime }) {
+  const pct = `${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%`;
+  return (
+    <View style={styles.lineWrap} accessibilityRole="timer" accessibilityLabel={`${formatTime(timeLeft)} left of ${duration} minutes`}>
+      <View style={styles.lineRow}>
+        <Text style={styles.lineTime}>{formatTime(timeLeft)}</Text>
+        {overTime > 0 ? (
+          <Text style={[styles.lineCaption, { color: Dome.gold }]}>+ {formatTime(overTime)}</Text>
+        ) : (
+          <Text style={styles.lineCaption}>left of {duration} min</Text>
+        )}
+      </View>
+      <View style={styles.lineTrackWrap}>
+        <LinearGradient
+          colors={['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.46)', 'rgba(255,255,255,0)']}
+          locations={[0, 0.8, 1]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={styles.lineTrack}
+        />
+        <View style={[styles.lineGlow, { width: pct }]} />
+        <LinearGradient
+          colors={['rgba(232,181,48,0.18)', Dome.gold, Dome.goldSoft]}
+          locations={[0, 0.5, 1]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={[styles.lineFill, { width: pct }]}
+        />
+      </View>
+    </View>
+  );
+}
+
+// A centred dark dialog (stop confirm, overrun, too-short session).
+function DomeDialog({ visible, onRequestClose, onBackdropPress, children }) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onRequestClose}>
+      <Pressable style={dlg.backdrop} onPress={onBackdropPress}>
+        <Pressable onPress={() => { /* swallow */ }}>
+          <DomeCard tone="cool" contentStyle={dlg.inner}>
+            {children}
+          </DomeCard>
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 
@@ -379,7 +539,7 @@ function GoldNumber({ value, gradientId, variant = 'gold' }) {
   const stops = GRADIENT_STOPS[variant] || GRADIENT_STOPS.gold;
   return (
     <View style={fm.goldNumberWrap}>
-      <Svg width="100%" height={210}>
+      <Svg width="100%" height={150}>
         <Defs>
           <SvgLinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
             {stops.map((s) => (
@@ -389,10 +549,10 @@ function GoldNumber({ value, gradientId, variant = 'gold' }) {
         </Defs>
         <SvgText
           x="50%"
-          y="178"
-          fontSize="200"
-          fontFamily={Fonts.extraBold}
-          fontWeight="800"
+          y="128"
+          fontSize="112"
+          fontFamily={DomeType.numeric}
+          letterSpacing="-4"
           fill={`url(#${gradientId})`}
           textAnchor="middle"
         >
@@ -701,9 +861,13 @@ function SessionFeelingModal({ visible, focusName, prevSessionCount, onSave, onS
     <Modal visible={visible} transparent animationType="none" onRequestClose={() => {}}>
       <Animated.View style={[fm.container, { transform: [{ translateY: slideAnim }] }]} onStartShouldSetResponder={() => { Keyboard.dismiss(); return false; }}>
 
+        <DomeBackground />
         <CineBackdrop pulse={contentFade} />
 
-        <Animated.View style={[fm.badgeFloater, { transform: [{ translateY: badgeTranslateY }] }]}>
+        <Animated.View style={[fm.badgeFloater, { top: insets.top + 24, transform: [{ translateY: badgeTranslateY }] }]}>
+          <Animated.View style={[fm.eyebrowBlock, { opacity: contentFade }]}>
+            <Text style={fm.eyebrowFocus} numberOfLines={1}>Session done · {focusName || ''}</Text>
+          </Animated.View>
           <SessionCountBadge
             prev={prevSessionCount}
             next={nextCount}
@@ -711,60 +875,74 @@ function SessionFeelingModal({ visible, focusName, prevSessionCount, onSave, onS
             onComplete={handleAnimationComplete}
           />
           <Animated.View style={[fm.eyebrowBlock, { opacity: contentFade }]}>
-            <View style={fm.eyebrowDashRow}>
-              <View style={fm.eyebrowDash} />
-              <Text style={fm.eyebrowFocus} numberOfLines={1}>{(focusName || '').toUpperCase()}</Text>
-              <View style={fm.eyebrowDash} />
-            </View>
             <Text style={fm.eyebrowSessions}>
-              {nextCount} {nextCount === 1 ? 'SESSION' : 'SESSIONS'}
+              {nextCount === 1 ? 'session' : 'sessions'} on this focus
             </Text>
           </Animated.View>
         </Animated.View>
 
         <Animated.View style={[fm.glassCard, { opacity: contentFade, bottom: insets.bottom + 14, transform: [{ translateY: cardLift }] }]}>
-          <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFill} />
           <View style={fm.glassInner}>
             <Text style={fm.questionText}>How did it go?</Text>
 
-            <View style={fm.pillsRow}>
+            <View style={fm.pillsRow} accessibilityRole="radiogroup">
               {FEELINGS.map((f, i) => {
                 const on = feelingIdx === i;
+                const pillText = (
+                  <Text
+                    style={[fm.pillText, on && fm.pillTextSel]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
+                  >
+                    {f.label}
+                  </Text>
+                );
                 return (
                   <TouchableOpacity
                     key={i}
-                    style={[fm.pill, on && fm.pillSel]}
+                    style={fm.pillTouch}
                     activeOpacity={0.7}
                     onPress={() => setFeelingIdx(i)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: on }}
+                    accessibilityLabel={f.label}
                   >
-                    <Text
-                      style={[fm.pillText, on && fm.pillTextSel]}
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.8}
-                    >
-                      {f.label}
-                    </Text>
+                    {on ? (
+                      <View style={[fm.pill, fm.pillSel]}>{pillText}</View>
+                    ) : (
+                      <Glass radius={26} shadow={false} style={fm.pill}>{pillText}</Glass>
+                    )}
                   </TouchableOpacity>
                 );
               })}
             </View>
 
+            <View style={fm.noteHead}>
+              <Text style={fm.noteTitle}>A note</Text>
+              <Text style={fm.noteOptional}>optional</Text>
+            </View>
             <TextInput
               style={fm.noteDark}
-              placeholder="Add a note (optional)"
-              placeholderTextColor="rgba(255,255,255,0.4)"
+              placeholder="What clicked, what didn’t"
+              placeholderTextColor={Dome.muted}
               multiline
               numberOfLines={2}
               maxLength={300}
               value={note}
               onChangeText={setNote}
               textAlignVertical="top"
+              keyboardAppearance="dark"
             />
 
-            <TouchableOpacity style={fm.ctaBtn} onPress={handleSave} activeOpacity={0.88} disabled={saving}>
-              <Text style={fm.ctaText}>{saving ? 'Saving…' : 'Continue'}</Text>
-            </TouchableOpacity>
+            <GoldButton
+              label={saving ? 'Saving…' : 'Done'}
+              onPress={handleSave}
+              disabled={saving}
+              height={58}
+              full
+              textStyle={fm.ctaText}
+            />
           </View>
         </Animated.View>
 
@@ -774,66 +952,102 @@ function SessionFeelingModal({ visible, focusName, prevSessionCount, onSave, onS
 }
 
 // ─── Duration Picker ─────────────────────────────────────────────────────────
+// A horizontal ruler: the minutes scroll under a gold needle, the one on the
+// needle is the session length.
 
-const ITEM_H = 40;
+const ITEM_W = 80;
 
 function DurationPicker({ value, onChange }) {
+  const { width } = useWindowDimensions();
   const defaultIdx = Math.max(0, DURATIONS.indexOf(value));
-  const scrollY = useRef(new Animated.Value(defaultIdx * ITEM_H)).current;
+  const scrollX = useRef(new Animated.Value(defaultIdx * ITEM_W)).current;
+  const scrollRef = useRef(null);
+  const side = (width - ITEM_W) / 2;
 
   function onScrollEnd(e) {
-    const y = e.nativeEvent.contentOffset.y;
-    const idx = Math.max(0, Math.min(DURATIONS.length - 1, Math.round(y / ITEM_H)));
+    const x = e.nativeEvent.contentOffset.x;
+    const idx = Math.max(0, Math.min(DURATIONS.length - 1, Math.round(x / ITEM_W)));
     onChange(DURATIONS[idx]);
   }
 
+  // VoiceOver: swipe up/down steps through the same list the ruler shows.
+  function onA11yAction(e) {
+    const cur = Math.max(0, DURATIONS.indexOf(value));
+    const next = e.nativeEvent.actionName === 'increment'
+      ? Math.min(DURATIONS.length - 1, cur + 1)
+      : Math.max(0, cur - 1);
+    if (next === cur) return;
+    scrollRef.current?.scrollTo({ x: next * ITEM_W, animated: true });
+    onChange(DURATIONS[next]);
+  }
+
   return (
-    <View style={dp.row}>
-      <View>
-        <Text style={dp.labelSmall}>Focus training</Text>
-        <Text style={dp.labelBig}>time</Text>
-      </View>
-      <View style={dp.wheel}>
-        <View pointerEvents="none" style={dp.selectionLine} />
-        <View pointerEvents="none" style={[dp.selectionLine, dp.selectionLineBottom]} />
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          snapToInterval={ITEM_H}
-          decelerationRate="fast"
-          contentOffset={{ x: 0, y: defaultIdx * ITEM_H }}
-          onMomentumScrollEnd={onScrollEnd}
-          scrollEventThrottle={16}
-          onScroll={Animated.event(
-            [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-            { useNativeDriver: false }
-          )}
-          contentContainerStyle={dp.content}
-        >
-          {DURATIONS.map((d, i) => {
-            const center = i * ITEM_H;
-            const inputRange = [
-              center - ITEM_H,
-              center,
-              center + ITEM_H,
-            ];
-            const opacity = scrollY.interpolate({
-              inputRange,
-              outputRange: [0.2, 1, 0.2],
-              extrapolate: 'clamp',
-            });
-            const scale = scrollY.interpolate({
-              inputRange,
-              outputRange: [0.78, 1, 0.78],
-              extrapolate: 'clamp',
-            });
-            return (
-              <Animated.View key={d} style={[dp.item, { opacity, transform: [{ scale }] }]}>
-                <Text style={dp.num}>{d}</Text>
-                <Text style={dp.unit}>min</Text>
+    <View
+      style={dp.wrap}
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel="Training time"
+      accessibilityValue={{ text: `${value} minutes` }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={onA11yAction}
+    >
+      <Text style={dp.label}>Training time</Text>
+      <Animated.ScrollView
+        ref={scrollRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        snapToInterval={ITEM_W}
+        decelerationRate="fast"
+        contentOffset={{ x: defaultIdx * ITEM_W, y: 0 }}
+        onMomentumScrollEnd={onScrollEnd}
+        scrollEventThrottle={16}
+        onScroll={Animated.event(
+          [{ nativeEvent: { contentOffset: { x: scrollX } } }],
+          { useNativeDriver: false }
+        )}
+        contentContainerStyle={{ paddingHorizontal: side }}
+        style={dp.scroller}
+      >
+        {DURATIONS.map((d, i) => {
+          const center = i * ITEM_W;
+          const inputRange = [center - 3 * ITEM_W, center - 2 * ITEM_W, center - ITEM_W, center, center + ITEM_W, center + 2 * ITEM_W, center + 3 * ITEM_W];
+          const bigOpacity = scrollX.interpolate({ inputRange, outputRange: [0, 0, 0, 1, 0, 0, 0], extrapolate: 'clamp' });
+          const smallOpacity = scrollX.interpolate({ inputRange, outputRange: [0, 0.35, 0.75, 0, 0.75, 0.35, 0], extrapolate: 'clamp' });
+          const tickOpacity = scrollX.interpolate({ inputRange, outputRange: [0, 0.45, 1, 1, 1, 0.45, 0], extrapolate: 'clamp' });
+          return (
+            <View key={d} style={dp.item}>
+              <View style={dp.numBox}>
+                <Animated.Text style={[dp.numSmall, { opacity: smallOpacity }]} allowFontScaling={false}>{d}</Animated.Text>
+                <Animated.View style={[dp.bigRow, { opacity: bigOpacity }]}>
+                  <Text style={[dp.unit, { opacity: 0 }]} allowFontScaling={false}>min</Text>
+                  <Text style={dp.numBig} allowFontScaling={false}>{d}</Text>
+                  <Text style={dp.unit} allowFontScaling={false}>min</Text>
+                </Animated.View>
+              </View>
+              <Animated.View style={{ opacity: tickOpacity }}>
+              <Svg width={ITEM_W} height={30}>
+                {[-32, -16, 0, 16, 32].map((o) => (
+                  <SvgLine
+                    key={o}
+                    x1={ITEM_W / 2 + o}
+                    x2={ITEM_W / 2 + o}
+                    y1={o === 0 ? 4 : 12}
+                    y2={26}
+                    stroke="#ffffff"
+                    strokeOpacity={o === 0 ? 0.5 : 0.32}
+                    strokeWidth={o === 0 ? 1.5 : 1}
+                  />
+                ))}
+              </Svg>
               </Animated.View>
-            );
-          })}
-        </ScrollView>
+            </View>
+          );
+        })}
+      </Animated.ScrollView>
+      {/* The needle */}
+      <View pointerEvents="none" style={[dp.needleWrap, { left: width / 2 - 6 }]}>
+        <View style={dp.needleGlow} />
+        <LinearGradient colors={[Dome.goldSoft, 'rgba(232,181,48,0.2)']} style={dp.needle} />
       </View>
     </View>
   );
@@ -1676,55 +1890,88 @@ I don't have that in your data, but you can send the question to your coach if y
   }
 
   const progress = sessionActive ? 1 - timeLeft / (duration * 60) : sessionDone ? 1 : 0;
-  const slotLabel = rank === 0 ? 'Main Focus' : 'Secondary Focus';
+  const slotLabel = rank === 0 ? 'Main focus' : 'Secondary focus';
 
   const dataReady = !!focusPoint;
+  const { width: winW } = useWindowDimensions();
+
+  // Layout states of the Dome design: before start (DF-Start), running
+  // (DF-Active, compact timer when the card is read in full or the assistant
+  // is open: DF-Active-More), paused (DX-Session-Paused).
+  const isPaused = sessionActive && sessionPaused && !partnerView;
+  const compactTimer = sessionActive && (contextExpanded || aiOpen);
+  const showFullCard = !sessionActive || contextExpanded;
+  const hasMore = sessionActive
+    ? !!(focusPoint?.subtitle || focusPoint?.context || focusPoint?.coach_note)
+    : !!focusPoint?.context;
+
+  const holdToEnd = (
+    <Pressable
+      style={styles.holdBtn}
+      accessibilityRole="button"
+      accessibilityLabel="Hold to end session"
+      accessibilityHint="Press and hold for two seconds"
+      onPressIn={() => {
+        Animated.timing(stopHoldAnim, { toValue: 1, duration: 2000, useNativeDriver: false }).start(({ finished }) => {
+          if (finished) { handleEndSession(); stopHoldAnim.setValue(0); }
+        });
+      }}
+      onPressOut={() => {
+        stopHoldAnim.stopAnimation();
+        Animated.timing(stopHoldAnim, { toValue: 0, duration: 200, useNativeDriver: false }).start();
+      }}
+    >
+      <Animated.View style={[styles.holdFill, { width: stopHoldAnim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]} />
+      <StopGlyph />
+      <Text style={styles.holdText}>Hold to end session</Text>
+    </Pressable>
+  );
 
   return (
-    <View style={{ flex: 1 }}>
-    <LinearGradient
-      colors={['#F2F2EF', '#F8F2E2', '#F4EAD0', '#FFFFFF', '#FFFFFF']}
-      locations={[0, 0.22, 0.42, 0.6, 1]}
-      style={StyleSheet.absoluteFillObject}
-    />
+    <View style={{ flex: 1, backgroundColor: Dome.bg }}>
+    <DomeBackground />
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
 
-      {/* ── Fixed header (shared across all pages) ── */}
+      {/* ── Fixed header ── */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn} activeOpacity={0.7}>
-          <Text style={styles.backArrow}>←</Text>
-          <Text style={styles.backLabel}>Train</Text>
-        </TouchableOpacity>
-        <View style={styles.slotBadge}>
-          <Text style={styles.slotBadgeText}>{slotLabel}</Text>
-        </View>
+        <BackPill label="Train" onPress={() => navigation.goBack()} />
       </View>
 
-      {/* ── Training screen ── */}
+      {isPaused ? (
+        /* ── Paused (DX-Session-Paused) ── */
+        <View style={{ flex: 1 }}>
+          <View style={styles.pausedCenter} accessibilityRole="timer" accessibilityLabel={`Paused, ${formatTime(timeLeft)} left of ${duration} minutes`}>
+            <Text style={styles.pausedEyebrow} numberOfLines={1}>Paused · {focusPoint?.name || '—'}</Text>
+            <Text style={styles.pausedTime} allowFontScaling={false}>{formatTime(timeLeft)}</Text>
+            {overTime > 0 ? (
+              <Text style={styles.overTimeText}>+ {formatTime(overTime)}</Text>
+            ) : (
+              <Text style={styles.pausedCaption}>left of {duration} minutes</Text>
+            )}
+          </View>
+          <View style={styles.pausedActions}>
+            <GoldButton label="Resume" icon={<PlayIcon size={16} />} onPress={resumeSession} height={58} full textStyle={styles.bigBtnText} />
+            <GhostButton label="Restart session" onPress={() => setShowStopConfirm(true)} height={56} full style={styles.ghostSoft} />
+            {holdToEnd}
+          </View>
+        </View>
+      ) : (
       <View style={{ flex: 1 }}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
 
+          {/* Timer — above the card once the session runs */}
+          {sessionActive && !sessionDone && (
+            compactTimer
+              ? <LineTimer progress={progress} timeLeft={timeLeft} duration={duration} overTime={overTime} />
+              : <ArcTimer width={winW} progress={progress} timeLeft={timeLeft} duration={duration} overTime={overTime} />
+          )}
+
           {/* Focus Card — expands downward to include AI chat, same as "read more" */}
-          <View style={[styles.focusCard, couple && { backgroundColor: '#2E4670' }]}>
-            {/* Accent glow top-right — gold for solo, blue for couple */}
-            <LinearGradient
-              colors={couple
-                ? ['rgba(143,176,221,0.20)', 'transparent', 'transparent']
-                : ['rgba(242,185,64,0.22)', 'transparent', 'transparent']}
-              locations={[0, 0.55, 1]}
-              start={{ x: 1, y: 0 }}
-              end={{ x: 0, y: 1 }}
-              style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
-              pointerEvents="none"
-            />
-
-            {/* "?" toggle — always visible, absolute positioned */}
-            {dataReady && (
-              <TouchableOpacity style={styles.aiToggleBtn} onPress={toggleAiPanel} activeOpacity={0.7} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
-                <Text style={styles.aiToggleIcon}>{aiOpen ? '✕' : 'Ask Assistant'}</Text>
-              </TouchableOpacity>
-            )}
-
+          <DomeCard
+            tone={couple ? 'warm' : 'cool'}
+            style={[styles.focusCard, sessionActive && { marginTop: compactTimer ? 18 : 10 }]}
+            contentStyle={[styles.focusCardInner, sessionActive && !contextExpanded && !aiOpen && { paddingTop: 16, paddingBottom: 12 }]}
+          >
             {/* Skeleton bones — visible while loading */}
             {!dataReady && <SessionSkeletonBones />}
 
@@ -1732,41 +1979,47 @@ I don't have that in your data, but you can send the question to your coach if y
             {dataReady && (
             <Animated.View style={{ opacity: contentFade }}>
 
-            <Text style={styles.sessionLabel}>{getSessionLabel(sessionCount)}</Text>
-            <Text style={styles.focusName}>{focusPoint?.name || '—'}</Text>
+            <Text style={styles.sessionLabel}>{slotLabel} · {getSessionLabel(sessionCount).toLowerCase()}</Text>
+            <Text style={[styles.focusName, sessionActive && styles.focusNameActive]}>{focusPoint?.name || '—'}</Text>
 
-            {/* Subtitle/pager — hidden when AI open */}
+            {/* Subtitle / context / coach note — hidden when AI open */}
             {!aiOpen && (
             <View>
-              {focusPoint?.subtitle ? (
-                <View style={styles.subtitleWrap}>
-                  <Text style={styles.focusSubtitle}>{focusPoint.subtitle}</Text>
-                  {focusPoint?.context ? (
-                    <TouchableOpacity onPress={() => toggleContext()} activeOpacity={0.7} style={styles.readMoreBtn}>
-                      <Text style={styles.readMoreText}>{contextExpanded ? 'Read less ↑' : 'Read more ↓'}</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  {focusPoint?.context ? (
-                    <>
-                      <Text style={[styles.focusContext, { position: 'absolute', opacity: 0, zIndex: -1 }]} onLayout={e => { if (!contextHeight) setContextHeight(e.nativeEvent.layout.height + 4); }}>
-                        {focusPoint.context}
-                      </Text>
-                      <Animated.View style={{ height: contextAnim.interpolate({ inputRange: [0, 1], outputRange: [0, Math.min(contextHeight || 200, 200)], extrapolate: 'clamp' }), overflow: 'hidden' }}>
-                        <ScrollView
-                          style={{ flex: 1 }}
-                          contentContainerStyle={{ paddingBottom: 4 }}
-                          nestedScrollEnabled
-                          showsVerticalScrollIndicator
-                          scrollEnabled={contextExpanded}
-                        >
-                          <Text style={styles.focusContext}>{focusPoint.context}</Text>
-                        </ScrollView>
-                      </Animated.View>
-                    </>
-                  ) : null}
-                </View>
+              {showFullCard && focusPoint?.subtitle ? (
+                <Text style={styles.focusSubtitle}>{focusPoint.subtitle}</Text>
               ) : null}
-              <FocusPager focusPoint={focusPoint} />
+              {focusPoint?.context ? (
+                <>
+                  <Text style={[styles.focusContext, { position: 'absolute', opacity: 0, zIndex: -1 }]} onLayout={e => { if (!contextHeight) setContextHeight(e.nativeEvent.layout.height + 4); }}>
+                    {focusPoint.context}
+                  </Text>
+                  <Animated.View style={{ height: contextAnim.interpolate({ inputRange: [0, 1], outputRange: [0, Math.min(contextHeight || 200, 200)], extrapolate: 'clamp' }), overflow: 'hidden' }}>
+                    <ScrollView
+                      style={{ flex: 1 }}
+                      contentContainerStyle={{ paddingBottom: 4 }}
+                      nestedScrollEnabled
+                      showsVerticalScrollIndicator
+                      indicatorStyle="white"
+                      scrollEnabled={contextExpanded}
+                    >
+                      <Text style={styles.focusContext}>{focusPoint.context}</Text>
+                    </ScrollView>
+                  </Animated.View>
+                </>
+              ) : null}
+              {showFullCard ? <FocusPager focusPoint={focusPoint} /> : null}
+              {hasMore ? (
+                <TouchableOpacity
+                  onPress={() => toggleContext()}
+                  activeOpacity={0.7}
+                  style={styles.readMoreBtn}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: contextExpanded }}
+                >
+                  <Text style={styles.readMoreText}>{contextExpanded ? 'Read less' : 'Read more'}</Text>
+                  <Ionicons name={contextExpanded ? 'chevron-up' : 'chevron-down'} size={13} color={Dome.link} />
+                </TouchableOpacity>
+              ) : null}
             </View>
             )}
 
@@ -1779,6 +2032,7 @@ I don't have that in your data, but you can send the question to your coach if y
               contentContainerStyle={styles.aiCardMessagesContent}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
+              indicatorStyle="white"
               onContentSizeChange={() => aiScrollRef.current?.scrollToEnd({ animated: true })}
             >
               {aiMessages.length === 0 && !aiSending && (
@@ -1787,11 +2041,14 @@ I don't have that in your data, but you can send the question to your coach if y
                   {AI_SUGGESTIONS.map((s) => (
                     <TouchableOpacity
                       key={s.key}
-                      style={styles.suggestionBubble}
+                      style={styles.suggestionTouch}
                       activeOpacity={0.75}
                       onPress={() => handleSuggestion(s)}
+                      accessibilityRole="button"
                     >
-                      <Text style={styles.suggestionText}>{s.label}</Text>
+                      <Glass radius={20} shadow={false} style={styles.suggestionBubble}>
+                        <Text style={styles.suggestionText}>{s.label}</Text>
+                      </Glass>
                     </TouchableOpacity>
                   ))}
                 </View>
@@ -1805,18 +2062,19 @@ I don't have that in your data, but you can send the question to your coach if y
                   </View>
                   {msg.role === 'assistant' && msg.noAnswer && !msg.coachAsked && (
                     <View style={styles.askCoachRow}>
-                      <TouchableOpacity
-                        style={styles.askCoachBtn}
-                        activeOpacity={0.85}
+                      <GoldButton
+                        label="Send to coach"
+                        icon={<Ionicons name="paper-plane" size={13} color={Dome.onGold} />}
                         onPress={() => handleAskCoach(i)}
-                      >
-                        <Ionicons name="paper-plane" size={12} color="#fff" />
-                        <Text style={styles.askCoachBtnText}>Send to coach</Text>
-                      </TouchableOpacity>
+                        height={44}
+                        textStyle={styles.askCoachBtnText}
+                        style={styles.askCoachBtn}
+                      />
                       <TouchableOpacity
                         style={styles.askCoachDismiss}
                         activeOpacity={0.7}
                         onPress={() => dismissAskCoach(i)}
+                        accessibilityRole="button"
                       >
                         <Text style={styles.askCoachDismissText}>Not now</Text>
                       </TouchableOpacity>
@@ -1826,16 +2084,16 @@ I don't have that in your data, but you can send the question to your coach if y
                     <View style={styles.askCoachStatus}>
                       {msg.coachAskPending ? (
                         <>
-                          <ActivityIndicator size="small" color="rgba(255,255,255,0.5)" />
+                          <ActivityIndicator size="small" color={Dome.fg2} />
                           <Text style={styles.askCoachStatusText}>Sending to your coach…</Text>
                         </>
                       ) : msg.coachAskError ? (
-                        <Text style={[styles.askCoachStatusText, { color: '#E84040' }]}>
+                        <Text style={[styles.askCoachStatusText, { color: Dome.danger }]}>
                           Couldn't send: {msg.coachAskError}
                         </Text>
                       ) : (
                         <>
-                          <Ionicons name="checkmark-circle" size={13} color="#4AAF52" />
+                          <Ionicons name="checkmark-circle" size={15} color={Dome.success} />
                           <Text style={styles.askCoachStatusText}>Sent to your coach</Text>
                         </>
                       )}
@@ -1845,7 +2103,7 @@ I don't have that in your data, but you can send the question to your coach if y
               ))}
               {aiSending && (
                 <View style={[styles.aiCardBubble, styles.aiCardBubbleBot]}>
-                  <ActivityIndicator size="small" color="rgba(255,255,255,0.5)" />
+                  <ActivityIndicator size="small" color={Dome.fg2} />
                 </View>
               )}
             </ScrollView>
@@ -1854,34 +2112,48 @@ I don't have that in your data, but you can send the question to your coach if y
                 style={styles.aiCardInput}
                 value={aiQuestion}
                 onChangeText={setAiQuestion}
-                placeholder="Ask about focus point"
-                placeholderTextColor="rgba(255,255,255,0.3)"
+                placeholder="Ask about this focus point"
+                placeholderTextColor={Dome.muted}
                 returnKeyType="send"
                 onSubmitEditing={handleAiSend}
                 blurOnSubmit
+                keyboardAppearance="dark"
               />
               <TouchableOpacity
                 onPress={aiRecording ? stopAiRecording : startAiRecording}
                 disabled={aiTranscribing}
-                style={[styles.aiCardSendBtn, aiRecording && { backgroundColor: 'rgba(232,64,64,0.2)' }]}
+                style={styles.aiCardIconBtn}
                 activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={aiRecording ? 'Stop recording' : 'Dictate your question'}
               >
-                {aiTranscribing
-                  ? <ActivityIndicator size="small" color="rgba(255,255,255,0.5)" />
-                  : <Ionicons name={aiRecording ? 'stop-circle' : 'mic'} size={16} color={aiRecording ? '#E84040' : 'rgba(255,255,255,0.6)'} />
-                }
+                <Glass radius={22} shadow={false} style={[styles.aiCardIconGlass, aiRecording && styles.aiCardIconRec]}>
+                  {aiTranscribing
+                    ? <ActivityIndicator size="small" color={Dome.fg2} />
+                    : <Ionicons name={aiRecording ? 'stop-circle' : 'mic'} size={18} color={aiRecording ? Dome.danger : Dome.fg1} />
+                  }
+                </Glass>
               </TouchableOpacity>
-              <TouchableOpacity onPress={handleAiSend} disabled={!aiQuestion.trim() || aiSending || !aiContext} style={[styles.aiCardSendBtn, (!aiQuestion.trim() || aiSending || !aiContext) && { opacity: 0.35 }]} activeOpacity={0.7}>
-                <Text style={styles.aiCardSendIcon}>↑</Text>
+              <TouchableOpacity
+                onPress={handleAiSend}
+                disabled={!aiQuestion.trim() || aiSending || !aiContext}
+                style={[styles.aiCardIconBtn, (!aiQuestion.trim() || aiSending || !aiContext) && { opacity: 0.35 }]}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Send"
+              >
+                <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={styles.aiCardSendGold}>
+                  <Ionicons name="arrow-up" size={20} color={Dome.onGold} />
+                </LinearGradient>
               </TouchableOpacity>
             </View>
             </View>
             )}
             </Animated.View>
             )}
-          </View>
+          </DomeCard>
 
-          {/* Middle area: drill + timer — overflow:hidden clips as focusCard expands, same as "read more" */}
+          {/* Middle area: drill + duration — overflow:hidden clips as the card expands, same as "read more" */}
           <View
             style={{ flex: 1, overflow: 'hidden' }}
             pointerEvents={aiOpen ? 'none' : 'auto'}
@@ -1891,7 +2163,7 @@ I don't have that in your data, but you can send the question to your coach if y
               // Drills should read like a gym prescription: one short
               // imperative line + optional reps/counts on the next line(s).
               // Render the first non-empty line as the main action, and
-              // every short following line as a chip (reps, time, sides).
+              // every short following line as a meta (reps, time, sides).
               const drillLines = (focusPoint.drill || '')
                 .split(/\n+/)
                 .map((l) => l.trim())
@@ -1902,128 +2174,103 @@ I don't have that in your data, but you can send the question to your coach if y
                 .filter((l) => l.length <= 40); // long extra lines aren't chip material
               return (
                 <View style={styles.drillCard}>
-                  <View style={styles.drillHeader}>
-                    <View style={styles.drillPill}><Text style={styles.drillPillText}>DRILL</Text></View>
+                  <LinearGradient
+                    colors={['rgba(255,255,255,0.75)', 'rgba(255,255,255,0.06)']}
+                    style={styles.drillRail}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.drillLabel}>Drill</Text>
+                    <Text style={styles.drillText}>{main}</Text>
+                    {chips.length > 0 && (
+                      <Text style={styles.drillChipText}>
+                        {chips.map((c, i) => (
+                          <Text key={i}>
+                            {i > 0 ? <Text style={styles.drillDot}>{'  ·  '}</Text> : null}
+                            {c}
+                          </Text>
+                        ))}
+                      </Text>
+                    )}
                   </View>
-                  <Text style={styles.drillText}>{main}</Text>
-                  {chips.length > 0 && (
-                    <View style={styles.drillChipRow}>
-                      {chips.map((c, i) => (
-                        <View key={i} style={styles.drillChip}>
-                          <Text style={styles.drillChipText}>{c}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
                 </View>
               );
             })() : null}
 
-            <View style={styles.timerSection}>
-              {sessionDone ? (
-                <View style={styles.doneWrap}>
-                  <Text style={styles.doneCheck}>✓</Text>
-                  <Text style={styles.doneTitle}>Session complete!</Text>
-                </View>
-              ) : sessionActive ? (
-                <>
-                  <Text style={styles.timerText}>{formatTime(timeLeft)}</Text>
-                  {overTime > 0 && (
-                    <Text style={styles.overTimeText}>+ {formatTime(overTime)}</Text>
-                  )}
-                  <View style={styles.progressTrack}>
-                    <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
-                  </View>
-                </>
-              ) : (
-                <View style={{ marginTop: 56 }}>
-                  <DurationPicker value={duration} onChange={(d) => { setDuration(d); setTimeLeft(d * 60); }} />
-                </View>
-              )}
-            </View>
+            {sessionDone ? (
+              <View style={styles.doneWrap}>
+                <Ionicons name="checkmark-circle" size={44} color={Dome.gold} />
+                <Text style={styles.doneTitle}>Session complete!</Text>
+              </View>
+            ) : !sessionActive ? (
+              <View style={{ marginTop: focusPoint?.drill ? 34 : 22 }}>
+                <DurationPicker value={duration} onChange={(d) => { setDuration(d); setTimeLeft(d * 60); }} />
+              </View>
+            ) : null}
           </View>
         </KeyboardAvoidingView>
 
-        {/* CTA — outside KAV, toujours collé en bas */}
+        {/* CTA — outside KAV, always pinned to the bottom */}
         <View style={styles.ctaWrap}>
           {!sessionActive && !sessionDone && (
-            <TouchableOpacity style={styles.startBtn} onPress={startSession} activeOpacity={0.88}>
-              <Text style={styles.startBtnText}>START SESSION</Text>
-            </TouchableOpacity>
+            <View style={styles.ctaRow}>
+              <GoldButton
+                label="Start session"
+                icon={<PlayIcon size={16} />}
+                onPress={startSession}
+                height={60}
+                full
+                style={{ flex: 1 }}
+                textStyle={styles.bigBtnText}
+              />
+              {dataReady && <AssistantButton open={aiOpen} onPress={toggleAiPanel} />}
+            </View>
           )}
 
           {sessionActive && !sessionPaused && !partnerView && (
-            <TouchableOpacity style={styles.pauseBtn} onPress={pauseSession} activeOpacity={0.85}>
-              <View style={styles.pauseIcon}>
-                <View style={styles.pauseBar} />
-                <View style={styles.pauseBar} />
-              </View>
-              <Text style={styles.pauseBtnText}>Pause</Text>
-            </TouchableOpacity>
-          )}
-
-          {sessionActive && sessionPaused && !partnerView && (
-            <View style={styles.pausedRow}>
-              <TouchableOpacity style={styles.resumeBtn} onPress={resumeSession} activeOpacity={0.88}>
-                <Ionicons name="play" size={14} color="#000" />
-                <Text style={styles.resumeBtnText}>Resume</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.stopBtn} onPress={() => setShowStopConfirm(true)} activeOpacity={0.85}>
-                <Ionicons name="stop" size={14} color={Colors.secondary} />
-                <Text style={styles.stopBtnText}>Stop</Text>
-              </TouchableOpacity>
+            <View style={styles.ctaRow}>
+              <DarkPillButton label="Pause" icon={<PauseGlyph />} onPress={pauseSession} />
+              {dataReady && <AssistantButton open={aiOpen} onPress={toggleAiPanel} />}
             </View>
           )}
 
-          {sessionActive && !partnerView && (
-            <Pressable
-              style={styles.validateBtn}
-              onPressIn={() => {
-                Animated.timing(stopHoldAnim, { toValue: 1, duration: 2000, useNativeDriver: false }).start(({ finished }) => {
-                  if (finished) { handleEndSession(); stopHoldAnim.setValue(0); }
-                });
-              }}
-              onPressOut={() => {
-                stopHoldAnim.stopAnimation();
-                Animated.timing(stopHoldAnim, { toValue: 0, duration: 200, useNativeDriver: false }).start();
-              }}
-            >
-              <Animated.View style={[styles.validateBtnFill, { width: stopHoldAnim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]} />
-              <Text style={styles.validateBtnText}>Hold to end session</Text>
-            </Pressable>
+          {(partnerView || sessionDone) && dataReady && (
+            <View style={[styles.ctaRow, { justifyContent: 'flex-end' }]}>
+              <AssistantButton open={aiOpen} onPress={toggleAiPanel} />
+            </View>
           )}
+
+          {sessionActive && !partnerView && holdToEnd}
         </View>
       </View>
+      )}
 
-      {/* ── Modals (portal, position dans le tree sans importance) ── */}
+      {/* ── Modals (portal, position in the tree doesn't matter) ── */}
       <ClassInputModal input={selectedInput} onClose={() => setSelectedInput(null)} />
 
-      <Modal visible={showStopConfirm} transparent animationType="fade">
-        <Pressable style={styles.stopConfirmOverlay} onPress={() => setShowStopConfirm(false)}>
-          <Pressable style={styles.stopConfirmBox} onPress={() => {}}>
-            <Text style={styles.stopConfirmTitle}>Restart the session?</Text>
-            <Text style={styles.stopConfirmBody}>
-              This will cancel the current session and reset the timer.
-            </Text>
-            <View style={styles.stopConfirmActions}>
-              <TouchableOpacity
-                style={styles.stopConfirmCancel}
-                onPress={() => setShowStopConfirm(false)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.stopConfirmCancelText}>Continue training</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.stopConfirmConfirm}
-                onPress={() => { setShowStopConfirm(false); stopSession(); }}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.stopConfirmConfirmText}>Restart</Text>
-              </TouchableOpacity>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <DomeDialog
+        visible={showStopConfirm}
+        onBackdropPress={() => setShowStopConfirm(false)}
+      >
+        <Text style={dlg.title}>Restart the session?</Text>
+        <Text style={dlg.body}>
+          This will cancel the current session and reset the timer.
+        </Text>
+        <View style={dlg.actions}>
+          <GoldButton
+            label="Continue training"
+            onPress={() => setShowStopConfirm(false)}
+            height={52}
+            full
+          />
+          <GhostButton
+            label="Restart"
+            onPress={() => { setShowStopConfirm(false); stopSession(); }}
+            height={52}
+            full
+            style={styles.ghostSoft}
+          />
+        </View>
+      </DomeDialog>
 
       <SessionFeelingModal
         visible={showFeelingModal}
@@ -2036,53 +2283,47 @@ I don't have that in your data, but you can send the question to your coach if y
       {/* Overrun safety modal: shown when chrono runs OVERRUN_FIRST_PROMPT_SEC
           past target. If no answer in OVERRUN_AUTO_STOP_MS we auto-save
           with the duration capped (see autoCompleteOverrun). */}
-      <Modal visible={overrunModalOpen} transparent animationType="fade">
-        <View style={styles.overrunBackdrop}>
-          <View style={styles.overrunCard}>
-            <Text style={styles.overrunTitle}>Still training?</Text>
-            <Text style={styles.overrunBody}>
-              You've gone {Math.round((overrunTriggerSecRef.current || OVERRUN_FIRST_PROMPT_SEC) / 60)} min past your target.
-              {'\n'}
-              No answer in 5 min and we'll save the session with {duration + Math.round((overrunTriggerSecRef.current || OVERRUN_FIRST_PROMPT_SEC) / 60)} min so a forgotten chrono doesn't inflate your stats.
-            </Text>
-            <TouchableOpacity style={styles.overrunPrimary} activeOpacity={0.85} onPress={extendOverrun}>
-              <Text style={styles.overrunPrimaryText}>Yes, give me 5 more min</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.overrunSecondary} activeOpacity={0.7} onPress={confirmStopOverrun}>
-              <Text style={styles.overrunSecondaryText}>Done, end session</Text>
-            </TouchableOpacity>
-          </View>
+      <DomeDialog visible={overrunModalOpen}>
+        <Text style={dlg.title}>Still training?</Text>
+        <Text style={dlg.body}>
+          You've gone {Math.round((overrunTriggerSecRef.current || OVERRUN_FIRST_PROMPT_SEC) / 60)} min past your target.
+          {'\n'}
+          No answer in 5 min and we'll save the session with {duration + Math.round((overrunTriggerSecRef.current || OVERRUN_FIRST_PROMPT_SEC) / 60)} min so a forgotten chrono doesn't inflate your stats.
+        </Text>
+        <View style={dlg.actions}>
+          <GoldButton label="Yes, give me 5 more min" onPress={extendOverrun} height={52} full />
+          <TouchableOpacity style={dlg.textBtn} activeOpacity={0.7} onPress={confirmStopOverrun} accessibilityRole="button">
+            <Text style={dlg.textBtnText}>Done, end session</Text>
+          </TouchableOpacity>
         </View>
-      </Modal>
+      </DomeDialog>
 
       {/* Too-short session prompt — appears when the user tries to end a
           session before MIN_SESSION_SECONDS. Same threshold a coach uses
           to validate practice in class. */}
-      <Modal visible={showShortSessionPrompt} transparent animationType="fade" onRequestClose={handleContinueShortSession}>
-        <Pressable style={shortS.backdrop} onPress={handleContinueShortSession}>
-          <Pressable style={shortS.card} onPress={() => { /* swallow */ }}>
-            <HeroCardGradient />
-            <View style={shortS.iconWrap}>
-              <Ionicons name="time-outline" size={22} color="#F6D27A" />
-            </View>
-            <Text style={shortS.title}>Just getting started</Text>
-            <Text style={shortS.body}>
-              You've only trained for{' '}
-              <Text style={shortS.bodyAccent}>
-                {Math.floor(shortSessionElapsed / 60)}m {shortSessionElapsed % 60}s
-              </Text>
-              . Sessions under 3 minutes don't count — keep going, or cancel this one and try again later.
-            </Text>
-            <TouchableOpacity style={shortS.primaryBtn} onPress={handleContinueShortSession} activeOpacity={0.85}>
-              <Ionicons name="play" size={14} color="#0A0A0A" />
-              <Text style={shortS.primaryBtnText}>Keep training</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={shortS.secondaryBtn} onPress={handleCancelShortSession} activeOpacity={0.7}>
-              <Text style={shortS.secondaryBtnText}>Cancel session</Text>
-            </TouchableOpacity>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <DomeDialog
+        visible={showShortSessionPrompt}
+        onRequestClose={handleContinueShortSession}
+        onBackdropPress={handleContinueShortSession}
+      >
+        <View style={dlg.iconWrap}>
+          <Ionicons name="time-outline" size={22} color={Dome.gold} />
+        </View>
+        <Text style={[dlg.title, { textAlign: 'center' }]}>Just getting started</Text>
+        <Text style={[dlg.body, { textAlign: 'center' }]}>
+          You've only trained for{' '}
+          <Text style={dlg.bodyAccent}>
+            {Math.floor(shortSessionElapsed / 60)}m {shortSessionElapsed % 60}s
+          </Text>
+          . Sessions under 3 minutes don't count — keep going, or cancel this one and try again later.
+        </Text>
+        <View style={dlg.actions}>
+          <GoldButton label="Keep training" icon={<PlayIcon size={14} />} onPress={handleContinueShortSession} height={52} full />
+          <TouchableOpacity style={dlg.textBtn} onPress={handleCancelShortSession} activeOpacity={0.7} accessibilityRole="button">
+            <Text style={dlg.textBtnText}>Cancel session</Text>
+          </TouchableOpacity>
+        </View>
+      </DomeDialog>
     </SafeAreaView>
     </View>
   );
@@ -2096,354 +2337,280 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.side,
-    paddingTop: 12,
-    paddingBottom: 10,
-    borderBottomWidth: 0.5,
-    borderBottomColor: 'rgba(17,12,17,0.08)',
-  },
-  backBtn: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  backArrow: { fontSize: 18, color: Colors.activeFocus },
-  backLabel: { fontFamily: Fonts.medium, fontSize: 15, color: Colors.activeFocus },
-  slotBadge: {},
-  slotBadgeText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 10,
-    color: '#ACADB9',
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
+    paddingHorizontal: Dome.side,
+    paddingTop: 4,
+    height: 48,
   },
 
+  // ── Focus card (DF-Start / DF-Active) ──
   focusCard: {
-    backgroundColor: '#1A1A1A',
-    marginHorizontal: Spacing.side,
-    marginTop: 16,
-    borderRadius: 16,
-    paddingHorizontal: 20,
-    paddingVertical: 18,
-  },
-  sessionLabel: {
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.45)',
-    marginBottom: 6,
-  },
-  focusName: {
-    fontFamily: Fonts.bold,
-    fontSize: 24,
-    color: Colors.white,
-    lineHeight: 30,
+    marginHorizontal: Dome.side,
     marginTop: 14,
   },
-  subtitleWrap: {
+  focusCardInner: {
+    paddingHorizontal: Dome.textSide,
+    paddingTop: 22,
+    paddingBottom: 14,
+  },
+  sessionLabel: {
+    ...DomeText.meta,
+  },
+  focusName: {
+    ...DomeText.h1,
     marginTop: 8,
   },
+  focusNameActive: {
+    fontSize: 22,
+    lineHeight: 27,
+    marginTop: 4,
+  },
   focusSubtitle: {
-    fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: '#FFFFFF',
-    lineHeight: 19,
+    ...DomeText.bodySecondary,
+    marginTop: 10,
   },
   readMoreBtn: {
-    marginTop: 6,
     alignSelf: 'flex-start',
-    paddingVertical: 6,
-    paddingRight: 16,
+    height: 44,
+    marginLeft: -8,
+    marginBottom: -8,
+    paddingHorizontal: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
   readMoreText: {
-    fontFamily: Fonts.medium,
-    fontSize: 12,
-    color: 'rgba(255, 157, 0, 0.7)',
-    letterSpacing: 0.3,
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    color: Dome.link,
   },
   focusContext: {
+    ...DomeText.bodySecondary,
     marginTop: 10,
-    fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: 'rgba(255,255,255,0.75)',
-    lineHeight: 20,
   },
+
+  // ── Drill (rail + text, no card) ──
   drillCard: {
-    marginHorizontal: Spacing.side,
-    marginTop: 10,
-    borderRadius: 18,
-    paddingHorizontal: 20,
-    paddingTop: 14,
-    paddingBottom: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(17,12,17,0.1)',
-    backgroundColor: '#FAFAFA',
-  },
-  drillHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  drillPill: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderWidth: 1,
-    borderColor: 'rgba(17,12,17,0.12)',
-  },
-  drillPillText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 9,
-    color: Colors.black,
-    letterSpacing: 1.5,
-  },
-  drillText: {
-    fontFamily: Fonts.medium,
-    fontSize: 14,
-    color: Colors.black,
-    lineHeight: 22,
-  },
-  drillChipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 10,
-  },
-  drillChip: {
-    paddingHorizontal: 10,
+    marginHorizontal: Dome.side,
+    marginTop: 22,
     paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: 'rgba(0,0,0,0.06)',
-  },
-  drillChipText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11.5,
-    color: Colors.black,
-    letterSpacing: 0.2,
-  },
-
-  // Overrun safety modal
-  overrunBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'center',
-    paddingHorizontal: 28,
-  },
-  overrunCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    paddingHorizontal: 22,
-    paddingVertical: 24,
-  },
-  overrunTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 20,
-    color: '#0E0E0E',
-    letterSpacing: -0.3,
-    marginBottom: 10,
-  },
-  overrunBody: {
-    fontFamily: Fonts.medium,
-    fontSize: 13,
-    color: '#666',
-    lineHeight: 19,
-    marginBottom: 20,
-  },
-  overrunPrimary: {
-    backgroundColor: '#E8A838',
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  overrunPrimaryText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: '#0E0E0E',
-    letterSpacing: 0.3,
-  },
-  overrunSecondary: {
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  overrunSecondaryText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: '#999',
-  },
-
-  timerSection: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.side,
-  },
-  timerText: {
-    fontFamily: Fonts.extraBold,
-    fontSize: 64,
-    color: Colors.black,
-    letterSpacing: 2,
-  },
-  overTimeText: {
-    fontFamily: Fonts.extraBold,
-    fontSize: 22,
-    color: Colors.orange,
-    letterSpacing: 1,
-    marginTop: -8,
-  },
-  progressTrack: {
-    width: '100%',
-    height: 4,
-    backgroundColor: 'rgba(17,12,17,0.08)',
-    borderRadius: 2,
-    marginTop: 16,
-    overflow: 'hidden',
-  },
-  progressFill: { height: '100%', backgroundColor: Colors.orange, borderRadius: 2 },
-
-  doneWrap: { alignItems: 'center', gap: 8 },
-  doneCheck: { fontSize: 48 },
-  doneTitle: { fontFamily: Fonts.semiBold, fontSize: 20, color: Colors.black },
-
-  ctaWrap: {
-    paddingHorizontal: Spacing.side,
-    paddingBottom: 8,
+    paddingHorizontal: 6,
+    flexDirection: 'row',
     gap: 16,
   },
-  startBtn: {
-    backgroundColor: Colors.orange,
-    borderRadius: 14,
-    paddingVertical: 17,
+  drillRail: {
+    width: 2,
+    borderRadius: 1,
+  },
+  drillLabel: {
+    ...DomeText.meta,
+  },
+  drillText: {
+    fontFamily: Fonts.regular,
+    fontSize: 17,
+    lineHeight: 23,
+    color: Dome.fg1,
+    marginTop: 4,
+  },
+  drillChipText: {
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    lineHeight: 19,
+    color: Dome.link,
+    marginTop: 8,
+  },
+  drillDot: {
+    color: Dome.muted,
+  },
+
+  // ── Timer ──
+  arcWrap: {
+    width: '100%',
+    marginTop: 2,
+  },
+  arcCenter: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 92,
     alignItems: 'center',
   },
-  startBtnText: { fontFamily: Fonts.extraBold, fontSize: 15, color: '#000', letterSpacing: 1 },
-
-  pauseBtn: {
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: 'center',
+  arcTime: {
+    fontFamily: DomeType.numeric,
+    fontSize: 58,
+    lineHeight: 66,
+    letterSpacing: -2,
+    color: Dome.fg1,
+    fontVariant: ['tabular-nums'],
+  },
+  arcCaption: {
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    lineHeight: 20,
+    letterSpacing: 0.3,
+    color: Dome.fg2,
+    marginTop: 4,
+  },
+  overTimeText: {
+    fontFamily: Fonts.medium,
+    fontSize: 17,
+    lineHeight: 22,
+    color: Dome.gold,
+    marginTop: 4,
+  },
+  lineWrap: {
+    paddingHorizontal: Dome.textSide,
+    paddingTop: 14,
+  },
+  lineRow: {
     flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+  },
+  lineTime: {
+    fontFamily: DomeType.numeric,
+    fontSize: 34,
+    lineHeight: 42,
+    letterSpacing: -1,
+    color: Dome.fg1,
+  },
+  lineCaption: {
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    color: Dome.fg2,
+  },
+  lineTrackWrap: {
+    height: 5,
+    marginTop: 10,
+  },
+  lineTrack: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 2,
+    height: 1,
+  },
+  lineGlow: {
+    position: 'absolute',
+    left: 0,
+    top: -3,
+    height: 11,
+    borderRadius: 6,
+    backgroundColor: Dome.gold,
+    opacity: 0.18,
+  },
+  lineFill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    height: 5,
+    borderRadius: 3,
+  },
+
+  doneWrap: { alignItems: 'center', gap: 8, marginTop: 40 },
+  doneTitle: { ...DomeText.cardTitle },
+
+  // ── Paused (DX-Session-Paused) ──
+  pausedCenter: {
+    flex: 1,
+    alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(17,12,17,0.15)',
+    gap: 6,
+    paddingHorizontal: Dome.textSide,
   },
-  pauseIcon: {
-    flexDirection: 'row',
-    gap: 3,
-    alignItems: 'center',
+  pausedEyebrow: {
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    letterSpacing: 0.3,
+    color: Dome.fg2,
   },
-  pauseBar: {
-    width: 3,
-    height: 13,
-    borderRadius: 2,
-    backgroundColor: Colors.secondary,
+  pausedTime: {
+    fontFamily: DomeType.numeric,
+    fontSize: 70,
+    lineHeight: 84,
+    letterSpacing: -3,
+    color: Dome.fg1,
+    fontVariant: ['tabular-nums'],
   },
-  pauseBtnText: { fontFamily: Fonts.medium, fontSize: 14, color: Colors.secondary },
-
-  pausedRow: {
-    flexDirection: 'row',
+  pausedCaption: {
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    color: Dome.link,
+  },
+  pausedActions: {
+    paddingHorizontal: Dome.side,
+    paddingBottom: 8,
     gap: 10,
   },
-  resumeBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    backgroundColor: Colors.orange,
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  resumeBtnText: { fontFamily: Fonts.semiBold, fontSize: 14, color: '#000' },
 
-  stopBtn: {
-    flex: 1,
+  // ── Bottom actions ──
+  ctaWrap: {
+    paddingHorizontal: Dome.side,
+    paddingBottom: 8,
+    paddingTop: 10,
+    gap: 2,
+  },
+  ctaRow: {
     flexDirection: 'row',
-    borderRadius: 14,
-    paddingVertical: 14,
+    alignItems: 'center',
+    gap: 10,
+  },
+  bigBtnText: {
+    fontSize: 18,
+  },
+  ghostSoft: {
+    borderColor: 'rgba(255,255,255,0.42)',
+  },
+  asstBtn: {
+    width: 60,
+    height: 60,
+  },
+  asstGlass: {
+    width: 60,
+    height: 60,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  darkPill: {
+    flex: 1,
+    height: 60,
+  },
+  darkPillInner: {
+    height: 60,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  darkPillText: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 18,
+    color: Dome.fg1,
+  },
+  holdBtn: {
+    alignSelf: 'center',
+    height: 44,
+    paddingHorizontal: 18,
+    borderRadius: 22,
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(17,12,17,0.15)',
     overflow: 'hidden',
   },
-  stopBtnText: { fontFamily: Fonts.medium, fontSize: 14, color: Colors.secondary },
-
-  validateBtn: { backgroundColor: Colors.black, borderRadius: 14, paddingVertical: 17, alignItems: 'center', overflow: 'hidden' },
-  validateBtnFill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: Colors.orange, borderRadius: 14 },
-  validateBtnText: { fontFamily: Fonts.semiBold, fontSize: 15, color: Colors.white, letterSpacing: 1 },
-
-  stopConfirmOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 32,
-  },
-  stopConfirmBox: {
-    backgroundColor: Colors.white,
-    borderRadius: 20,
-    padding: 24,
-    width: '100%',
-  },
-  stopConfirmTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 17,
-    color: Colors.black,
-    marginBottom: 8,
-  },
-  stopConfirmBody: {
-    fontFamily: Fonts.medium,
-    fontSize: 14,
-    color: 'rgba(17,12,17,0.55)',
-    lineHeight: 20,
-    marginBottom: 24,
-  },
-  stopConfirmActions: {
-    flexDirection: 'column',
-    gap: 10,
-  },
-  stopConfirmCancel: {
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-    backgroundColor: Colors.orange,
-  },
-  stopConfirmCancelText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: Colors.black,
-  },
-  stopConfirmConfirm: {
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(17,12,17,0.15)',
-  },
-  stopConfirmConfirmText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: Colors.secondary,
-  },
-
-  // ── AI card (inside focusCard, inherits its padding/bg) ──
-  aiToggleBtn: {
+  holdFill: {
     position: 'absolute',
-    top: 14,
-    right: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 1,
+    left: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(240,194,74,0.22)',
+    borderRadius: 22,
   },
-  aiToggleIcon: {
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.55)',
-    fontFamily: Fonts.semiBold,
+  holdText: {
+    fontFamily: Fonts.regular,
+    fontSize: 14.5,
+    color: Dome.link,
   },
+
+  // ── AI chat (inside the focus card) ──
   aiCardMessages: {
     flex: 1,
     marginTop: 12,
@@ -2454,228 +2621,291 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   aiCardEmptyText: {
-    fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: 'rgba(255,255,255,0.3)',
-    lineHeight: 20,
+    ...DomeText.meta,
+    alignSelf: 'flex-start',
+    marginBottom: 2,
   },
   suggestionsWrap: {
     alignItems: 'flex-end',
     gap: 8,
   },
-  suggestionBubble: {
+  suggestionTouch: {
     alignSelf: 'flex-end',
     maxWidth: '90%',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.18)',
-    backgroundColor: 'rgba(255,255,255,0.06)',
+  },
+  suggestionBubble: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 9,
   },
   suggestionText: {
-    fontFamily: Fonts.medium,
-    fontSize: 13,
-    color: 'rgba(255,255,255,0.85)',
-    lineHeight: 18,
+    fontFamily: Fonts.regular,
+    fontSize: 14.5,
+    color: Dome.fg1,
+    lineHeight: 19,
   },
   aiCardBubble: {
     maxWidth: '90%',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
   },
   aiCardBubbleUser: {
     alignSelf: 'flex-end',
     backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1,
+    borderColor: Dome.hairline,
   },
   aiCardBubbleBot: {
     alignSelf: 'flex-start',
+    paddingHorizontal: 2,
   },
   aiCardBubbleText: {
     fontFamily: Fonts.regular,
-    fontSize: 13,
-    lineHeight: 20,
+    fontSize: 15,
+    lineHeight: 21,
   },
   aiCardBubbleTextUser: {
-    color: 'rgba(255,255,255,0.85)',
+    color: Dome.fg1,
   },
   aiCardBubbleTextBot: {
-    color: 'rgba(255,255,255,0.65)',
+    color: Dome.fg2,
   },
   askCoachRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 6,
     marginTop: 6,
     marginBottom: 4,
-    paddingLeft: 4,
   },
-  askCoachBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#E8A838',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 9,
-  },
+  askCoachBtn: {},
   askCoachBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11.5,
-    color: '#fff',
-    letterSpacing: 0.2,
+    fontSize: 14.5,
   },
   askCoachDismiss: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
+    height: 44,
+    paddingHorizontal: 12,
+    justifyContent: 'center',
   },
   askCoachDismissText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11.5,
-    color: 'rgba(255,255,255,0.45)',
+    fontFamily: Fonts.regular,
+    fontSize: 14.5,
+    color: Dome.link,
   },
   askCoachStatus: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     marginTop: 6,
-    paddingLeft: 4,
+    paddingLeft: 2,
   },
   askCoachStatusText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,
-    color: 'rgba(255,255,255,0.55)',
+    fontFamily: Fonts.regular,
+    fontSize: 13.5,
+    color: Dome.fg2,
   },
   aiCardInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     marginTop: 10,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.08)',
+    borderTopColor: Dome.rowLine,
   },
   aiCardInput: {
     flex: 1,
-    height: 36,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderRadius: 18,
-    paddingHorizontal: 14,
+    height: 44,
+    backgroundColor: 'rgba(0,0,0,0.30)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    borderRadius: 22,
+    paddingHorizontal: 16,
     paddingVertical: 0,
     fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: '#FFFFFF',
+    fontSize: 15,
+    color: Dome.fg1,
     textAlignVertical: 'center',
   },
-  aiCardSendBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.15)',
+  aiCardIconBtn: {
+    width: 44,
+    height: 44,
+  },
+  aiCardIconGlass: {
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  aiCardSendIcon: {
-    fontSize: 15,
-    color: Colors.orange,
+  aiCardIconRec: {
+    borderWidth: 1,
+    borderColor: Dome.danger,
+  },
+  aiCardSendGold: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
 
-// ─── Duration Picker styles ───────────────────────────────────────────────────
+// ─── Duration ruler styles ────────────────────────────────────────────────────
 
 const dp = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.side,
-    marginBottom: 10,
-    overflow: 'hidden',
-    gap: 80,
+  wrap: {
+    height: 112,
+    width: '100%',
   },
-  labelSmall: {
-    fontFamily: Fonts.medium,
-    fontSize: 11,
-    color: Colors.secondary,
-    letterSpacing: 1.8,
-    textTransform: 'uppercase',
-    marginBottom: 2,
-  },
-  labelBig: {
-    fontFamily: Fonts.extraBold,
-    fontSize: 26,
-    color: Colors.black,
-    letterSpacing: -0.5,
-    lineHeight: 30,
-    textTransform: 'uppercase',
-  },
-  wheel: {
-    height: ITEM_H * 3,
-    width: 120,
-    overflow: 'hidden',
-  },
-  selectionLine: {
+  label: {
+    ...DomeText.meta,
     position: 'absolute',
-    top: ITEM_H,
-    left: 8,
-    right: 8,
-    height: 1,
-    backgroundColor: Colors.orange,
-    opacity: 0.7,
-    zIndex: 1,
+    left: Dome.textSide,
+    top: 0,
   },
-  selectionLineBottom: {
-    top: ITEM_H * 2 - 1,
-  },
-  content: {
-    paddingVertical: ITEM_H,
+  scroller: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 18,
+    height: 94,
   },
   item: {
-    height: ITEM_H,
-    flexDirection: 'row',
+    width: ITEM_W,
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
   },
-  num: {
-    fontFamily: Fonts.extraBold,
-    fontSize: 32,
-    color: Colors.black,
-    letterSpacing: 1,
-    lineHeight: 40,
+  numBox: {
+    width: ITEM_W,
+    height: 58,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+  },
+  numSmall: {
+    position: 'absolute',
+    bottom: 6,
+    fontFamily: Fonts.regular,
+    fontSize: 22,
+    color: Dome.link,
+  },
+  bigRow: {
+    position: 'absolute',
+    bottom: 0,
+    left: -60,
+    right: -60,
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  numBig: {
+    fontFamily: DomeType.numeric,
+    fontSize: 40,
+    lineHeight: 50,
+    letterSpacing: -1,
+    color: Dome.fg1,
   },
   unit: {
-    fontFamily: Fonts.medium,
-    fontSize: 12,
-    color: Colors.secondary,
-    marginTop: 8,
-    letterSpacing: 0.5,
+    fontFamily: Fonts.regular,
+    fontSize: 13.5,
+    color: Dome.fg2,
+  },
+  needleWrap: {
+    position: 'absolute',
+    top: 18 + 58 - 4,
+    width: 12,
+    height: 34,
+    alignItems: 'center',
+  },
+  needleGlow: {
+    position: 'absolute',
+    width: 8,
+    height: 34,
+    borderRadius: 4,
+    backgroundColor: Dome.gold,
+    opacity: 0.3,
+  },
+  needle: {
+    width: 3,
+    height: 34,
+    borderRadius: 1.5,
   },
 });
 
-// ─── Linked notes styles ──────────────────────────────────────────────────────
+// ─── Coach note styles ────────────────────────────────────────────────────────
 
 const ln = StyleSheet.create({
-  wrap: { marginTop: 12, gap: 2 },
+  wrap: { marginTop: 14 },
   heading: {
-    fontFamily: Fonts.medium,
-    fontSize: 10,
-    color: 'rgba(255,255,255,0.35)',
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-    marginBottom: 6,
+    ...DomeText.meta,
+    marginBottom: 4,
   },
   coachNoteText: {
     fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: 'rgba(255,255,255,0.85)',
-    lineHeight: 20,
-    marginTop: 4,
+    fontSize: 15,
+    lineHeight: 21,
+    color: Dome.fg1,
   },
 });
 
-// ─── Modal styles ─────────────────────────────────────────────────────────────
+// ─── Dialog styles ────────────────────────────────────────────────────────────
+
+const dlg = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  inner: {
+    paddingHorizontal: Dome.textSide,
+    paddingTop: 24,
+    paddingBottom: 16,
+  },
+  iconWrap: {
+    alignSelf: 'center',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Dome.goldWash,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(240,194,74,0.30)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  title: {
+    fontFamily: Fonts.medium,
+    fontSize: 22,
+    lineHeight: 27,
+    letterSpacing: -0.3,
+    color: Dome.fg1,
+    marginBottom: 8,
+  },
+  body: {
+    ...DomeText.bodySecondary,
+    marginBottom: 22,
+  },
+  bodyAccent: {
+    fontFamily: Fonts.semiBold,
+    color: Dome.goldSoft,
+  },
+  actions: {
+    gap: 10,
+  },
+  textBtn: {
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  textBtnText: {
+    fontFamily: Fonts.medium,
+    fontSize: 15,
+    color: Dome.link,
+  },
+});
+
+// ─── Class-note sheet styles ──────────────────────────────────────────────────
 
 const modal = StyleSheet.create({
   overlay: {
@@ -2684,130 +2914,103 @@ const modal = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: Colors.background,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: Spacing.side,
+    backgroundColor: Dome.glassBottom,
+    borderTopLeftRadius: Dome.radiusCard,
+    borderTopRightRadius: Dome.radiusCard,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: Dome.border,
+    paddingHorizontal: Dome.side,
     paddingBottom: 44,
     paddingTop: 12,
     maxHeight: '85%',
   },
   handle: {
     width: 36, height: 4,
-    backgroundColor: 'rgba(17,12,17,0.12)',
+    backgroundColor: 'rgba(255,255,255,0.2)',
     borderRadius: 2,
     alignSelf: 'center',
-    marginBottom: 16,
+    marginBottom: 12,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 20,
+    marginBottom: 16,
   },
   date: {
-    fontFamily: Fonts.medium,
-    fontSize: 13,
-    color: Colors.secondary,
-    letterSpacing: 0.3,
+    ...DomeText.meta,
   },
   closeBtn: {
-    width: 30, height: 30, borderRadius: 15,
-    backgroundColor: 'rgba(17,12,17,0.07)',
+    width: 44, height: 44,
     alignItems: 'center', justifyContent: 'center',
   },
-  closeIcon: { fontSize: 13, color: Colors.black },
+  closeGlass: {
+    width: 36, height: 36,
+    alignItems: 'center', justifyContent: 'center',
+  },
 
   section: { marginBottom: 24 },
   sectionLabel: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,
-    color: Colors.secondary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
+    ...DomeText.h2,
     marginBottom: 10,
   },
 
   card: {
-    backgroundColor: Colors.statCardBg,
-    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderRadius: 20,
     padding: 16,
-    borderWidth: 0.5,
-    borderColor: Colors.statCardBorder,
+    borderWidth: 1,
+    borderColor: Dome.border,
   },
   cardInputLabel: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,
-    color: Colors.black,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    ...DomeText.meta,
     marginBottom: 6,
   },
   cardText: {
-    fontFamily: Fonts.regular,
-    fontSize: 15,
-    color: Colors.black,
-    lineHeight: 23,
+    ...DomeText.body,
   },
 
   urgencyRow: { flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 10 },
-  urgencyLabel: { fontFamily: Fonts.medium, fontSize: 11, color: Colors.secondary },
+  urgencyLabel: { ...DomeText.small },
   urgencyDots: { flexDirection: 'row', gap: 5 },
-  urgencyDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: 'rgba(17,12,17,0.12)' },
+  urgencyDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: 'rgba(255,255,255,0.14)' },
 
   divider: {
     height: 1,
-    backgroundColor: Colors.statCardBorder,
+    backgroundColor: Dome.rowLine,
     marginBottom: 24,
   },
   focusChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: Colors.statCardBg,
-    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 14,
-    borderWidth: 0.5,
-    borderColor: Colors.statCardBorder,
+    borderWidth: 1,
+    borderColor: Dome.border,
   },
   focusChipText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: Colors.black,
+    fontFamily: Fonts.medium,
+    fontSize: 15,
+    color: Dome.fg1,
     flex: 1,
   },
-  fpDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Colors.activeLog },
+  fpDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Dome.gold },
 });
 
-// ─── Feeling slider styles ────────────────────────────────────────────────────
-
-const sl = StyleSheet.create({
-  wrap: { width: '100%', marginBottom: 28 },
-  slider: { width: '100%', height: 40 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4 },
-  label: {
-    fontFamily: Fonts.medium,
-    fontSize: 11,
-    color: 'rgba(17,12,17,0.3)',
-  },
-  labelOn: {
-    color: Colors.orange,
-    fontFamily: Fonts.semiBold,
-  },
-});
-
-// ─── Feeling modal styles ─────────────────────────────────────────────────────
+// ─── Session-done styles (DX-Session-Done) ────────────────────────────────────
 
 const fm = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: Dome.bg,
   },
-  // ── Cinematic backdrop layers ──────────────────────────────────────────
+  // ── Gold halo behind the count (over the Dome ground) ─────────────────
   cineCanvas: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#050505',
   },
   cineGlowBottom: {
     position: 'absolute',
@@ -2840,47 +3043,28 @@ const fm = StyleSheet.create({
   eyebrowBlock: {
     width: '100%',
     alignItems: 'center',
-    marginTop: 24,
-    paddingHorizontal: 28,
-  },
-  eyebrowDashRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
-    gap: 14,
-    marginBottom: 10,
-  },
-  eyebrowDash: {
-    flex: 1,
-    height: 1,
-    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: Dome.textSide,
   },
   eyebrowFocus: {
-    fontFamily: Fonts.extraBold,
-    fontSize: 17,
-    color: '#FFFFFF',
-    letterSpacing: 3.4,
+    ...DomeText.meta,
+    fontSize: 15,
     textAlign: 'center',
-    flexShrink: 1,
   },
   eyebrowSessions: {
-    fontFamily: Fonts.extraBold,
-    fontSize: 13,
-    color: '#E8B530',
-    letterSpacing: 4,
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    lineHeight: 20,
+    letterSpacing: 0.3,
+    color: Dome.fg2,
     textAlign: 'center',
   },
   questionText: {
-    fontFamily: Fonts.extraBold,
-    fontSize: 22,
-    color: '#FFFFFF',
-    textAlign: 'center',
-    letterSpacing: -0.4,
-    marginBottom: 16,
+    ...DomeText.h2,
+    marginBottom: 10,
+    paddingHorizontal: Dome.textSide - Dome.side,
   },
 
-  // ── Session count reveal (drum-roll number roll on dark cine bg) ───────
+  // ── Session count reveal (drum-roll number roll) ───────
   countBadge: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -2895,7 +3079,7 @@ const fm = StyleSheet.create({
     marginLeft: -14,
   },
   countNumberWrap: {
-    height: 240,
+    height: 170,
     width: 360,
     alignItems: 'center',
     justifyContent: 'center',
@@ -2914,161 +3098,72 @@ const fm = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'visible',
   },
-  // ── Glass card at bottom (dark blur) ──────────────────────────────────
+  // ── Bottom block: feeling, note, Done ─────────────────────────────────
   glassCard: {
     position: 'absolute',
-    left: 14,
-    right: 14,
-    borderRadius: 24,
-    overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.08)',
-    backgroundColor: 'rgba(20,20,22,0.62)',
+    left: Dome.side,
+    right: Dome.side,
   },
   glassInner: {
-    paddingHorizontal: 18,
-    paddingTop: 18,
-    paddingBottom: 14,
+    paddingTop: 8,
   },
   pillsRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 4,
-    marginBottom: 14,
+    gap: 6,
+    marginBottom: 6,
+  },
+  pillTouch: {
+    flex: 1,
   },
   pill: {
-    flex: 1,
-    paddingHorizontal: 2,
-    paddingVertical: 9,
-    borderRadius: 16,
+    height: 52,
+    borderRadius: 26,
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.08)',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
   },
   pillSel: {
-    backgroundColor: '#E8B530',
-    borderColor: 'transparent',
+    backgroundColor: '#FFFFFF',
   },
   pillText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 10,
-    color: 'rgba(255,255,255,0.62)',
-    letterSpacing: 0,
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    color: Dome.fg1,
   },
   pillTextSel: {
-    color: '#0A0A0A',
+    fontFamily: Fonts.semiBold,
+    color: '#000000',
+  },
+  noteHead: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    paddingHorizontal: Dome.textSide - Dome.side,
+    paddingTop: 20,
+    paddingBottom: 10,
+  },
+  noteTitle: {
+    ...DomeText.h2,
+  },
+  noteOptional: {
+    ...DomeText.meta,
   },
   noteDark: {
     width: '100%',
-    minHeight: 56,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    minHeight: 84,
+    borderRadius: 22,
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 16,
     fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: '#FFFFFF',
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.06)',
-    marginBottom: 14,
-  },
-  ctaBtn: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    paddingVertical: 16,
-    alignItems: 'center',
-    shadowColor: '#FFFFFF',
-    shadowOpacity: 0.25,
-    shadowOffset: { width: 0, height: 8 },
-    shadowRadius: 22,
-    elevation: 6,
-  },
-  ctaText: {
-    fontFamily: Fonts.extraBold,
-    fontSize: 15,
-    color: '#0A0A0A',
-    letterSpacing: 0.4,
-  },
-});
-
-// ─── Chat styles ─────────────────────────────────────────────────────────────
-
-// Too-short session prompt — dark hero card with gold accents matching the
-// rest of the app's confirmation modals.
-const shortS = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'center',
-    paddingHorizontal: 28,
-  },
-  card: {
-    borderRadius: 22,
-    paddingHorizontal: 24,
-    paddingTop: 22,
-    paddingBottom: 14,
+    fontSize: 16,
+    color: Dome.fg1,
+    backgroundColor: 'rgba(0,0,0,0.30)',
     borderWidth: 1,
-    borderColor: 'rgba(240,194,74,0.28)',
-    overflow: 'hidden',
-  },
-  iconWrap: {
-    alignSelf: 'center',
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(240,194,74,0.14)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(240,194,74,0.30)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderColor: 'rgba(255,255,255,0.16)',
     marginBottom: 16,
   },
-  title: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 20,
-    color: '#FFFFFF',
-    letterSpacing: -0.5,
-    textAlign: 'center',
-    marginBottom: 8,
-  },
-  body: {
-    fontFamily: Fonts.regular,
-    fontSize: 13.5,
-    color: 'rgba(255,255,255,0.78)',
-    lineHeight: 20,
-    textAlign: 'center',
-    marginBottom: 22,
-  },
-  bodyAccent: {
-    fontFamily: Fonts.semiBold,
-    color: '#F6D27A',
-  },
-  primaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    paddingVertical: 13,
-    marginBottom: 4,
-  },
-  primaryBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: '#0A0A0A',
-    letterSpacing: 0.2,
-  },
-  secondaryBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-  },
-  secondaryBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13.5,
-    color: 'rgba(255,255,255,0.65)',
-    letterSpacing: 0.1,
+  ctaText: {
+    fontSize: 18,
   },
 });

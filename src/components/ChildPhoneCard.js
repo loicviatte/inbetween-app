@@ -3,6 +3,8 @@ import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Alert } fr
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
+import { DomeCard } from './dome';
 import {
   createPairingCode, getChildPhoneStatus, signOutChildPhone, formatPairingCode, forgetChildPhones,
 } from '../services/childPairing';
@@ -14,10 +16,19 @@ import {
 // While a code is showing, the card watches for the phone to sign in and turns
 // to "linked" on its own.
 
-const INK = '#141311';
-const INK_2 = '#6B6656';
-const GOLD_INK = '#7F5A0B';
-const RED = '#A3281B';
+const INK = Dome.fg1;
+const INK_2 = Dome.fg2;
+const GOLD_INK = Dome.gold;
+const RED = Dome.danger;
+
+// The card of the Dome redesign, its content padded like the other rows here.
+function Card({ children, style }) {
+  return (
+    <DomeCard tone="cool" style={st.card} contentStyle={[st.cardIn, style]}>
+      {children}
+    </DomeCard>
+  );
+}
 
 function ago(iso) {
   if (!iso) return null;
@@ -113,15 +124,15 @@ export default function ChildPhoneCard({ child }) {
   }
 
   if (state === 'loading') {
-    return <View style={[st.card, st.loading]}><ActivityIndicator color={GOLD_INK} /></View>;
+    return <Card style={st.loading}><ActivityIndicator color={GOLD_INK} /></Card>;
   }
 
   if (state === 'linked') {
     return (
-      <View style={st.card}>
+      <Card>
         <View style={st.row}>
           <View style={[st.icon, st.iconOn]}>
-            <Ionicons name="phone-portrait-outline" size={17} color="#1F6B3A" />
+            <Ionicons name="phone-portrait-outline" size={18} color={Dome.success} />
           </View>
           <View style={st.rowText}>
             <Text style={st.title}>{first}’s phone</Text>
@@ -138,7 +149,7 @@ export default function ChildPhoneCard({ child }) {
             <Text style={[st.textBtnT, { color: RED }]}>Sign out {first}’s phone</Text>
           </TouchableOpacity>
         </View>
-      </View>
+      </Card>
     );
   }
 
@@ -147,7 +158,7 @@ export default function ChildPhoneCard({ child }) {
     const expired = left === 0;
     const mmss = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
     return (
-      <View style={st.card}>
+      <Card>
         <Text style={st.kicker}>Code for {first}’s phone</Text>
         {/* Syne is wide: one line, shrunk to fit whatever the screen width. */}
         <Text style={[st.code, expired && st.codeOff]} selectable numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}
@@ -186,15 +197,15 @@ export default function ChildPhoneCard({ child }) {
             <Text style={[st.textBtnT, { color: INK_2 }]}>Cancel</Text>
           </TouchableOpacity>
         </View>
-      </View>
+      </Card>
     );
   }
 
   return (
-    <View style={st.card}>
+    <Card>
       <View style={st.row}>
         <View style={st.icon}>
-          <Ionicons name="phone-portrait-outline" size={17} color={GOLD_INK} />
+          <Ionicons name="phone-portrait-outline" size={18} color={Dome.fg1} />
         </View>
         <View style={st.rowText}>
           <Text style={st.title}>{first}’s phone</Text>
@@ -206,40 +217,41 @@ export default function ChildPhoneCard({ child }) {
       </Text>
       {!!error && <Text style={st.err}>{error}</Text>}
       <TouchableOpacity onPress={getCode} disabled={busy} style={st.btn} activeOpacity={0.85} accessibilityRole="button">
-        {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={st.btnT}>Get a code</Text>}
+        {busy ? <ActivityIndicator color={Dome.onGold} /> : <Text style={st.btnT}>Get a code</Text>}
       </TouchableOpacity>
-    </View>
+    </Card>
   );
 }
 
 const st = StyleSheet.create({
-  card: { backgroundColor: '#FFFFFF', borderRadius: 22, padding: 18, marginBottom: 12 },
+  card: { marginBottom: 12 },
+  cardIn: { paddingVertical: 18, paddingLeft: 20, paddingRight: 18 },
   loading: { minHeight: 76, alignItems: 'center', justifyContent: 'center' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  icon: { width: 36, height: 36, borderRadius: 11, backgroundColor: 'rgba(232,181,48,0.16)', alignItems: 'center', justifyContent: 'center' },
-  iconOn: { backgroundColor: 'rgba(31,107,58,0.10)' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  icon: { width: 40, height: 40, borderRadius: 20, backgroundColor: Dome.avatar, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
+  iconOn: { borderColor: 'rgba(127,183,126,0.45)' },
   rowText: { flex: 1, minWidth: 0 },
-  title: { fontFamily: Fonts.bold, fontSize: 15.5, color: INK, letterSpacing: -0.16 },
-  sub: { fontFamily: Fonts.regular, fontSize: 13, color: INK_2, marginTop: 2 },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#2E9D5B' },
-  body: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: INK_2, marginTop: 14 },
+  title: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: INK },
+  sub: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: INK_2, marginTop: 2 },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Dome.success },
+  body: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: INK_2, marginTop: 14 },
 
-  kicker: { fontFamily: Fonts.bold, fontSize: 11.5, letterSpacing: 1.1, textTransform: 'uppercase', color: GOLD_INK, textAlign: 'center' },
-  code: { fontFamily: Fonts.bold, fontSize: 30, letterSpacing: 3, color: INK, textAlign: 'center', marginTop: 12 },
-  codeOff: { color: 'rgba(20,19,17,0.25)', textDecorationLine: 'line-through' },
-  expiry: { fontFamily: Fonts.medium, fontSize: 13, color: INK_2, textAlign: 'center', marginTop: 6 },
-  steps: { marginTop: 18, borderTopWidth: 1, borderTopColor: 'rgba(20,19,17,0.08)', paddingTop: 16, gap: 12 },
+  kicker: { fontFamily: Fonts.medium, fontSize: 15, color: INK_2, textAlign: 'center' },
+  code: { fontFamily: Fonts.semiBold, fontSize: 32, letterSpacing: 3, color: INK, textAlign: 'center', marginTop: 10 },
+  codeOff: { color: Dome.muted, textDecorationLine: 'line-through' },
+  expiry: { fontFamily: Fonts.regular, fontSize: 13.5, color: INK_2, textAlign: 'center', marginTop: 6 },
+  steps: { marginTop: 18, borderTopWidth: 1, borderTopColor: Dome.hairline, paddingTop: 16, gap: 12 },
   step: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
-  stepNum: { width: 22, height: 22, borderRadius: 11, backgroundColor: INK, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
-  stepNumT: { fontFamily: Fonts.bold, fontSize: 11.5, color: '#FFFFFF' },
-  stepT: { flex: 1, fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: INK },
+  stepNum: { width: 22, height: 22, borderRadius: 11, backgroundColor: Dome.fg1, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  stepNumT: { fontFamily: Fonts.semiBold, fontSize: 12, color: '#000000' },
+  stepT: { flex: 1, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: INK },
   waiting: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
-  waitingT: { fontFamily: Fonts.medium, fontSize: 13, color: GOLD_INK },
+  waitingT: { fontFamily: Fonts.regular, fontSize: 13.5, color: GOLD_INK },
 
-  err: { fontFamily: Fonts.medium, fontSize: 13, lineHeight: 18, color: RED, marginTop: 12 },
+  err: { fontFamily: Fonts.medium, fontSize: 13.5, lineHeight: 18, color: RED, marginTop: 12 },
   acts: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', marginTop: 14, gap: 8 },
-  btn: { flexGrow: 1, minHeight: 48, borderRadius: 999, backgroundColor: INK, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20, marginTop: 14 },
-  btnT: { fontFamily: Fonts.bold, fontSize: 15, color: '#FFFFFF' },
-  textBtn: { paddingVertical: 8 },
-  textBtnT: { fontFamily: Fonts.bold, fontSize: 14, color: INK },
+  btn: { flexGrow: 1, minHeight: 48, borderRadius: 999, backgroundColor: Dome.gold, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.5)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20, marginTop: 14 },
+  btnT: { fontFamily: Fonts.semiBold, fontSize: 16, color: Dome.onGold },
+  textBtn: { minHeight: 44, justifyContent: 'center' },
+  textBtnT: { fontFamily: Fonts.medium, fontSize: 15, color: INK },
 });

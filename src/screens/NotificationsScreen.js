@@ -14,8 +14,13 @@ import { Pulse, Bone } from '../components/GroupSwitchSkeleton';
 import NotificationDetailSheet from '../components/NotificationDetailSheet';
 import PullLogo, { usePullRefresh } from '../components/PullLogo';
 import { showAgeReviewPopup } from '../utils/studentLock';
+import { Dome, DomeType } from '../theme/dome';
+import { DomeBackground, DomeCard, Glass, GlassIconButton, BackPill, SectionHead } from '../components/dome';
+import { SlidersIcon, BellIcon } from '../components/dome/icons';
 
 // ─── Notifications (docs/design/notifications-list.html) ──────────────────────
+// The coach's stack registers this same screen and keeps this light look; the
+// dancer's gets the dark Dome redesign (DN-Notifications, DX-Empty-Notifs).
 const PAGE = '#F2F0EB';
 const INK = '#0A0A0A';
 const INK_72 = 'rgba(10,10,10,0.72)';
@@ -115,13 +120,22 @@ function groupOf(dateStr) {
 }
 
 const firstName = (name) => (name || '').trim().split(/\s+/)[0] || '';
+const initialsOf = (name) => (name || '').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+
+// Dancer or coach? Only the coach's stack has 'CoachMainTabs'. Known on the
+// first frame, so the screen never flashes the wrong look (the role read in
+// the screen is async).
+export function isCoachStack(navigation) {
+  const names = navigation?.getState?.()?.routeNames || [];
+  return names.includes('CoachMainTabs');
+}
 
 // ─── Swipe to delete ──────────────────────────────────────────────────────────
 
 const DELETE_ZONE_WIDTH = 80;
 const SNAP_THRESHOLD = 44;
 
-function SwipeToDelete({ id, onDelete, onSwipeStart, onSwipeEnd, children }) {
+function SwipeToDelete({ id, onDelete, onSwipeStart, onSwipeEnd, children, dome }) {
   const translateX = useRef(new Animated.Value(0)).current;
   const isOpen = useRef(false);
   // Only render delete zone after swipe starts — prevents it showing on long press
@@ -193,7 +207,7 @@ function SwipeToDelete({ id, onDelete, onSwipeStart, onSwipeEnd, children }) {
   return (
     <View style={swipeStyles.row}>
       {swipeStarted && (
-        <Animated.View style={[swipeStyles.deleteZone, { opacity: deleteOpacity }]}>
+        <Animated.View style={[swipeStyles.deleteZone, dome && { backgroundColor: Dome.danger }, { opacity: deleteOpacity }]}>
           <Pressable onPress={slideOut} style={swipeStyles.deleteBtn} hitSlop={12}>
             <Animated.View style={{ transform: [{ scale: iconScale }] }}>
               <Ionicons name="trash-outline" size={22} color="#fff" />
@@ -202,7 +216,11 @@ function SwipeToDelete({ id, onDelete, onSwipeStart, onSwipeEnd, children }) {
         </Animated.View>
       )}
       <Animated.View
-        style={{ transform: [{ translateX }], backgroundColor: '#FFFFFF' }}
+        style={{
+          transform: [{ translateX }],
+          // Dome: see-through on the card at rest, solid only while it slides.
+          backgroundColor: dome ? (swipeStarted ? Dome.cardMid : 'transparent') : '#FFFFFF',
+        }}
         pointerEvents={isOpen.current ? 'none' : 'auto'}
         {...panResponder.panHandlers}
       >
@@ -236,6 +254,8 @@ const swipeStyles = StyleSheet.create({
 
 export default function NotificationsScreen({ navigation }) {
   const insets = useSafeAreaInsets();
+  // The dancer's Notifications are dark; the coach's keep the light look.
+  const [dome] = useState(() => !isCoachStack(navigation));
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -460,7 +480,7 @@ export default function NotificationsScreen({ navigation }) {
     groups[groups.length - 1].items.push(n);
   }
 
-  function renderRow(notif, index) {
+  function describe(notif) {
     const meta = TYPE_META[notif.type] || DEFAULT_META;
     const alreadyResponded =
       ATTENDANCE_TYPES.has(notif.type) && (
@@ -482,6 +502,29 @@ export default function NotificationsScreen({ navigation }) {
       : null;
     // A lesson's own news carries the coach's initial, like a message from them.
     const fromCoach = !isCoach && coachFirst && (notif.type === 'transcript_ready' || isStudentSideFocus);
+    return { meta, isActionable, lookUnread, cta, fromCoach };
+  }
+
+  // Attendance still to answer can't be swiped away; the rest can.
+  function withSwipe(notif, isActionable, row) {
+    return isActionable ? (
+      <View key={notif.id}>{row}</View>
+    ) : (
+      <SwipeToDelete
+        key={notif.id}
+        id={notif.id}
+        onDelete={handleDelete}
+        onSwipeStart={() => setScrollEnabled(false)}
+        onSwipeEnd={() => setScrollEnabled(true)}
+        dome={dome}
+      >
+        {row}
+      </SwipeToDelete>
+    );
+  }
+
+  function renderRow(notif, index) {
+    const { meta, isActionable, lookUnread, cta, fromCoach } = describe(notif);
 
     const row = (
       <Pressable
@@ -513,18 +556,183 @@ export default function NotificationsScreen({ navigation }) {
       </Pressable>
     );
 
-    return isActionable ? (
-      <View key={notif.id}>{row}</View>
-    ) : (
-      <SwipeToDelete
-        key={notif.id}
-        id={notif.id}
-        onDelete={handleDelete}
-        onSwipeStart={() => setScrollEnabled(false)}
-        onSwipeEnd={() => setScrollEnabled(true)}
+    return withSwipe(notif, isActionable, row);
+  }
+
+  // A row of the dark list (DN-Notifications): round tile, title, time, dot.
+  function renderDomeRow(notif, index) {
+    const { meta, isActionable, lookUnread, cta, fromCoach } = describe(notif);
+    const dot = unreadIds.has(notif.id) || isActionable;
+    const time = formatTime(notif.created_at);
+
+    const row = (
+      <Pressable
+        style={({ pressed }) => pressed && dm.rowPressed}
+        onPress={() => handleNotificationPress(notif)}
+        accessibilityRole="button"
+        accessibilityLabel={`${dot ? 'Unread. ' : ''}${notif.title}. ${time}`}
       >
-        {row}
-      </SwipeToDelete>
+        <View style={[dm.rowInner, !lookUnread && dm.rowRead]}>
+          <View style={dm.tile}>
+            {fromCoach ? (
+              <Text style={dm.tileTxt}>{initialsOf(coachName)}</Text>
+            ) : (
+              <Ionicons name={meta.icon} size={18} color={isActionable ? Dome.gold : Dome.fg1} />
+            )}
+          </View>
+          <View style={dm.body}>
+            <Text style={[dm.title, !lookUnread && dm.titleRead]} numberOfLines={2}>{notif.title}</Text>
+            {!!notif.body && <Text style={dm.text} numberOfLines={2}>{notif.body}</Text>}
+            {cta ? <Text style={dm.cta}>{cta} →</Text> : null}
+          </View>
+          <View style={dm.side}>
+            <Text style={dm.time}>{time}</Text>
+            {dot ? <View style={dm.dot} /> : null}
+          </View>
+        </View>
+      </Pressable>
+    );
+
+    return (
+      <React.Fragment key={notif.id}>
+        {index > 0 ? <View style={dm.sep} /> : null}
+        {withSwipe(notif, isActionable, row)}
+      </React.Fragment>
+    );
+  }
+
+  const detailModal = (
+    <Modal
+      visible={!!activeNotif}
+      transparent
+      animationType="slide"
+      onRequestClose={() => setActiveNotif(null)}
+    >
+      {activeNotif && (
+        <NotificationDetailSheet
+          notif={activeNotif}
+          priorAttendance={
+            ATTENDANCE_TYPES.has(activeNotif.type)
+              ? getPriorAttendance(activeNotif.data?.class_input_id)
+              : undefined
+          }
+          onClose={() => setActiveNotif(null)}
+          onAttendanceChange={(attended) =>
+            handleAttendanceChange(activeNotif.data?.class_input_id, attended)
+          }
+          dome={dome}
+        />
+      )}
+    </Modal>
+  );
+
+  if (dome) {
+    const domeTabs = [
+      { key: 'all', label: 'All' },
+      { key: 'coach', label: isCoach ? 'Students' : 'Coach' },
+      { key: 'class', label: 'Lessons' },
+    ];
+    return (
+      <View style={{ flex: 1, backgroundColor: Dome.bg }}>
+        <DomeBackground />
+        <SafeAreaView style={{ flex: 1 }} edges={['top', 'left', 'right']}>
+          <View style={dm.topBar}>
+            <BackPill label="Back" onPress={() => navigation.goBack()} />
+            {notifications.length > 0 || !isCoach ? (
+              <View style={dm.topActions}>
+                {notifications.length > 0 ? (
+                  <GlassIconButton icon="checkmark-done-outline" label="Mark all read" onPress={markAllRead} disabled={unreadCount === 0} />
+                ) : null}
+                {/* Notification settings (dancers only — the coach's live in Settings). */}
+                {!isCoach ? (
+                  <GlassIconButton
+                    iconNode={<SlidersIcon />}
+                    label="Notification settings"
+                    onPress={() => navigation.navigate('NotificationSettings', { coachName })}
+                  />
+                ) : null}
+              </View>
+            ) : null}
+          </View>
+
+          {loading ? (
+            <DomeListBones />
+          ) : (
+            <View style={{ flex: 1 }}>
+              {pull.ios ? (
+                <View pointerEvents="none" style={st.pullLogo}>
+                  <PullLogo ref={pull.logoRef} refreshing={refreshing} />
+                </View>
+              ) : null}
+              <ScrollView
+                ref={scrollRef}
+                contentContainerStyle={[dm.list, { paddingBottom: insets.bottom + 60 }]}
+                showsVerticalScrollIndicator={false}
+                scrollEnabled={scrollEnabled}
+                {...pull.scrollProps}
+              >
+                {notifications.length === 0 ? (
+                  <View style={dm.empty}>
+                    <Glass radius={38} style={dm.emptyIcon}>
+                      <BellIcon size={30} />
+                    </Glass>
+                    <Text style={dm.emptyTitle} accessibilityRole="header">All quiet</Text>
+                    <Text style={dm.emptyText}>New focus points, answers and reminders land here.</Text>
+                  </View>
+                ) : (
+                  <>
+                    <View style={dm.head}>
+                      <View
+                        style={dm.headCount}
+                        accessibilityRole="header"
+                        accessibilityLabel={unreadCount ? `${unreadCount} unread notifications` : 'All read'}
+                      >
+                        {unreadCount ? (
+                          <>
+                            <Text style={dm.countNum}>{unreadCount}</Text>
+                            <Text style={dm.countWord}>unread</Text>
+                          </>
+                        ) : (
+                          <Text style={dm.allRead}>All read</Text>
+                        )}
+                      </View>
+                      <Glass radius={24} style={dm.filter} accessibilityRole="tablist" accessibilityLabel="Filter notifications">
+                        {domeTabs.map((t) => {
+                          const on = filter === t.key;
+                          return (
+                            <TouchableOpacity
+                              key={t.key}
+                              style={[dm.filterBtn, on && dm.filterBtnOn]}
+                              onPress={() => setFilter(t.key)}
+                              activeOpacity={0.75}
+                              accessibilityRole="tab"
+                              accessibilityState={{ selected: on }}
+                            >
+                              <Text style={[dm.filterTxt, on && dm.filterTxtOn]} numberOfLines={1}>{t.label}</Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </Glass>
+                    </View>
+                    {groups.length === 0 ? (
+                      <Text style={dm.filteredEmpty}>Nothing here yet.</Text>
+                    ) : groups.map((g) => (
+                      <View key={g.title}>
+                        <SectionHead title={g.title} count={g.items.length} style={dm.groupHead} />
+                        <DomeCard tone="cool" style={dm.card} contentStyle={dm.cardContent}>
+                          {g.items.map((n, i) => renderDomeRow(n, i))}
+                        </DomeCard>
+                      </View>
+                    ))}
+                  </>
+                )}
+              </ScrollView>
+            </View>
+          )}
+
+          {detailModal}
+        </SafeAreaView>
+      </View>
     );
   }
 
@@ -621,27 +829,7 @@ export default function NotificationsScreen({ navigation }) {
           </TouchableOpacity>
         ) : null}
 
-        <Modal
-          visible={!!activeNotif}
-          transparent
-          animationType="slide"
-          onRequestClose={() => setActiveNotif(null)}
-        >
-          {activeNotif && (
-            <NotificationDetailSheet
-              notif={activeNotif}
-              priorAttendance={
-                ATTENDANCE_TYPES.has(activeNotif.type)
-                  ? getPriorAttendance(activeNotif.data?.class_input_id)
-                  : undefined
-              }
-              onClose={() => setActiveNotif(null)}
-              onAttendanceChange={(attended) =>
-                handleAttendanceChange(activeNotif.data?.class_input_id, attended)
-              }
-            />
-          )}
-        </Modal>
+        {detailModal}
       </SafeAreaView>
     </View>
   );
@@ -669,6 +857,73 @@ function ListBones() {
     </Pulse>
   );
 }
+
+// The dark list while it loads.
+const DOME_BONE = { backgroundColor: 'rgba(255,255,255,0.08)' };
+function DomeListBones() {
+  return (
+    <Pulse style={dm.list}>
+      <View style={dm.head}>
+        <Bone w={90} h={44} r={10} style={DOME_BONE} />
+        <Bone w={200} h={48} r={24} style={DOME_BONE} />
+      </View>
+      <View style={dm.groupHead}>
+        <Bone w={60} h={14} r={4} style={DOME_BONE} />
+      </View>
+      <View style={[dm.card, dm.boneCard]}>
+        {[0, 1, 2, 3].map((i) => (
+          <View key={i} style={[dm.rowInner, { paddingVertical: 12 }]}>
+            <Bone w={40} h={40} r={20} style={DOME_BONE} />
+            <View style={[dm.body, { gap: 8 }]}>
+              <Bone w={i % 2 ? '55%' : '72%'} h={13} r={4} style={DOME_BONE} />
+              <Bone w="40%" h={10} r={4} style={DOME_BONE} />
+            </View>
+          </View>
+        ))}
+      </View>
+    </Pulse>
+  );
+}
+
+// Dome (DN-Notifications, DX-Empty-Notifs).
+const dm = StyleSheet.create({
+  topBar: { height: 44, marginTop: 4, paddingHorizontal: Dome.side, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  topActions: { flexDirection: 'row', gap: 8 },
+  list: { flexGrow: 1 },
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 22, paddingLeft: Dome.textSide, paddingRight: Dome.side },
+  headCount: { flexDirection: 'row', alignItems: 'baseline', gap: 8, flexShrink: 1, minWidth: 0 },
+  countNum: { fontFamily: DomeType.numeric, fontSize: 44, lineHeight: 52, letterSpacing: -2, color: Dome.fg1 },
+  countWord: { fontFamily: Fonts.regular, fontSize: 15, letterSpacing: 0.3, color: Dome.fg2 },
+  allRead: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: Dome.fg1 },
+  filter: { height: 48, paddingHorizontal: 5, flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0 },
+  filterBtn: { height: 38, minWidth: 44, paddingHorizontal: 14, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  filterBtnOn: { backgroundColor: '#FFFFFF', paddingHorizontal: 20 },
+  filterTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  filterTxtOn: { fontFamily: Fonts.semiBold, color: '#000000' },
+  groupHead: { paddingTop: 26, paddingBottom: 10, alignItems: 'baseline' },
+  card: { marginHorizontal: Dome.side },
+  cardContent: { paddingVertical: 5, borderRadius: Dome.radiusCard, overflow: 'hidden' },
+  boneCard: { borderRadius: Dome.radiusCard, borderWidth: 1, borderColor: Dome.rowLine, paddingVertical: 5 },
+  rowPressed: { backgroundColor: 'rgba(255,255,255,0.04)' },
+  rowInner: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, paddingLeft: 20, paddingRight: 18, minHeight: 64 },
+  rowRead: { opacity: 0.62 },
+  tile: { width: 40, height: 40, borderRadius: 20, backgroundColor: Dome.avatar, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
+  tileTxt: { fontFamily: Fonts.medium, fontSize: 13, color: Dome.fg1 },
+  body: { flex: 1, minWidth: 0, gap: 3 },
+  title: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  titleRead: { fontFamily: Fonts.regular },
+  text: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  cta: { marginTop: 3, fontFamily: Fonts.medium, fontSize: 13.5, color: Dome.gold },
+  side: { flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 0 },
+  time: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2 },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Dome.fg1 },
+  sep: { height: 1, marginLeft: 74, backgroundColor: Dome.hairline },
+  filteredEmpty: { paddingTop: 40, paddingHorizontal: 34, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: Dome.fg2 },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 34, paddingBottom: 44 },
+  emptyIcon: { width: 76, height: 76, alignItems: 'center', justifyContent: 'center' },
+  emptyTitle: { marginTop: 24, fontFamily: Fonts.medium, fontSize: 26, lineHeight: 32, letterSpacing: -0.3, color: Dome.fg1, textAlign: 'center' },
+  emptyText: { marginTop: 8, fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: Dome.fg2, textAlign: 'center' },
+});
 
 const st = StyleSheet.create({
   // Same height and place as the tab headers' first row.

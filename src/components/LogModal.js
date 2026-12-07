@@ -16,23 +16,10 @@ import {
 } from 'react-native';
 import Slider from '@react-native-community/slider';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { Colors, Typography, Spacing, Fonts } from '../theme';
+import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
+import { GoldButton, GhostButton } from './dome';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import {
-  extractPrimaryFocus,
-  extractSecondaryFocus,
-  generateClassTitle,
-  generateCoachingSummary,
-  normalizeLabel,
-} from '../services/ai/anthropic';
-import {
-  saveClassInput,
-  saveFocusPoint,
-  getFocusPoints,
-  getRecentClassInputs,
-  updateUserSummary,
-} from '../storage/storage';
-import { urgencyToTier } from '../utils/algorithm';
 import { supabase } from '../services/supabase/client';
 import {
   AudioModule,
@@ -161,10 +148,12 @@ function MicButton({ targetSetter }) {
       onPress={recording ? stopRecording : startRecording}
       activeOpacity={0.7}
       disabled={transcribing}
+      accessibilityRole="button"
+      accessibilityLabel={recording ? 'Stop recording' : 'Dictate'}
     >
       {transcribing
-        ? <ActivityIndicator size="small" color={Colors.secondary} />
-        : <Ionicons name={recording ? 'stop-circle' : 'mic'} size={18} color={recording ? '#E84040' : Colors.secondary} />
+        ? <ActivityIndicator size="small" color={Dome.fg2} />
+        : <Ionicons name={recording ? 'stop-circle' : 'mic'} size={18} color={recording ? Dome.danger : Dome.fg2} />
       }
     </TouchableOpacity>
   );
@@ -180,7 +169,7 @@ function VoiceInput({ value, onChangeText, placeholder, numberOfLines = 3, style
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor={Colors.secondary}
+        placeholderTextColor={Dome.muted}
         multiline
         numberOfLines={numberOfLines}
         textAlignVertical="top"
@@ -213,7 +202,7 @@ function UrgencySlider({ value, onChange }) {
         value={value}
         onValueChange={onChange}
         minimumTrackTintColor={urgencyColor(value)}
-        maximumTrackTintColor="rgba(17,12,17,0.12)"
+        maximumTrackTintColor="rgba(255,255,255,0.16)"
         thumbTintColor={urgencyColor(value)}
       />
     </View>
@@ -583,8 +572,8 @@ export default function LogModal({ visible, onClose, onSubmitted, initialDraft }
                   <Text style={styles.headerTitle}>Log a lesson</Text>
                   <Text style={styles.headerStep}>Step {step} of 2</Text>
                 </View>
-                <TouchableOpacity onPress={handleClose} style={styles.closeBtn} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
-                  <Text style={styles.closeBtnText}>✕</Text>
+                <TouchableOpacity onPress={handleClose} style={styles.closeBtn} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }} accessibilityRole="button" accessibilityLabel="Close">
+                  <Ionicons name="close" size={20} color={Dome.fg1} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -643,7 +632,7 @@ export default function LogModal({ visible, onClose, onSubmitted, initialDraft }
                               onBlur={() => setTimeout(() => setTeacherSuggestions([]), 150)}
                               onSubmitEditing={() => { if (teacherName.trim()) selectSuggestion(teacherName.trim()); }}
                               placeholder="Search or type a name…"
-                              placeholderTextColor={Colors.secondary}
+                              placeholderTextColor={Dome.muted}
                               returnKeyType="done"
                               autoFocus={teacherEditing}
                             />
@@ -822,7 +811,10 @@ export default function LogModal({ visible, onClose, onSubmitted, initialDraft }
                   <View style={styles.dateSeparator} />
                   <TouchableOpacity style={styles.dateBtn} onPress={() => setShowDatePicker(!showDatePicker)} activeOpacity={0.75}>
                     <Text style={styles.dateBtnLabel}>Lesson date</Text>
-                    <Text style={styles.dateBtnValue}>{formatDateLabel(classDate)} ▾</Text>
+                    <View style={styles.dateBtnRight}>
+                      <Text style={styles.dateBtnValue}>{formatDateLabel(classDate)}</Text>
+                      <Ionicons name={showDatePicker ? 'chevron-up' : 'chevron-down'} size={15} color={Dome.fg2} />
+                    </View>
                   </TouchableOpacity>
                   {showDatePicker && (
                     <DateTimePicker
@@ -830,6 +822,8 @@ export default function LogModal({ visible, onClose, onSubmitted, initialDraft }
                       mode="date"
                       display={Platform.OS === 'ios' ? 'spinner' : 'default'}
                       maximumDate={new Date()}
+                      themeVariant="dark"
+                      textColor={Dome.fg1}
                       onChange={(_, date) => {
                         if (date) setClassDate(date);
                         if (Platform.OS !== 'ios') setShowDatePicker(false);
@@ -874,8 +868,8 @@ export default function LogModal({ visible, onClose, onSubmitted, initialDraft }
 
                   <View style={styles.reviewBlock}>
                     <View style={styles.reviewBlockHeader}>
-                      <View style={[styles.focusBadge, { backgroundColor: '#F0F0F0' }]}>
-                        <Text style={[styles.focusBadgeText, { color: Colors.black }]}>01</Text>
+                      <View style={styles.focusBadge}>
+                        <Text style={styles.focusBadgeText}>01</Text>
                       </View>
                       <Text style={styles.reviewBlockLabel}>Focus · urgency {priorityScore1}/10</Text>
                     </View>
@@ -891,8 +885,8 @@ export default function LogModal({ visible, onClose, onSubmitted, initialDraft }
                   {showSecond && practicePoint2.trim() ? (
                     <View style={styles.reviewBlock}>
                       <View style={styles.reviewBlockHeader}>
-                        <View style={[styles.focusBadge, { backgroundColor: '#F0F0F0' }]}>
-                          <Text style={[styles.focusBadgeText, { color: Colors.black }]}>02</Text>
+                        <View style={styles.focusBadge}>
+                          <Text style={styles.focusBadgeText}>02</Text>
                         </View>
                         <Text style={styles.reviewBlockLabel}>Focus · urgency {priorityScore2}/10</Text>
                       </View>
@@ -908,19 +902,19 @@ export default function LogModal({ visible, onClose, onSubmitted, initialDraft }
 
                   {!!error && <Text style={styles.error}>{error}</Text>}
 
-                  <TouchableOpacity style={[styles.primaryBtn, { marginTop: 24 }]} onPress={handleSubmit} disabled={submitting} activeOpacity={0.85}>
-                    {submitting ? (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                        <ActivityIndicator color={Colors.white} />
-                        <Text style={styles.primaryBtnText}>Generating…</Text>
-                      </View>
-                    ) : (
-                      <Text style={styles.primaryBtnText}>Save lesson</Text>
-                    )}
-                  </TouchableOpacity>
+                  <GoldButton
+                    full
+                    height={56}
+                    style={{ marginTop: 24 }}
+                    label={submitting ? 'Generating…' : 'Save lesson'}
+                    icon={submitting ? <ActivityIndicator color={Dome.onGold} /> : null}
+                    onPress={handleSubmit}
+                    disabled={submitting}
+                  />
 
-                  <TouchableOpacity onPress={() => setStep(1)} style={styles.backBtn} activeOpacity={0.7}>
-                    <Text style={styles.backBtnText}>← Edit</Text>
+                  <TouchableOpacity onPress={() => setStep(1)} style={styles.backBtn} activeOpacity={0.7} accessibilityRole="button">
+                    <Ionicons name="chevron-back" size={15} color={Dome.link} />
+                    <Text style={styles.backBtnText}>Edit</Text>
                   </TouchableOpacity>
                 </>
               )}
@@ -930,21 +924,17 @@ export default function LogModal({ visible, onClose, onSubmitted, initialDraft }
             {step === 1 && (
               <View style={styles.fixedBottom}>
                 {!!error && <Text style={styles.errorAboveBtn}>{error}</Text>}
-                <TouchableOpacity
-                  style={[styles.primaryBtn, hasScrolled && styles.primaryBtnContinue]}
-                  onPress={() => {
-                    if (!hasScrolled) {
-                      scrollViewRef.current?.scrollToEnd({ animated: true });
-                    } else {
-                      handleNext();
-                    }
-                  }}
-                  activeOpacity={0.85}
-                >
-                  <Text style={styles.primaryBtnText}>
-                    {hasScrolled ? 'Continue →' : 'Scroll down ↓'}
-                  </Text>
-                </TouchableOpacity>
+                {hasScrolled ? (
+                  <GoldButton full height={56} label="Continue" onPress={handleNext} />
+                ) : (
+                  <GhostButton
+                    full
+                    height={56}
+                    label="Scroll down"
+                    icon="arrow-down"
+                    onPress={() => scrollViewRef.current?.scrollToEnd({ animated: true })}
+                  />
+                )}
               </View>
             )}
 
@@ -955,14 +945,22 @@ export default function LogModal({ visible, onClose, onSubmitted, initialDraft }
   );
 }
 
+// Dark sheet in the Dome language: glass surface, glass inputs, gold primary.
+const INPUT_BG = 'rgba(255,255,255,0.05)';
+const CHIP_BG = 'rgba(255,255,255,0.08)';
+
 const styles = StyleSheet.create({
   // ── Shell ─────────────────────────────────────────────
-  overlay:     { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
+  overlay:     { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
   kvContainer: { flex: 1, justifyContent: 'flex-end' },
   sheet: {
-    backgroundColor: '#FAFAFA',
+    backgroundColor: Dome.glassBottom,
     borderTopLeftRadius: 32,
     borderTopRightRadius: 32,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: Dome.border,
+    borderTopColor: Dome.borderTop,
     height: '92%',
     paddingBottom: 0,
     overflow: 'hidden',
@@ -972,12 +970,12 @@ const styles = StyleSheet.create({
   sheetHeader: {
     alignItems: 'center',
     paddingTop: 12,
-    paddingHorizontal: Spacing.side,
+    paddingHorizontal: Dome.textSide,
     paddingBottom: 16,
   },
   handle: {
     width: 36, height: 4,
-    backgroundColor: 'rgba(17,12,17,0.12)',
+    backgroundColor: 'rgba(255,255,255,0.22)',
     borderRadius: 2, marginBottom: 16,
   },
   headerRow: {
@@ -987,182 +985,206 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   headerTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 22,
-    color: Colors.black,
+    fontFamily: Fonts.medium,
+    fontSize: 24,
+    lineHeight: 29,
+    color: Dome.fg1,
     letterSpacing: -0.3,
   },
   headerStep: {
-    fontFamily: Fonts.medium,
-    fontSize: 12,
-    color: Colors.secondary,
+    fontFamily: Fonts.regular,
+    fontSize: 13.5,
+    color: Dome.fg2,
     marginTop: 3,
   },
-  closeBtn:     { padding: 4 },
-  closeBtnText: { fontSize: 16, color: Colors.secondary },
+  closeBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    marginTop: -6,
+    marginRight: -6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: CHIP_BG,
+    borderWidth: 1,
+    borderColor: Dome.border,
+  },
 
-  body: { paddingHorizontal: Spacing.side, paddingTop: 4, paddingBottom: 24 },
+  body: { paddingHorizontal: Dome.side, paddingTop: 4, paddingBottom: 24 },
 
   // ── Section title ──────────────────────────────────────
   sectionTitle: {
     fontFamily: Fonts.medium,
-    fontSize: 11,
-    color: Colors.secondary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
+    fontSize: 17,
+    lineHeight: 22,
+    color: Dome.fg1,
     marginBottom: 10,
-    marginTop: 20,
+    marginTop: 18,
+    paddingHorizontal: 6,
   },
   sectionTitleBold: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: Colors.black,
+    fontFamily: Fonts.medium,
+    fontSize: 17,
+    lineHeight: 22,
+    color: Dome.fg1,
     marginBottom: 10,
-    marginTop: 20,
+    marginTop: 24,
+    paddingHorizontal: 6,
   },
 
   // ── Meta card ──────────────────────────────────────────
   metaCard: {
-    backgroundColor: Colors.white,
-    borderRadius: 18,
+    backgroundColor: Dome.cardMid,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: '#EFEFEF',
-    paddingHorizontal: 16,
+    borderColor: Dome.border,
+    borderTopColor: Dome.borderTop,
+    paddingHorizontal: 18,
     paddingVertical: 2,
-    shadowColor: '#000',
-    shadowOpacity: 0.04,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 8,
-    elevation: 1,
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 13,
-    minHeight: 48,
+    paddingVertical: 12,
+    minHeight: 56,
   },
   metaLabel: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: Colors.black,
+    fontFamily: Fonts.medium,
+    fontSize: 16,
+    color: Dome.fg1,
     width: 84,
   },
   metaValuePlaceholder: {
-    fontFamily: Fonts.medium,
-    fontSize: 13,
-    color: '#BDBDBD',
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    color: Dome.muted,
   },
   metaValueSelected: {
     fontFamily: Fonts.medium,
-    fontSize: 13,
-    color: Colors.black,
+    fontSize: 14,
+    color: Dome.fg1,
     flexShrink: 1,
     textAlign: 'right',
   },
-  metaDivider: { height: 1, backgroundColor: '#F5F5F5', marginHorizontal: -16 },
+  metaDivider: { height: 1, backgroundColor: Dome.rowLine, marginHorizontal: -18 },
 
   // ── Pill toggle ────────────────────────────────────────
   pillToggleRow: {
     flexDirection: 'row',
-    backgroundColor: '#F3F3F3',
-    borderRadius: 12,
+    backgroundColor: CHIP_BG,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: Dome.border,
     padding: 3,
-    gap: 0,
+    gap: 2,
   },
   pillToggleItem: {
     paddingHorizontal: 16,
-    paddingVertical: 7,
-    borderRadius: 10,
+    height: 36,
+    justifyContent: 'center',
+    borderRadius: 18,
   },
-  pillToggleItemActive: { backgroundColor: Colors.white, shadowColor: '#000', shadowOpacity: 0.08, shadowOffset: { width: 0, height: 1 }, shadowRadius: 3, elevation: 2 },
-  pillToggleText:       { fontFamily: Fonts.medium, fontSize: 13, color: Colors.secondary },
-  pillToggleTextActive: { fontFamily: Fonts.semiBold, color: Colors.black },
+  pillToggleItemActive: { backgroundColor: '#FFFFFF' },
+  pillToggleText:       { fontFamily: Fonts.regular, fontSize: 14, color: Dome.link },
+  pillToggleTextActive: { fontFamily: Fonts.semiBold, color: '#000000' },
 
   // ── Teacher ────────────────────────────────────────────
   teacherChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.black,
+    backgroundColor: CHIP_BG,
+    borderWidth: 1,
+    borderColor: Dome.border,
     borderRadius: 20,
-    paddingHorizontal: 13,
-    paddingVertical: 7,
+    paddingLeft: 14,
+    paddingRight: 10,
+    height: 36,
     gap: 8,
+    flexShrink: 1,
   },
-  teacherChipText:  { fontFamily: Fonts.semiBold, fontSize: 13, color: Colors.white },
-  teacherClear:     { opacity: 0.6 },
-  teacherClearText: { fontSize: 11, color: Colors.white, fontFamily: Fonts.semiBold },
+  teacherChipText:  { fontFamily: Fonts.medium, fontSize: 14, color: Dome.fg1, flexShrink: 1 },
+  teacherClear:     { opacity: 0.7 },
+  teacherClearText: { fontSize: 11, color: Dome.fg1, fontFamily: Fonts.semiBold },
   teacherInputWrap: {
-    borderBottomWidth: 1.5,
-    borderBottomColor: Colors.black,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.4)',
     minWidth: 160,
+    flexShrink: 1,
   },
   teacherInput: {
-    fontFamily: Fonts.medium,
-    fontSize: 13,
-    color: Colors.black,
-    paddingVertical: 5,
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    color: Dome.fg1,
+    paddingVertical: 6,
     paddingHorizontal: 2,
     textAlign: 'right',
   },
   suggestionBox: {
-    backgroundColor: Colors.white,
-    borderRadius: 14,
+    backgroundColor: Dome.glassTop,
+    borderRadius: 18,
     marginTop: 2,
-    marginBottom: 6,
+    marginBottom: 10,
     overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOpacity: 0.08,
-    shadowOffset: { width: 0, height: 6 },
-    shadowRadius: 12,
-    elevation: 4,
     borderWidth: 1,
-    borderColor: '#F0F0F0',
+    borderColor: Dome.border,
+    shadowColor: '#000',
+    shadowOpacity: 0.4,
+    shadowOffset: { width: 0, height: 8 },
+    shadowRadius: 14,
+    elevation: 6,
   },
   suggestionItem: {
     paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 0.5,
-    borderBottomColor: '#F5F5F5',
+    minHeight: 46,
+    justifyContent: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Dome.rowLine,
   },
-  suggestionText: { fontFamily: Fonts.medium, fontSize: 14, color: Colors.black },
+  suggestionText: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
 
   // ── Dance selector ─────────────────────────────────────
-  danceScroll:        { marginHorizontal: -16 },
-  danceScrollContent: { paddingHorizontal: 16, gap: 7, paddingBottom: 14 },
+  danceScroll:        { marginHorizontal: -18 },
+  danceScrollContent: { paddingHorizontal: 18, gap: 8, paddingBottom: 16 },
   dancePill: {
-    paddingHorizontal: 15,
-    paddingVertical: 7,
-    borderRadius: 20,
-    backgroundColor: '#F3F3F3',
+    paddingHorizontal: 16,
+    height: 38,
+    justifyContent: 'center',
+    borderRadius: 19,
+    backgroundColor: CHIP_BG,
+    borderWidth: 1,
+    borderColor: Dome.border,
   },
-  dancePillActive:     { backgroundColor: Colors.black },
-  dancePillText:       { fontFamily: Fonts.medium, fontSize: 13, color: Colors.secondary },
-  dancePillTextActive: { color: Colors.white, fontFamily: Fonts.semiBold },
+  dancePillActive:     { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
+  dancePillText:       { fontFamily: Fonts.regular, fontSize: 14, color: Dome.link },
+  dancePillTextActive: { color: '#000000', fontFamily: Fonts.semiBold },
 
   // ── Focus block ────────────────────────────────────────
   focusHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginTop: 20,
+    marginTop: 24,
     marginBottom: 10,
+    paddingHorizontal: 6,
   },
   focusBadge: {
-    width: 22, height: 22, borderRadius: 6,
-    backgroundColor: Colors.black,
+    width: 26, height: 26, borderRadius: 13,
+    backgroundColor: Dome.goldWash,
+    borderWidth: 1,
+    borderColor: 'rgba(240,194,74,0.45)',
     alignItems: 'center', justifyContent: 'center',
   },
   focusBadgeText: {
     fontFamily: Fonts.semiBold,
-    fontSize: 10,
-    color: Colors.white,
-    letterSpacing: 0.5,
+    fontSize: 11,
+    color: Dome.gold,
+    letterSpacing: 0.3,
   },
   focusTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 15,
-    color: Colors.black,
+    fontFamily: Fonts.medium,
+    fontSize: 17,
+    color: Dome.fg1,
   },
 
   // ── Voice input ────────────────────────────────────────
@@ -1172,28 +1194,28 @@ const styles = StyleSheet.create({
   },
   micOverlay: {
     position: 'absolute',
-    top: 8,
-    right: 8,
+    top: 6,
+    right: 6,
     zIndex: 1,
   },
 
   // ── Inputs ─────────────────────────────────────────────
   filledInput: {
     flex: 1,
-    backgroundColor: Colors.white,
-    borderRadius: 14,
-    padding: 14,
+    backgroundColor: INPUT_BG,
+    borderRadius: 20,
+    padding: 16,
     fontFamily: Fonts.regular,
-    fontSize: 14,
-    color: Colors.black,
+    fontSize: 16,
+    color: Dome.fg1,
     textAlignVertical: 'top',
-    minHeight: 88,
+    minHeight: 96,
     borderWidth: 1,
-    borderColor: '#EFEFEF',
-    lineHeight: 21,
+    borderColor: Dome.border,
+    lineHeight: 22,
   },
-  micBtn:       { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
-  micBtnActive: {},
+  micBtn:       { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  micBtnActive: { backgroundColor: 'rgba(208,106,90,0.16)' },
 
   // ── Urgency ────────────────────────────────────────────
   urgencyRow: {
@@ -1202,21 +1224,22 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 2,
     marginTop: 4,
+    paddingHorizontal: 6,
   },
   urgencyLabel: {
-    fontFamily: Fonts.medium,
-    fontSize: 12,
-    color: Colors.secondary,
-    letterSpacing: 0.3,
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    color: Dome.fg2,
   },
   urgencyBadge: {
     fontFamily: Fonts.semiBold,
-    fontSize: 12,
-    color: Colors.black,
-    backgroundColor: '#F3F3F3',
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 8,
+    fontSize: 13,
+    color: Dome.fg1,
+    backgroundColor: CHIP_BG,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 10,
+    overflow: 'hidden',
   },
   sliderWrap:   { marginBottom: 12 },
   slider:       { width: '100%', height: 40 },
@@ -1228,144 +1251,131 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 6,
     marginTop: 4,
+    paddingHorizontal: 6,
   },
   removableLabel: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: Colors.secondary,
+    fontFamily: Fonts.medium,
+    fontSize: 14,
+    color: Dome.fg2,
   },
   removeBlock: {
     marginLeft: 'auto',
   },
   removableX: {
-    fontFamily: Fonts.medium,
-    fontSize: 13,
-    color: '#E84040',
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    color: Dome.danger,
   },
 
   // ── Add link ───────────────────────────────────────────
   addLink: {
-    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 6,
     marginBottom: 4,
   },
   addLinkText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: Colors.activeLog,
+    fontFamily: Fonts.medium,
+    fontSize: 15,
+    color: Dome.gold,
   },
 
   // ── Date ───────────────────────────────────────────────
-  dateSeparator: { height: 1, backgroundColor: '#F0F0F0', marginVertical: 20 },
+  dateSeparator: { height: 1, backgroundColor: Dome.rowLine, marginVertical: 20 },
   dateBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: Colors.white,
-    borderRadius: 14,
+    backgroundColor: INPUT_BG,
+    borderRadius: 28,
     borderWidth: 1,
-    borderColor: '#EFEFEF',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    borderColor: Dome.border,
+    paddingHorizontal: 20,
+    minHeight: 56,
   },
-  dateBtnLabel: { fontFamily: Fonts.semiBold, fontSize: 14, color: Colors.black },
-  dateBtnValue: { fontFamily: Fonts.medium, fontSize: 14, color: Colors.secondary },
+  dateBtnLabel: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
+  dateBtnRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dateBtnValue: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
   datePicker:   { width: '100%' },
 
   // ── Review ─────────────────────────────────────────────
   reviewMetaBar: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 7,
+    gap: 8,
     marginBottom: 16,
   },
   reviewMetaChip: {
-    backgroundColor: '#F3F3F3',
-    borderRadius: 20,
-    paddingHorizontal: 13,
-    paddingVertical: 6,
+    backgroundColor: CHIP_BG,
+    borderWidth: 1,
+    borderColor: Dome.border,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
   },
   reviewMetaChipText: {
-    fontFamily: Fonts.medium,
-    fontSize: 13,
-    color: Colors.black,
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    color: Dome.fg1,
   },
   reviewBlock: {
-    backgroundColor: Colors.white,
-    borderRadius: 16,
-    padding: 16,
+    backgroundColor: Dome.cardMid,
+    borderRadius: 24,
+    padding: 18,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: '#EFEFEF',
+    borderColor: Dome.border,
+    borderTopColor: Dome.borderTop,
   },
   reviewBlockHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
     marginBottom: 10,
   },
   reviewBlockLabel: {
-    fontFamily: Fonts.medium,
-    fontSize: 12,
-    color: Colors.secondary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    fontFamily: Fonts.regular,
+    fontSize: 13.5,
+    color: Dome.fg2,
   },
   reviewBlockText: {
     fontFamily: Fonts.regular,
-    fontSize: 14,
-    color: Colors.black,
-    lineHeight: 21,
+    fontSize: 16,
+    color: Dome.fg1,
+    lineHeight: 23,
   },
   reviewDrillRow: {
     marginTop: 12,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#F5F5F5',
+    borderTopColor: Dome.rowLine,
   },
   reviewDrillLabel: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,
-    color: Colors.secondary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    fontFamily: Fonts.medium,
+    fontSize: 13.5,
+    color: Dome.fg2,
     marginBottom: 4,
   },
   reviewDrillText: {
     fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: Colors.black,
-    lineHeight: 19,
+    fontSize: 15,
+    color: Dome.fg1,
+    lineHeight: 21,
   },
 
   // ── Fixed bottom bar ───────────────────────────────────
   fixedBottom: {
-    paddingHorizontal: Spacing.side,
+    paddingHorizontal: Dome.side,
     paddingTop: 12,
     paddingBottom: 28,
-    backgroundColor: '#FAFAFA',
+    backgroundColor: Dome.glassBottom,
     borderTopWidth: 1,
-    borderTopColor: '#EFEFEF',
+    borderTopColor: Dome.rowLine,
   },
 
   // ── Actions ────────────────────────────────────────────
-  primaryBtn: {
-    backgroundColor: Colors.black,
-    borderRadius: 18,
-    paddingVertical: 17,
-    alignItems: 'center',
-    marginTop: 0,
-  },
-  primaryBtnContinue: {
-    backgroundColor: '#FF6B00',
-  },
-  primaryBtnText: {
-    color: Colors.white,
-    fontFamily: Fonts.semiBold,
-    fontSize: 16,
-    letterSpacing: 0.3,
-  },
-  backBtn:     { alignItems: 'center', marginTop: 16 },
-  backBtnText: { fontFamily: Fonts.medium, fontSize: 14, color: Colors.secondary },
-  error:          { color: '#E84040', fontSize: 13, marginTop: 8 },
-  errorAboveBtn:  { color: '#E84040', fontSize: 13, fontFamily: Fonts.medium, textAlign: 'center', marginBottom: 8 },
+  backBtn:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, alignSelf: 'center', minHeight: 44, paddingHorizontal: 12, marginTop: 8 },
+  backBtnText: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  error:          { color: Dome.danger, fontSize: 14, fontFamily: Fonts.regular, marginTop: 8 },
+  errorAboveBtn:  { color: Dome.danger, fontSize: 14, fontFamily: Fonts.medium, textAlign: 'center', marginBottom: 8 },
 });

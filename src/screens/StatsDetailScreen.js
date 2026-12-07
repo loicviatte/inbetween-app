@@ -6,19 +6,24 @@
 // The bundle arrives in route params, already fetched by the dashboard, so the
 // detail can never disagree with the card that opened it.
 import React, { useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Defs, LinearGradient as SvgGradient, Stop, Line, Circle, Text as SvgText } from 'react-native-svg';
 import { Fonts } from '../theme';
+import { Dome, DomeType } from '../theme/dome';
+import { DomeScreen, DomeCard, BackPill } from '../components/dome';
+import { ArrowUpRight } from '../components/dome/icons';
 import { openFocusSession } from '../utils/openFocusSession';
 
-const C = {
-  card: '#FFFFFF', tile: '#F4F2EC', ink: '#141311', ink2: '#3D3A34',
-  mut: '#6B6656', faint: '#767061', line: 'rgba(20,19,17,0.10)',
-  gold: '#E2AA20', goldEdge: '#A87A10', goldLine: '#C08A12', goldInk: '#8F6410',
-  bar: '#CBC6BA', barEdge: '#8F8A7E', cellOffEdge: 'rgba(20,19,17,0.45)',
-};
+// Gold and white fills, as drawn in the Dome stats designs.
+const GOLD_BAR = ['rgba(232,181,48,0.10)', Dome.gold, Dome.goldSoft];
+const GOLD_BAR_AT = [0, 0.6, 1];
+const WHITE_BAR = ['rgba(255,255,255,0.05)', 'rgba(255,255,255,0.6)'];
+const GOLD_PIP = [Dome.gold, Dome.goldSoft];
+const H = { start: { x: 0, y: 0.5 }, end: { x: 1, y: 0.5 } };
+const RAIL = 'rgba(255,255,255,0.12)';
+const IDLE = 'rgba(255,255,255,0.20)';
+const DOT_BG = '#12151c';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const fmt = (iso) => {
@@ -34,25 +39,64 @@ const weekLabel = (iso) => {
     : `${a.getDate()} ${MONTHS[a.getMonth()]} – ${b.getDate()} ${MONTHS[b.getMonth()]}`;
 };
 
-function Meter({ percent, plain }) {
-  if (plain) return <View style={s.hairline} />;
+// The thin gold line under the hero, filled to this screen's own percentage.
+function Meter({ percent }) {
+  const p = Math.max(0, Math.min(100, percent || 0));
   return (
     <View style={s.meter}>
-      <View style={[s.meterFill, { width: `${Math.max(0, Math.min(100, percent || 0))}%` }]} />
+      {p > 0 && (
+        <LinearGradient colors={GOLD_BAR} locations={GOLD_BAR_AT} {...H} style={[s.meterFill, { width: `${p}%` }]} />
+      )}
     </View>
   );
 }
 
-function Card({ title, side, children }) {
+// A horizontal 2pt track, gold when it carries a met goal / the leader, white otherwise.
+function Track({ percent, gold }) {
+  const p = Math.max(0, Math.min(100, percent || 0));
   return (
-    <View style={s.card}>
-      {!!title && (
-        <View style={s.chead}>
-          <Text style={s.h2}>{title}</Text>
-          {!!side && <Text style={s.side}>{side}</Text>}
-        </View>
+    <View style={s.track}>
+      {p > 0 && (
+        <LinearGradient
+          colors={gold ? GOLD_BAR : WHITE_BAR}
+          locations={gold ? GOLD_BAR_AT : undefined}
+          {...H}
+          style={[s.trackFill, { width: `${p}%` }]}
+        />
       )}
-      {children}
+    </View>
+  );
+}
+
+function SecHead({ title, side }) {
+  return (
+    <View style={s.chead}>
+      <Text style={s.h2}>{title}</Text>
+      {!!side && <Text style={s.side}>{side}</Text>}
+    </View>
+  );
+}
+
+// A titled list card: the title sits above the card, as in the designs.
+function Card({ title, side, children, tone = 'cool', contentStyle }) {
+  return (
+    <>
+      {!!title && <SecHead title={title} side={side} />}
+      <DomeCard tone={tone} style={s.card} contentStyle={contentStyle || s.list}>
+        {children}
+      </DomeCard>
+    </>
+  );
+}
+
+function Sep() {
+  return <View style={s.sep} />;
+}
+
+function Go() {
+  return (
+    <View style={s.go}>
+      <ArrowUpRight size={12} color={Dome.fg1} />
     </View>
   );
 }
@@ -61,22 +105,51 @@ function Card({ title, side, children }) {
 // screen opens on the number itself rather than on a definition.
 function About({ q, paras }) {
   return (
-    <View style={[s.card, s.about]}>
-      <Text style={s.aboutQ}>{q}</Text>
-      {paras.map((p, i) => <Text key={i} style={s.aboutP}>{p}</Text>)}
+    <View style={s.about}>
+      <LinearGradient colors={['rgba(255,255,255,0.75)', 'rgba(255,255,255,0.06)']} style={s.aboutRail} />
+      <View style={s.aboutBody}>
+        <Text style={s.aboutQ}>{q}</Text>
+        {paras.map((p, i) => <Text key={i} style={[s.aboutP, i > 0 && s.aboutPNext]}>{p}</Text>)}
+      </View>
     </View>
   );
 }
 
 function Row({ label, value, sub, first }) {
   return (
-    <View style={[s.lrow, !first && s.lrowSep]}>
-      <Text style={s.ll}>{label}</Text>
-      <View style={s.lr}>
-        <Text style={s.lv}>{value}</Text>
-        {!!sub && <Text style={s.ls}>{sub}</Text>}
+    <>
+      {!first && <Sep />}
+      <View style={s.lrow}>
+        <Text style={s.ll}>{label}</Text>
+        <View style={s.lr}>
+          <Text style={s.lv}>{value}</Text>
+          {!!sub && <Text style={s.ls}>{sub}</Text>}
+        </View>
       </View>
-    </View>
+    </>
+  );
+}
+
+function LessonRow({ l, first, navigation }) {
+  return (
+    <>
+      {!first && <Sep />}
+      <TouchableOpacity
+        style={s.lzrow}
+        activeOpacity={0.7}
+        disabled={!l.id}
+        accessibilityRole="button"
+        accessibilityLabel={`${l.title || 'Untitled lesson'}, ${fmt(l.date)}. Opens the lesson.`}
+        onPress={() => l.id && navigation.navigate('ClassDetail', { inputId: l.id })}
+      >
+        <Text style={s.lzd}>{fmt(l.date)}</Text>
+        <View style={s.lzt}>
+          <Text style={s.lzTitle}>{l.title || 'Untitled lesson'}</Text>
+          {!!l.dance && <Text style={s.lzSub}>{l.dance}</Text>}
+        </View>
+        {!!l.id && <Go />}
+      </TouchableOpacity>
+    </>
   );
 }
 
@@ -95,86 +168,162 @@ function WeekCard({ week, goal, navigation, coupleId }) {
   const short = Math.max(0, goal - minutes);
 
   return (
-    <Card
-      title={isCurrent ? 'This week' : weekLabel(week.week)}
-      side={isCurrent ? weekLabel(week.week) : week.metGoal ? 'goal met' : minutes === 0 ? 'no practice' : 'below goal'}
-    >
-      <View style={s.days}>
-        {DAYS.map((name, i) => {
-          const m = dayMinutes[i] || 0;
-          const ahead = i > dayIndex;              // the week has not reached this day
-          return (
-            <View key={name} style={s.day}>
-              <Text style={[s.dayMin, !m && s.dayMinNone]}>{m > 0 ? m : ahead ? ' ' : '·'}</Text>
-              <View style={s.dayTrack}>
-                {m > 0 && <View style={[s.dayFill, { height: `${Math.max(7, (m / busiest) * 100)}%` }]} />}
+    <>
+      <SecHead
+        title={isCurrent ? 'This week' : weekLabel(week.week)}
+        side={isCurrent ? weekLabel(week.week) : week.metGoal ? 'goal met' : minutes === 0 ? 'no practice' : 'below goal'}
+      />
+      <DomeCard tone="warm" style={s.card} contentStyle={s.weekIn}>
+        <View style={s.days}>
+          {DAYS.map((name, i) => {
+            const m = dayMinutes[i] || 0;
+            const ahead = i > dayIndex;              // the week has not reached this day
+            return (
+              <View key={name} style={s.day}>
+                <Text style={s.dayMin}>{m > 0 ? m : ' '}</Text>
+                <View style={s.dayTrack}>
+                  {m > 0 ? (
+                    <LinearGradient
+                      colors={[Dome.goldSoft, 'rgba(240,194,74,0.08)']}
+                      style={[s.dayFill, { height: `${Math.max(14, (m / busiest) * 100)}%` }]}
+                    />
+                  ) : (
+                    <View style={[s.dayDot, ahead && s.dayDotAhead]} />
+                  )}
+                </View>
+                <Text style={[s.dayName, i === dayIndex && isCurrent && s.dayNameNow]}>{name}</Text>
               </View>
-              <Text style={[s.dayName, i === dayIndex && isCurrent && s.dayNameNow]}>{name}</Text>
-            </View>
-          );
-        })}
-      </View>
+            );
+          })}
+        </View>
 
-      <Text style={[s.dayNote, minutes > 0 && short === 0 && s.dayNoteMet]}>
-        {minutes === 0
-          ? isCurrent ? 'Nothing logged yet this week.' : 'Nothing logged this week.'
-          : short === 0
-            ? `${minutes} min across ${sessions} ${sessions === 1 ? 'session' : 'sessions'} — goal met.`
-            : `${minutes} min across ${sessions} ${sessions === 1 ? 'session' : 'sessions'} · ${short} min short of your goal.`}
-      </Text>
+        <View style={s.weekFoot}>
+          {minutes === 0 ? (
+            <Text style={s.weekFootTxt}>
+              {isCurrent ? 'Nothing logged yet this week.' : 'Nothing logged this week.'}
+            </Text>
+          ) : (
+            <>
+              <Text style={s.weekFootTxt}>
+                <Text style={s.weekFootNum}>{minutes}</Text>
+                {` min · ${sessions} ${sessions === 1 ? 'session' : 'sessions'}`}
+              </Text>
+              <Text style={[s.weekFootSide, short === 0 && s.weekFootMet]}>
+                {short === 0 ? 'goal met' : isCurrent ? `${short} min to goal` : `${short} min short`}
+              </Text>
+            </>
+          )}
+        </View>
+
+        {focusDone.length === 0 && lessons.length === 0 && minutes > 0 && (
+          <Text style={s.secNote}>Practice logged without a focus point attached.</Text>
+        )}
+      </DomeCard>
 
       {focusDone.length > 0 && (
-        <>
-          <Text style={s.secLab}>What you trained</Text>
+        <Card title="What you trained" side={String(focusDone.length)}>
           {focusDone.map((f, i) => (
-            <TouchableOpacity
-              key={f.id}
-              style={[s.fw, !i && s.fwFirst]}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityLabel={`Train ${f.name} again. ${f.sessions} sessions, ${f.minutes} minutes.`}
-              onPress={() => openFocusSession(navigation, f.id, { coupleId })}
-            >
-              <View style={s.fwText}>
-                <Text style={s.fwName} numberOfLines={2}>{f.name}</Text>
-                <Text style={s.fwMeta}>
-                  {f.sessions} {f.sessions === 1 ? 'session' : 'sessions'} · {f.minutes} min
-                </Text>
-              </View>
-              <Chevron />
-            </TouchableOpacity>
+            <React.Fragment key={f.id}>
+              {i > 0 && <Sep />}
+              <TouchableOpacity
+                style={s.fw}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={`Train ${f.name} again. ${f.sessions} sessions, ${f.minutes} minutes.`}
+                onPress={() => openFocusSession(navigation, f.id, { coupleId })}
+              >
+                <View style={s.fwText}>
+                  <Text style={s.fwName} numberOfLines={2}>{f.name}</Text>
+                  <Text style={s.fwMeta}>
+                    {f.sessions} {f.sessions === 1 ? 'session' : 'sessions'} · {f.minutes} min
+                  </Text>
+                </View>
+                <Go />
+              </TouchableOpacity>
+            </React.Fragment>
           ))}
-        </>
+        </Card>
       )}
 
       {lessons.length > 0 && (
-        <>
-          <Text style={s.secLab}>{lessons.length === 1 ? 'Your lesson' : 'Your lessons'}</Text>
+        <Card title={lessons.length === 1 ? 'Your lesson' : 'Your lessons'}>
           {lessons.map((l, i) => (
-            <TouchableOpacity
-              key={l.id || i}
-              style={[s.lzrow, !i && s.lzrowFirst]}
-              activeOpacity={0.7}
-              disabled={!l.id}
-              accessibilityRole="button"
-              accessibilityLabel={`${l.title || 'Untitled lesson'}, ${fmt(l.date)}. Opens the lesson.`}
-              onPress={() => l.id && navigation.navigate('ClassDetail', { inputId: l.id })}
-            >
-              <Text style={s.lzd}>{fmt(l.date)}</Text>
-              <View style={s.lzt}>
-                <Text style={s.lzTitle}>{l.title || 'Untitled lesson'}</Text>
-                {!!l.dance && <Text style={s.lzSub}>{l.dance}</Text>}
-              </View>
-              <Chevron />
-            </TouchableOpacity>
+            <LessonRow key={l.id || i} l={l} first={!i} navigation={navigation} />
           ))}
-        </>
+        </Card>
       )}
+    </>
+  );
+}
 
-      {focusDone.length === 0 && lessons.length === 0 && minutes > 0 && (
-        <Text style={s.secNote}>Practice logged without a focus point attached.</Text>
-      )}
-    </Card>
+// ─── The trend, drawn ────────────────────────────────────────────────────────
+// One stem per week, rising from the floor to its minutes: gold when the week met
+// the goal, white when it fell short. The week shown below carries a halo.
+const CW = 314;
+const CH = 170;
+const FLOOR = 140;
+const CEIL = 23;
+function TrendChart({ trend, goal, peak, sel }) {
+  const { width } = useWindowDimensions();
+  const w = width - Dome.side * 2 - 44;
+  const n = trend.length;
+  const x = (i) => (n <= 1 ? CW / 2 : 10 + (i * (CW - 20)) / (n - 1));
+  const y = (m) => FLOOR - (Math.max(0, m) / peak) * (FLOOR - CEIL);
+  const gy = y(goal);
+  const mid = Math.floor((n - 1) / 2);
+  const labels = n ? [[0, 'start'], [mid, 'middle'], [n - 1, 'end']].filter((l, k, a) => a.findIndex((o) => o[0] === l[0]) === k) : [];
+
+  return (
+    <Svg width={w} height={(w * CH) / CW} viewBox={`0 0 ${CW} ${CH}`}>
+      {/* userSpaceOnUse: a straight line has a zero-width box, which a
+          bounding-box gradient cannot paint. */}
+      <Defs>
+        {trend.map((t, i) => (
+          <SvgGradient key={t.week} id={`td${i}`} gradientUnits="userSpaceOnUse" x1="0" y1={FLOOR} x2="0" y2={y(t.minutes)}>
+            <Stop offset="0" stopColor={t.metGoal ? Dome.gold : '#ffffff'} stopOpacity="0" />
+            <Stop offset="1" stopColor={t.metGoal ? Dome.goldSoft : '#ffffff'} stopOpacity={t.metGoal ? 1 : 0.55} />
+          </SvgGradient>
+        ))}
+        <SvgGradient id="tdGoal" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={CW} y2="0">
+          <Stop offset="0" stopColor="#ffffff" stopOpacity="0" />
+          <Stop offset="0.2" stopColor="#ffffff" stopOpacity="0.5" />
+          <Stop offset="1" stopColor="#ffffff" stopOpacity="0.5" />
+        </SvgGradient>
+      </Defs>
+      <Line x1="0" y1={FLOOR} x2={CW} y2={FLOOR} stroke={RAIL} strokeWidth="1" />
+      <Line x1="0" y1={gy} x2={CW} y2={gy} stroke="url(#tdGoal)" strokeWidth="1" strokeDasharray="2 5" />
+      <SvgText x="0" y={gy - 7} fill={Dome.link} fontSize="12" fontFamily={Fonts.regular}>{`goal ${goal}`}</SvgText>
+      {trend.map((t, i) => {
+        const cx = x(i);
+        const cy = y(t.minutes);
+        const on = i === sel;
+        return (
+          <React.Fragment key={t.week}>
+            {t.minutes > 0 && (
+              <Line
+                x1={cx} y1={FLOOR} x2={cx} y2={cy}
+                stroke={`url(#td${i})`}
+                strokeWidth={t.metGoal ? 3 : 2}
+                strokeLinecap="round"
+              />
+            )}
+            {t.minutes === 0 ? (
+              <Circle cx={cx} cy={FLOOR} r={on ? 4 : 2.5} fill={Dome.muted} />
+            ) : t.metGoal ? (
+              <Circle cx={cx} cy={cy} r={on ? 5 : 3.4} fill={Dome.goldSoft} stroke={DOT_BG} strokeWidth="2" />
+            ) : (
+              <Circle cx={cx} cy={cy} r={on ? 5 : 3.4} fill={DOT_BG} stroke="#ffffff" strokeWidth={on ? 2 : 1.6} />
+            )}
+            {on && <Circle cx={cx} cy={t.minutes === 0 ? FLOOR : cy} r="9" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth="1" />}
+          </React.Fragment>
+        );
+      })}
+      {labels.map(([i, a]) => (
+        <SvgText key={i} x={x(i)} y="166" textAnchor={a} fill={Dome.fg2} fontSize="12" fontFamily={Fonts.regular}>
+          {MONTHS[new Date(trend[i].week).getMonth()]}
+        </SvgText>
+      ))}
+    </Svg>
   );
 }
 
@@ -183,51 +332,51 @@ function WeekCard({ week, goal, navigation, coupleId }) {
 function TrendBody({ trend, goal, peak, navigation, scrollRef, coupleId }) {
   const [sel, setSel] = useState(trend.length - 1);
   const topY = useRef(0);
+  const weekY = useRef(0);
   const rows = [...trend].reverse();
 
   const choose = (i) => {
     setSel(i);
-    scrollRef?.current?.scrollTo({ y: Math.max(0, topY.current - 8), animated: true });
+    scrollRef?.current?.scrollTo({ y: Math.max(0, topY.current + weekY.current - 8), animated: true });
   };
 
   return (
     <View onLayout={(e) => { topY.current = e.nativeEvent.layout.y; }}>
-      <WeekCard week={trend[sel]} goal={goal} navigation={navigation} coupleId={coupleId} />
+      <DomeCard
+        tone="cool"
+        style={[s.card, s.chartCard]}
+        contentStyle={s.chartIn}
+        accessibilityLabel={`Minutes trained each week over the last ${trend.length} weeks, against a goal of ${goal} minutes`}
+      >
+        <TrendChart trend={trend} goal={goal} peak={peak} sel={sel} />
+      </DomeCard>
+
+      <View onLayout={(e) => { weekY.current = e.nativeEvent.layout.y; }}>
+        <WeekCard week={trend[sel]} goal={goal} navigation={navigation} coupleId={coupleId} />
+      </View>
 
       <Card title="Week by week" side={`goal ${goal} min`}>
         {rows.map((t, i) => {
           const idx = trend.length - 1 - i;
           const on = idx === sel;
           return (
-            <TouchableOpacity
-              key={t.week}
-              style={[s.wrow, !i && s.wrowFirst, on && s.wrowOn]}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityState={{ selected: on }}
-              accessibilityLabel={`${weekLabel(t.week)}. ${t.minutes} minutes. ${t.metGoal ? 'Goal met' : 'Below goal'}. Shows the week above.`}
-              onPress={() => choose(idx)}
-            >
-              <View style={s.wtop}>
-                <Text style={[s.wd, (on || !i) && s.wdNow]}>{weekLabel(t.week)}</Text>
-                <Text style={s.wv}>{t.minutes} min</Text>
-              </View>
-              <View style={[s.wtrack, on && s.wtrackOn]}>
-                {t.minutes > 0 && (
-                  <View style={[s.wfill, { width: `${(t.minutes / peak) * 100}%` }, t.metGoal && s.wfillOn]} />
-                )}
-                {/* where the goal sits on this same scale, so every bar is read against it */}
-                <View style={[s.goalMark, { left: `${(goal / peak) * 100}%` }]} />
-              </View>
-              {/* the verdict in words: colour alone would not carry it */}
-              <Text style={[s.wsub, t.metGoal && s.wsubMet]}>
-                {t.metGoal
-                  ? 'Goal met'
-                  : t.minutes === 0
-                    ? 'Nothing logged'
-                    : `${goal - t.minutes} min short`}
-              </Text>
-            </TouchableOpacity>
+            <React.Fragment key={t.week}>
+              {i > 0 && <Sep />}
+              <TouchableOpacity
+                style={[s.wrow, on && s.wrowOn]}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityState={{ selected: on }}
+                accessibilityLabel={`${weekLabel(t.week)}. ${t.minutes} minutes. ${t.metGoal ? 'Goal met' : t.minutes === 0 ? 'Nothing logged' : `${goal - t.minutes} minutes short`}. Shows the week above.`}
+                onPress={() => choose(idx)}
+              >
+                <Text style={[s.wd, on && s.wdOn]} numberOfLines={1}>{weekLabel(t.week)}</Text>
+                <View style={s.wtrackBox}>
+                  <Track percent={(t.minutes / peak) * 100} gold={t.metGoal} />
+                </View>
+                <Text style={[s.wv, t.metGoal && s.wvMet]} numberOfLines={1}>{t.minutes} min</Text>
+              </TouchableOpacity>
+            </React.Fragment>
           );
         })}
       </Card>
@@ -236,14 +385,6 @@ function TrendBody({ trend, goal, peak, navigation, scrollRef, coupleId }) {
 }
 
 // ─── what each subject shows ─────────────────────────────────────────────────
-function Chevron() {
-  return (
-    <Svg width={8} height={13} viewBox="0 0 8 13">
-      <Path d="M1.5 1.5l5 5-5 5" stroke={C.faint} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-    </Svg>
-  );
-}
-
 function build(kind, d, navigation, scrollRef, coupleId) {
   const { readiness, trend, momentum, streakWeeks, weeksTrained, trendWeeks,
     dances, totalDanceSessions, sessionCount, totalMinutes,
@@ -254,71 +395,89 @@ function build(kind, d, navigation, scrollRef, coupleId) {
   const lessonWord = coupleId ? 'couple lesson' : 'private lesson';
 
   switch (kind) {
-    case 'readiness':
+    case 'readiness': {
+      const needed = focuses.reduce((a, f) => a + (f.target ?? 0), 0);
+      const done = focuses.reduce((a, f) => a + Math.min(f.done ?? 0, f.target ?? 0), 0);
       return {
         title: 'Get ready',
-        n: `${readiness?.percent ?? 0}%`, word: coupleId ? 'ready for next couple lesson' : 'ready for next private',
+        n: String(readiness?.percent ?? 0), unit: '%',
+        word: coupleId ? 'ready for next couple lesson' : 'ready for next private',
+        stats: [[String(done), 'sessions done'], [String(left), 'to go']],
         percent: readiness?.percent ?? 0,
         note: readiness?.lastClassDate ? `From your ${fmt(readiness.lastClassDate)} lesson` : '',
         about: {
           q: 'What is readiness?',
           paras: [
-            `Every focus point your coach gives you needs a set number of training sessions before your next ${lessonWord} — three for a critical one, two for the others. Readiness is the share of those sessions you have done.`,
+            `Every focus point your coach gives you needs a set number of training sessions before your next ${lessonWord}: three for a critical one, two for the others. Readiness is the share of those sessions you have done.`,
             `It follows your latest ${lessonWord}: its focus points are the plan, and only sessions trained since that lesson count. The next ${lessonWord} starts a new plan.`,
           ],
         },
         say: left === 0
           ? 'Everything your coach asked for is trained.'
-          : `${left} session${left > 1 ? 's' : ''} to go — about ${readiness?.minutesRemaining ?? 0} minutes.`,
+          : `${left} session${left > 1 ? 's' : ''} to go, about ${readiness?.minutesRemaining ?? 0} minutes.`,
         body: (
           <>
             <Card title="Your focus points" side={`${focuses.length} from last ${coupleId ? 'couple lesson' : 'private'}`}>
-              {focuses.map((f, i) => (
-                <TouchableOpacity
-                  key={f.focusPointId || i}
-                  style={[s.fdet, !i && s.fdetFirst]}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Train ${f.name}. Trained ${f.done ?? 0} of ${f.target ?? 0}.`}
-                  onPress={() => openFocusSession(navigation, f.focusPointId, { coupleId })}
-                >
-                  <View style={s.fdh}>
-                    <Text style={s.fdn}>{f.name}</Text>
-                    <View style={[s.tier, f.tier === 'critical' && s.tierCrit]}>
-                      <Text style={[s.tierTxt, f.tier === 'critical' && s.tierTxtCrit]}>
-                        {f.tier === 'critical' ? 'Critical' : 'Important'}
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={s.pips}>
-                    {Array.from({ length: f.target ?? 0 }).map((_, k) => (
-                      <View key={k} style={[s.pip, k < (f.done ?? 0) && s.pipOn]} />
-                    ))}
-                    <Text style={s.pipTxt}>{f.done ?? 0} of {f.target ?? 0}</Text>
-                  </View>
-                </TouchableOpacity>
-              ))}
+              {focuses.map((f, i) => {
+                const crit = f.tier === 'critical';
+                const fd = f.done ?? 0;
+                const ft = f.target ?? 0;
+                return (
+                  <React.Fragment key={f.focusPointId || i}>
+                    {i > 0 && <Sep />}
+                    <TouchableOpacity
+                      style={s.fdet}
+                      activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Train ${f.name}. Trained ${fd} of ${ft}.`}
+                      onPress={() => openFocusSession(navigation, f.focusPointId, { coupleId })}
+                    >
+                      <View style={s.fwText}>
+                        <View style={s.fdh}>
+                          <Text style={s.fdn} numberOfLines={2}>{f.name}</Text>
+                          <View style={[s.tier, crit && s.tierCrit]}>
+                            <Text style={[s.tierTxt, crit && s.tierTxtCrit]}>{crit ? 'Critical' : 'Important'}</Text>
+                          </View>
+                        </View>
+                        <View style={s.pips}>
+                          <View style={s.pipRow}>
+                            {Array.from({ length: ft }).map((_, k) => (
+                              k < fd
+                                ? <LinearGradient key={k} colors={GOLD_PIP} {...H} style={s.pip} />
+                                : <View key={k} style={[s.pip, s.pipOff]} />
+                            ))}
+                          </View>
+                          <Text style={[s.pipTxt, fd < ft && s.pipTxtOpen]}>{fd} of {ft}</Text>
+                        </View>
+                      </View>
+                      <Go />
+                    </TouchableOpacity>
+                  </React.Fragment>
+                );
+              })}
             </Card>
             <Card title="The count">
-              <Row first label="Sessions needed" value={String(focuses.reduce((a, f) => a + (f.target ?? 0), 0))} />
-              <Row label="Sessions done" value={String(focuses.reduce((a, f) => a + Math.min(f.done ?? 0, f.target ?? 0), 0))}
-                sub={`${readiness?.percent ?? 0}%`} />
+              <Row first label="Sessions needed" value={String(needed)} />
+              <Row label="Sessions done" value={String(done)} sub={`${readiness?.percent ?? 0}%`} />
             </Card>
           </>
         ),
       };
+    }
 
     case 'trend':
       return {
         title: 'Trend',
-        n: String(weeksAtGoal), word: `of ${trendWeeks} weeks at your goal`,
+        n: String(weeksAtGoal), unit: `/ ${trendWeeks}`, word: 'weeks at goal',
+        stats: [[String(weeklyGoal), 'min goal'], [String(streakWeeks), streakWeeks === 1 ? 'week in a row' : 'weeks in a row']],
+        noMeter: true,
         percent: Math.round((weeksAtGoal / Math.max(1, trendWeeks)) * 100),
         note: `Goal ${weeklyGoal} min a week · ${totalMinutes} min trained`,
         about: {
           q: 'What is the trend?',
           paras: [
             'The trend shows the minutes you trained each week over the last 10 weeks, set against your weekly goal. A week counts as at goal once the minutes you trained reach it.',
-            'Your weekly goal lives in Settings — change it there and every week is measured against the new one.',
+            'Your weekly goal lives in Settings. Change it there and every week is measured against the new one.',
           ],
         },
         say: weeksTrained === 0
@@ -331,7 +490,12 @@ function build(kind, d, navigation, scrollRef, coupleId) {
       return {
         title: 'Momentum',
         n: momentum.score === null ? '–' : String(momentum.score),
-        word: momentum.band ? `out of 100 — ${momentum.band}` : 'not enough practice yet',
+        unit: momentum.score === null ? '' : '/100',
+        word: momentum.band || 'not enough practice yet',
+        stats: momentum.score === null ? null : [
+          [String(momentum.acutePerWeek), 'days/week'],
+          [String(momentum.chronicPerWeek), 'baseline'],
+        ],
         percent: momentum.score ?? 0,
         note: 'Last 10 days against your 6-week baseline',
         about: {
@@ -348,20 +512,27 @@ function build(kind, d, navigation, scrollRef, coupleId) {
           <>
             <Card title="The bands">
               {[['Peaking', '80 – 100'], ['Building', '65 – 79'], ['Steady', '45 – 64'],
-                ['Cooling', '25 – 44'], ['Dormant', '0 – 24']].map(([name, range], i) => (
-                <View key={name} style={[s.brow, !i && s.browFirst]}>
-                  <Text style={[s.bn, momentum.band === name && s.bnOn]}>{name}</Text>
-                  {momentum.band === name && (
-                    <View style={s.youChip}><Text style={s.youTxt}>YOU</Text></View>
-                  )}
-                  <Text style={s.br}>{range}</Text>
-                </View>
-              ))}
+                ['Cooling', '25 – 44'], ['Dormant', '0 – 24']].map(([name, range], i) => {
+                const on = momentum.band === name;
+                return (
+                  <React.Fragment key={name}>
+                    {i > 0 && <Sep />}
+                    <View style={[s.brow, on && s.browOn]}>
+                      <Text style={[s.bn, on && s.bnOn]}>{name}</Text>
+                      <View style={s.bside}>
+                        {on && <View style={s.youChip}><Text style={s.youTxt}>You</Text></View>}
+                        <Text style={[s.br, on && s.brOn]}>{range}</Text>
+                      </View>
+                    </View>
+                  </React.Fragment>
+                );
+              })}
             </Card>
             <Card title="What moves it">
-              <Row first label="Last 10 days" value={`${momentum.acutePerWeek} days/week`} />
-              <Row label="Six-week baseline" value={`${momentum.chronicPerWeek} days/week`} />
+              <Row first label="Last 10 days" value={String(momentum.acutePerWeek)} sub="days/week" />
+              <Row label="Six-week baseline" value={String(momentum.chronicPerWeek)} sub="days/week" />
               <Row label="Ratio" value={`${momentum.ratio ?? '–'}×`} sub={momentum.score === null ? '' : `score ${momentum.score}`} />
+              <Sep />
               <Text style={s.read}>
                 <Text style={s.readB}>Momentum counts days you trained, not minutes.</Text>{' '}
                 Five sessions in one day move it exactly as much as one.
@@ -385,18 +556,26 @@ function build(kind, d, navigation, scrollRef, coupleId) {
           ],
         },
         say: streakWeeks === 0
-          ? 'Train once this week to start a run — one session is enough.'
+          ? 'Train once this week to start a run: one session is enough.'
           : 'A week counts as soon as you train once in it.',
         body: (
-          <Card title="Week by week" side={`${trendWeeks} weeks`}>
-            <View style={s.grid}>
+          <Card title="Week by week" side={`${trendWeeks} weeks`} contentStyle={s.streakIn}>
+            <View style={s.grid} accessible accessibilityLabel={`${weeksTrained} of the last ${trendWeeks} weeks trained`}>
               {trend.map((t) => (
-                <View key={t.week} style={[s.cell, t.minutes > 0 && s.cellOn]} />
+                t.minutes > 0
+                  ? <LinearGradient key={t.week} colors={GOLD_PIP} {...H} style={s.cell} />
+                  : <View key={t.week} style={[s.cell, s.cellOff]} />
               ))}
             </View>
             <View style={s.legend}>
-              <View style={s.legItem}><View style={[s.legSw, s.cellOn]} /><Text style={s.legTxt}>Trained</Text></View>
-              <View style={s.legItem}><View style={s.legSw} /><Text style={s.legTxt}>Missed</Text></View>
+              <View style={s.legItem}>
+                <LinearGradient colors={GOLD_PIP} {...H} style={s.legSw} />
+                <Text style={s.legTxt}>Trained</Text>
+              </View>
+              <View style={s.legItem}>
+                <View style={[s.legSw, s.cellOff]} />
+                <Text style={s.legTxt}>Missed</Text>
+              </View>
             </View>
           </Card>
         ),
@@ -406,12 +585,13 @@ function build(kind, d, navigation, scrollRef, coupleId) {
       return {
         title: 'Where you train',
         n: String(totalDanceSessions), word: 'practice sessions',
+        noMeter: true,
         percent: dances.length ? (dances[0].sessions / totalDanceSessions) * 100 : 0,
         note: `Across ${dances.length} dance${dances.length > 1 ? 's' : ''}`,
         about: {
           q: 'What does “Where you train” count?',
           paras: [
-            'How your practice over the last six months splits across dances. Each session counts once for every dance its focus point is tagged with — a focus point on Rumba and Cha Cha adds a session to both.',
+            'How your practice over the last six months splits across dances. Each session counts once for every dance its focus point is tagged with: a focus point on Rumba and Cha Cha adds a session to both.',
             'Sessions on focus points with no dance aren’t counted here.',
           ],
         },
@@ -421,16 +601,19 @@ function build(kind, d, navigation, scrollRef, coupleId) {
         body: (
           <Card title="By dance" side={`${totalDanceSessions} sessions`}>
             {dances.map((d2, i) => (
-              <View key={d2.name} style={[s.wrow, !i && s.wrowFirst]}>
-                <View style={s.wtop}>
-                  <Text style={[s.wd, s.wdNow]}>{d2.name}</Text>
-                  <Text style={s.wv}>{d2.sessions} session{d2.sessions > 1 ? 's' : ''}</Text>
+              <React.Fragment key={d2.name}>
+                {i > 0 && <Sep />}
+                <View style={s.drow}>
+                  <View style={s.dtop}>
+                    <Text style={s.dn}>{d2.name}</Text>
+                    <Text style={s.dv}>
+                      <Text style={s.dvNum}>{d2.sessions}</Text>
+                      {` session${d2.sessions > 1 ? 's' : ''} · ${Math.round((d2.sessions / totalDanceSessions) * 100)}%`}
+                    </Text>
+                  </View>
+                  <Track percent={(d2.sessions / dances[0].sessions) * 100} gold={!i} />
                 </View>
-                <View style={s.wtrack}>
-                  <View style={[s.wfill, { width: `${(d2.sessions / dances[0].sessions) * 100}%` }, !i && s.wfillOn]} />
-                </View>
-                <Text style={s.wsub}>{Math.round((d2.sessions / totalDanceSessions) * 100)}% of your practice</Text>
-              </View>
+              </React.Fragment>
             ))}
           </Card>
         ),
@@ -440,7 +623,7 @@ function build(kind, d, navigation, scrollRef, coupleId) {
       return {
         title: 'Lessons',
         n: String(lessonCount), word: lessonCount === 1 ? 'lesson on record' : 'lessons on record',
-        plain: true,
+        noMeter: true,
         note: lessons?.length ? `Most recent ${fmt(lessons[0].date)}` : '',
         about: {
           q: 'What counts as a lesson?',
@@ -451,26 +634,30 @@ function build(kind, d, navigation, scrollRef, coupleId) {
         body: (
           <Card title="Lessons" side="newest first">
             {(lessons || []).map((l, i) => (
-              <TouchableOpacity
-                key={l.id || `${l.date}-${i}`}
-                style={[s.lzrow, !i && s.lzrowFirst]}
-                activeOpacity={0.7}
-                disabled={!l.id}
-                accessibilityRole="button"
-                accessibilityLabel={`${l.title || 'Untitled lesson'}, ${fmt(l.date)}. Opens the lesson.`}
-                onPress={() => l.id && navigation.navigate('ClassDetail', { inputId: l.id })}
-              >
-                <Text style={s.lzd}>{fmt(l.date)}</Text>
-                <View style={s.lzt}>
-                  <Text style={s.lzTitle}>{l.title || 'Untitled lesson'}</Text>
-                  {!!l.dance && <Text style={s.lzSub}>{l.dance}</Text>}
-                </View>
-                <Chevron />
-              </TouchableOpacity>
+              <LessonRow key={l.id || `${l.date}-${i}`} l={l} first={!i} navigation={navigation} />
             ))}
           </Card>
         ),
       };
+  }
+}
+
+// The back pill names the screen it returns to: a tab (Train, Stats, Lessons)
+// or, failing that, simply "Back".
+const TAB_NAMES = { TRAIN: 'Train', PROFILE: 'Stats', LOG: 'Lessons' };
+function backLabel(navigation) {
+  try {
+    const st = navigation.getState();
+    const prev = st?.routes?.[st.index - 1];
+    if (!prev) return 'Back';
+    if (prev.name === 'MainTabs') {
+      const tabs = prev.state;
+      const tab = tabs?.routes?.[tabs.index ?? 0]?.name || 'TRAIN';
+      return TAB_NAMES[tab] || 'Back';
+    }
+    return 'Back';
+  } catch {
+    return 'Back';
   }
 }
 
@@ -480,159 +667,194 @@ export default function StatsDetailScreen({ route, navigation }) {
   const scrollRef = useRef(null);            // declared before any early return
   if (!data) return null;
   const v = build(kind, data, navigation, scrollRef, coupleId);
+  const back = backLabel(navigation);
 
   return (
-    <View style={{ flex: 1 }}>
-      <LinearGradient
-        colors={['#F7F4EC', '#FAF0D8', '#F7E4A8']}
-        start={{ x: 0.1, y: 0 }}
-        end={{ x: 0.95, y: 1 }}
-        style={StyleSheet.absoluteFillObject}
-      />
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'left', 'right']}>
-        <View style={s.nav}>
-          <TouchableOpacity
-            style={s.bk}
-            onPress={() => navigation.goBack()}
-            accessibilityRole="button"
-            accessibilityLabel="Back to your profile"
-          >
-            <Svg width={9} height={15} viewBox="0 0 9 15">
-              <Path d="M7 1.5l-5 6 5 6" stroke={C.ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-            </Svg>
-          </TouchableOpacity>
-          <Text style={s.nt}>{v.title}</Text>
-          {!!scope && <Text style={s.nsc}>· {scope}</Text>}
-        </View>
+    <DomeScreen>
+      <View style={s.nav}>
+        <BackPill label={back} onPress={() => navigation.goBack()} />
+        <Text style={s.nt} numberOfLines={1}>
+          {v.title}{scope ? ` · ${scope}` : ''}
+        </Text>
+      </View>
 
-        <ScrollView ref={scrollRef} contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
-          <View style={s.hero}>
+      <ScrollView ref={scrollRef} contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
+        <View style={s.hero}>
+          <View style={s.heroLeft}>
             <View style={s.lede}>
               <Text style={s.heroNum} allowFontScaling={false}>{v.n}</Text>
-              <Text style={s.heroWord}>{v.word}</Text>
+              {!!v.unit && <Text style={s.heroUnit}>{v.unit}</Text>}
             </View>
-            <Meter percent={v.percent} plain={v.plain} />
-            {!!v.note && <Text style={s.heroNote}>{v.note}</Text>}
-            {!!v.say && <Text style={s.say}>{v.say}</Text>}
+            <Text style={s.heroWord}>{v.word}</Text>
           </View>
-          {v.body}
-          {v.about ? <About q={v.about.q} paras={v.about.paras} /> : null}
-        </ScrollView>
-      </SafeAreaView>
-    </View>
+          {!!v.stats && (
+            <View style={s.heroSide}>
+              {v.stats.map(([val, lab], i) => (
+                <React.Fragment key={lab}>
+                  {i > 0 && <View style={s.heroSideRule} />}
+                  <View style={s.heroStat}>
+                    <Text style={s.heroStatNum}>{val}</Text>
+                    <Text style={s.heroStatLab}>{lab}</Text>
+                  </View>
+                </React.Fragment>
+              ))}
+            </View>
+          )}
+        </View>
+        {!v.plain && !v.noMeter && <Meter percent={v.percent} />}
+        {!!v.say && <Text style={s.say}>{v.say}</Text>}
+        {!!v.note && <Text style={[s.heroNote, !v.say && s.heroNoteAlone]}>{v.note}</Text>}
+        {v.body}
+        {v.about ? <About q={v.about.q} paras={v.about.paras} /> : null}
+      </ScrollView>
+    </DomeScreen>
   );
 }
 
 const s = StyleSheet.create({
-  nav: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 14 },
-  bk: {
-    width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: C.card, shadowColor: '#282214', shadowOpacity: 0.10,
-    shadowOffset: { width: 0, height: 4 }, shadowRadius: 10, elevation: 2,
+  nav: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: Dome.side, paddingTop: 4, minHeight: 44 },
+  nt: { flex: 1, textAlign: 'right', fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
+
+  scroll: { paddingBottom: 60 },
+
+  // ── hero ──
+  hero: {
+    flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16,
+    paddingTop: 30, paddingLeft: Dome.textSide, paddingRight: 24,
   },
-  nt: { fontFamily: Fonts.semiBold, fontSize: 17, letterSpacing: -0.34, color: C.ink },
-  nsc: { fontFamily: Fonts.regular, fontSize: 13, color: C.mut },
+  heroLeft: { flexShrink: 1 },
+  lede: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  heroNum: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 88, letterSpacing: -4, color: Dome.fg1 },
+  heroUnit: { fontFamily: Fonts.regular, fontSize: 22, color: Dome.link },
+  heroWord: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2, marginTop: 4, marginLeft: 5 },
+  heroSide: { gap: 10, paddingBottom: 2 },
+  heroSideRule: { height: 1, backgroundColor: 'rgba(255,255,255,0.16)' },
+  heroStat: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'flex-end', gap: 8 },
+  heroStatNum: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: Dome.fg1 },
+  heroStatLab: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  say: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1, marginTop: 16, marginHorizontal: Dome.textSide },
+  heroNote: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 6, marginHorizontal: Dome.textSide },
+  heroNoteAlone: { marginTop: 12 },
 
-  scroll: { paddingHorizontal: 20, paddingBottom: 48 },
-  hero: { paddingBottom: 22 },
-  lede: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: 9 },
-  heroNum: { fontFamily: Fonts.extraBold, fontSize: 40, lineHeight: 42, letterSpacing: -1.6, color: C.ink },
-  heroWord: { fontFamily: Fonts.regular, fontSize: 15, color: C.mut },
-  heroNote: { fontFamily: Fonts.regular, fontSize: 13, color: C.mut, textAlign: 'right', marginTop: 9 },
-  say: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: C.ink2, marginTop: 16 },
+  meter: { height: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden', marginTop: 22, marginHorizontal: Dome.textSide },
+  meterFill: { height: '100%', borderRadius: 1 },
 
-  meter: { height: 8, borderRadius: 99, backgroundColor: C.line, overflow: 'hidden', marginTop: 20 },
-  meterFill: { height: '100%', borderRadius: 99, backgroundColor: C.goldLine },
-  hairline: { height: 1, backgroundColor: C.line, marginTop: 22 },
+  // ── cards ──
+  chead: {
+    flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 10,
+    paddingTop: 26, paddingBottom: 10, paddingHorizontal: Dome.textSide,
+  },
+  h2: { flex: 1, fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1 },
+  side: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
+  card: { marginHorizontal: Dome.side },
+  list: { paddingVertical: 4 },
+  sep: { height: 1, marginLeft: 22, backgroundColor: Dome.hairline },
+  go: {
+    width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.10)',
+    alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+  },
+  chartCard: { marginTop: 26 },
+  chartIn: { paddingTop: 22, paddingHorizontal: 22, paddingBottom: 14 },
 
-  card: { backgroundColor: C.card, borderRadius: 22, padding: 18, marginBottom: 12 },
-  chead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 16 },
-  h2: { fontFamily: Fonts.extraBold, fontSize: 11.5, letterSpacing: 1.5, textTransform: 'uppercase', color: C.mut, flex: 1 },
-  side: { fontFamily: Fonts.regular, fontSize: 13, color: C.mut },
-  read: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 21, color: C.ink2, marginTop: 16 },
-  readB: { fontFamily: Fonts.semiBold, color: C.ink },
-  // Explanation, not data: a light grey card, so it doesn't read as another stat.
-  about: { marginTop: 12, gap: 12, backgroundColor: '#ECEAE5', borderWidth: 1, borderColor: 'rgba(20,19,17,0.06)' },
-  aboutQ: { fontFamily: Fonts.bold, fontSize: 18, letterSpacing: -0.3, color: C.ink, marginBottom: 2 },
-  aboutP: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 22, color: C.ink2 },
+  read: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, paddingHorizontal: 22, paddingTop: 14, paddingBottom: 14 },
+  readB: { fontFamily: Fonts.medium, color: Dome.fg1 },
 
-  lrow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, paddingVertical: 15 },
-  lrowSep: { borderTopWidth: 1, borderTopColor: C.line },
-  ll: { fontFamily: Fonts.regular, fontSize: 14.5, color: C.mut },
-  lr: { flex: 1, alignItems: 'flex-end' },
-  lv: { fontFamily: Fonts.semiBold, fontSize: 15.5, color: C.ink, textAlign: 'right' },
-  ls: { fontFamily: Fonts.regular, fontSize: 12.5, color: C.mut, marginTop: 2 },
+  // "What is …?" — a rail and plain text, not another card.
+  about: { flexDirection: 'row', gap: 16, marginTop: 34, marginHorizontal: Dome.side, paddingVertical: 4, paddingHorizontal: 6 },
+  aboutRail: { width: 2, borderRadius: 1 },
+  aboutBody: { flex: 1 },
+  aboutQ: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1 },
+  aboutP: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, marginTop: 6 },
+  aboutPNext: { marginTop: 10 },
 
-  fdet: { paddingVertical: 16, borderTopWidth: 1, borderTopColor: C.line },
-  fdetFirst: { borderTopWidth: 0, paddingTop: 0 },
-  fdh: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
-  fdn: { fontFamily: Fonts.semiBold, fontSize: 16, letterSpacing: -0.32, color: C.ink },
-  tier: { paddingHorizontal: 7, paddingVertical: 4, borderRadius: 6, backgroundColor: C.tile, borderWidth: 1, borderColor: C.line },
-  tierCrit: { backgroundColor: '#F8E9C2', borderColor: 'rgba(192,138,18,0.34)' },
-  tierTxt: { fontFamily: Fonts.medium, fontSize: 11, letterSpacing: 1.1, color: C.mut },
-  tierTxtCrit: { color: '#7F5A0B' },
-  pips: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  pip: { width: 30, height: 7, borderRadius: 99, backgroundColor: C.tile, borderWidth: 1, borderColor: C.line },
-  pipOn: { backgroundColor: C.gold, borderColor: C.goldEdge },
-  pipTxt: { fontFamily: Fonts.regular, fontSize: 12.5, color: C.mut, marginLeft: 7 },
+  lrow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 14, minHeight: 52, paddingHorizontal: 22, paddingVertical: 10 },
+  ll: { flexShrink: 1, fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg2 },
+  lr: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  lv: { fontFamily: Fonts.medium, fontSize: 18, color: Dome.fg1, textAlign: 'right' },
+  ls: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
 
-  wrow: { paddingVertical: 13, borderTopWidth: 1, borderTopColor: C.line },
-  wrowFirst: { borderTopWidth: 0, paddingTop: 2 },
-  wtop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, marginBottom: 9 },
-  wd: { fontFamily: Fonts.regular, fontSize: 13.5, color: C.mut },
-  wdNow: { fontFamily: Fonts.semiBold, color: C.ink, fontSize: 14.5 },
-  wv: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: C.ink },
-  wtrack: { height: 10, borderRadius: 3, backgroundColor: C.tile },
-  wfill: { height: '100%', borderRadius: 3, backgroundColor: C.bar, borderWidth: 1, borderColor: C.barEdge },
-  wfillOn: { backgroundColor: C.gold, borderColor: C.goldEdge },
-  goalMark: { position: 'absolute', top: -3, bottom: -3, width: 2, marginLeft: -2, borderRadius: 1, backgroundColor: C.ink },
-  wsub: { fontFamily: Fonts.regular, fontSize: 12, color: C.mut, marginTop: 8 },
-  wsubMet: { fontFamily: Fonts.semiBold, color: C.goldInk },
-  wrowOn: { backgroundColor: C.tile, marginHorizontal: -18, paddingHorizontal: 18, paddingTop: 13 },
-  wtrackOn: { backgroundColor: C.card },
+  // ── readiness ──
+  fdet: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 44, paddingVertical: 14, paddingLeft: 22, paddingRight: 16 },
+  fdh: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
+  fdn: { flexShrink: 1, fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  tier: { height: 22, paddingHorizontal: 9, borderRadius: 11, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', justifyContent: 'center' },
+  tierCrit: { borderColor: 'rgba(255,255,255,0.7)' },
+  tierTxt: { fontFamily: Fonts.regular, fontSize: 12.5, color: Dome.fg2 },
+  tierTxtCrit: { color: Dome.fg1 },
+  pips: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 9 },
+  pipRow: { flexDirection: 'row', gap: 5 },
+  pip: { width: 30, height: 3, borderRadius: 2 },
+  pipOff: { backgroundColor: IDLE },
+  pipTxt: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
+  pipTxtOpen: { color: Dome.link },
+
+  // ── week by week / by dance ──
+  wrow: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 50, paddingLeft: 22, paddingRight: 20 },
+  wrowOn: { backgroundColor: 'rgba(255,255,255,0.05)' },
+  wd: { width: 116, fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  wdOn: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  wtrackBox: { flex: 1 },
+  wv: { width: 58, textAlign: 'right', fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2, fontVariant: ['tabular-nums'] },
+  wvMet: { color: Dome.fg1 },
+  track: { height: 2, borderRadius: 1, backgroundColor: RAIL, overflow: 'hidden' },
+  trackFill: { height: '100%', borderRadius: 1 },
+
+  drow: { gap: 10, paddingTop: 14, paddingBottom: 16, paddingHorizontal: 22 },
+  dtop: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 10 },
+  dn: { flexShrink: 1, fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
+  dv: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  dvNum: { fontFamily: Fonts.medium, color: Dome.fg1 },
 
   // ── one week, day by day ──
-  days: { flexDirection: 'row', gap: 6 },
-  day: { flex: 1, alignItems: 'center' },
-  dayMin: { fontFamily: Fonts.semiBold, fontSize: 11.5, color: C.ink, marginBottom: 6 },
-  dayMinNone: { fontFamily: Fonts.regular, color: C.faint },
-  dayTrack: { width: '100%', height: 62, borderRadius: 5, backgroundColor: C.tile, justifyContent: 'flex-end', overflow: 'hidden' },
-  dayFill: { width: '100%', borderRadius: 5, backgroundColor: C.bar, borderWidth: 1, borderColor: C.barEdge },
-  dayName: { fontFamily: Fonts.regular, fontSize: 11.5, color: C.mut, marginTop: 7 },
-  dayNameNow: { fontFamily: Fonts.semiBold, color: C.ink },
-  dayNote: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: C.mut, marginTop: 15 },
-  dayNoteMet: { fontFamily: Fonts.semiBold, color: C.goldInk },
-  secLab: {
-    fontFamily: Fonts.extraBold, fontSize: 11.5, letterSpacing: 1.5, textTransform: 'uppercase',
-    color: C.mut, marginTop: 18, paddingTop: 16, borderTopWidth: 1, borderTopColor: C.line, marginBottom: 12,
+  weekIn: { paddingTop: 18, paddingHorizontal: 14, paddingBottom: 16 },
+  days: { flexDirection: 'row' },
+  day: { flex: 1, alignItems: 'center', gap: 6 },
+  dayMin: { height: 18, fontFamily: Fonts.medium, fontSize: 15, lineHeight: 18, color: Dome.fg1 },
+  dayTrack: { height: 50, justifyContent: 'flex-end', alignItems: 'center' },
+  dayFill: { width: 3, borderRadius: 2 },
+  dayDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: Dome.muted },
+  dayDotAhead: { backgroundColor: 'rgba(255,255,255,0.18)' },
+  dayName: { fontFamily: Fonts.regular, fontSize: 12.5, color: Dome.fg2 },
+  dayNameNow: { fontFamily: Fonts.semiBold, color: Dome.fg1 },
+  weekFoot: {
+    flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10,
+    marginTop: 14, marginHorizontal: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: Dome.hairline,
   },
-  secNote: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 19, color: C.mut, marginTop: 14 },
-  fw: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 56, paddingVertical: 13, borderTopWidth: 1, borderTopColor: C.line },
-  fwFirst: { borderTopWidth: 0, paddingTop: 0 },
+  weekFootTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  weekFootNum: { fontFamily: Fonts.medium, fontSize: 22, color: Dome.fg1 },
+  weekFootSide: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  weekFootMet: { fontFamily: Fonts.medium, color: Dome.goldSoft },
+  secNote: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 10, marginHorizontal: 8 },
+  fw: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 44, paddingVertical: 13, paddingLeft: 22, paddingRight: 16 },
   fwText: { flex: 1, minWidth: 0 },
-  fwName: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: C.ink },
-  fwMeta: { fontFamily: Fonts.regular, fontSize: 12.5, color: C.mut, marginTop: 3 },
+  fwName: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  fwMeta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2 },
 
-  brow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderTopWidth: 1, borderTopColor: C.line },
-  browFirst: { borderTopWidth: 0, paddingTop: 0 },
-  bn: { flex: 1, fontFamily: Fonts.regular, fontSize: 14.5, color: C.mut },
-  bnOn: { fontFamily: Fonts.semiBold, color: C.ink },
-  br: { fontFamily: Fonts.regular, fontSize: 13, color: C.mut },
-  youChip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 7, backgroundColor: '#F8E9C2', borderWidth: 1, borderColor: 'rgba(192,138,18,0.34)' },
-  youTxt: { fontFamily: Fonts.semiBold, fontSize: 11, letterSpacing: 1.1, color: '#7F5A0B' },
+  // ── momentum bands ──
+  brow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, minHeight: 48, paddingHorizontal: 22 },
+  browOn: { backgroundColor: 'rgba(255,255,255,0.05)' },
+  bn: { fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg2 },
+  bnOn: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  bside: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  br: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2, fontVariant: ['tabular-nums'] },
+  brOn: { color: Dome.fg1 },
+  youChip: { height: 24, paddingHorizontal: 10, borderRadius: 12, backgroundColor: '#FFFFFF', justifyContent: 'center' },
+  youTxt: { fontFamily: Fonts.semiBold, fontSize: 12.5, color: '#000000' },
 
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  cell: { width: '8.5%', aspectRatio: 1, borderRadius: 5, borderWidth: 1, borderColor: C.cellOffEdge },
-  cellOn: { backgroundColor: C.gold, borderColor: C.goldEdge },
-  legend: { flexDirection: 'row', gap: 16, marginTop: 16 },
+  // ── streak ──
+  streakIn: { paddingTop: 24, paddingHorizontal: 22, paddingBottom: 18 },
+  grid: { flexDirection: 'row', gap: 6 },
+  cell: { flex: 1, height: 3, borderRadius: 2 },
+  cellOff: { backgroundColor: IDLE },
+  legend: { flexDirection: 'row', gap: 18, marginTop: 18 },
   legItem: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  legSw: { width: 12, height: 12, borderRadius: 4, borderWidth: 1, borderColor: C.cellOffEdge },
-  legTxt: { fontFamily: Fonts.regular, fontSize: 12, color: C.mut },
+  legSw: { width: 16, height: 3, borderRadius: 2 },
+  legTxt: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
 
-  lzrow: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 56, paddingVertical: 14, borderTopWidth: 1, borderTopColor: C.line },
-  lzrowFirst: { borderTopWidth: 0, paddingTop: 0 },
-  lzd: { width: 54, fontFamily: Fonts.regular, fontSize: 12.5, color: C.mut, paddingTop: 2 },
+  // ── lessons ──
+  lzrow: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 56, paddingVertical: 13, paddingLeft: 22, paddingRight: 16 },
+  lzd: { width: 54, fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
   lzt: { flex: 1, minWidth: 0 },
-  lzTitle: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: C.ink },
-  lzSub: { fontFamily: Fonts.regular, fontSize: 12.5, color: C.mut, marginTop: 3 },
+  lzTitle: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  lzSub: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2 },
 });
