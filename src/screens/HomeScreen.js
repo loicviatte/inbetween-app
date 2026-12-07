@@ -12,16 +12,17 @@ import {
   Dimensions,
   Easing,
 } from 'react-native';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Path, G, Defs, Stop, LinearGradient as SvgLinear } from 'react-native-svg';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
-import TabHeader, { useIsParentAccount, HeaderIconButton } from '../components/TabHeader';
+import TabHeader, { useIsParentAccount } from '../components/TabHeader';
 import StyleTitle from '../components/StyleTitle';
-import { useTabBarSpace } from '../components/CustomTabBar';
-import ModeTabs, { COUPLE_BLUE } from '../components/ModeTabs';
+import { useDomeTabBarSpace } from '../components/dome/DomeTabBar';
+import { DomeBackground, DomeCard, GlassIconButton, GoldButton, GhostButton, Segmented, SectionHead, Initials } from '../components/dome';
+import { PlayIcon, ReplayIcon, ArrowUpRight } from '../components/dome/icons';
+import { Dome, DomeType } from '../theme/dome';
 import PullLogo, { usePullRefresh } from '../components/PullLogo';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -75,26 +76,14 @@ function persistStyleData(cat, d) {
   }
 }
 
-// ─── Train palette (docs/design/train-screen.html) ────────────────────────────
-const PAGE = '#F2F0EB';
-const INK = '#0A0A0A';
-const INK_2 = 'rgba(10,10,10,0.65)';
-const INK_3 = 'rgba(10,10,10,0.34)';
-const LINE = 'rgba(10,10,10,0.12)';
-const GOLD = '#E8B530';
-const GOLD_300 = '#F6D27A';
-const GOLD_INK = '#8A6414';
-const NAVY = '#22314D';
-const SIDE = 20;
-const CARD_GAP = 11;
+// ─── Train (Dome redesign) ─────────────────────────────────────────────────────
+const CARD_GAP = 10;
 // Pull to refresh on a page that doesn't scroll: how far the page must be
 // pulled (after the rubber-band damping) to refresh, and where it rests while
 // the refresh runs.
 const PULL_TRIGGER = 64;
 const PULL_REST = 52;
 const pullDamp = (dy) => Math.min(Math.max(0, dy) * 0.5, 120);
-// How much of the next focus card shows at the right edge, inviting the swipe.
-const CARD_PEEK = 46;
 
 function formatTime(seconds) {
   const s = Math.max(0, Math.floor(seconds));
@@ -150,111 +139,151 @@ function lessonMeta(lesson) {
   return parts.join(' · ');
 }
 
-// ─── This week: one segment per day, gold once a session is done ─────────────
-// The whole rail opens Trend, where each week breaks down in detail.
-function WeekRail({ activity, goal, onPress, accent = GOLD, accentInk = GOLD_INK }) {
+// ─── This week: a tile with the count and one dot per day ─────────────────────
+// Trained days are white dots, today a ring with a centre, the rest hollow.
+// The tile opens Trend, where each week breaks down in detail.
+function WeekTile({ activity, goal, onPress }) {
   const today = (new Date().getDay() + 6) % 7;
   const done = Object.values(activity || {}).reduce((n, d) => n + (d?.sessions?.length ?? 0), 0);
-  const count = goal ? `${done} of ${plural(goal, 'session')}` : plural(done, 'session');
+  const big = goal ? `${done} of ${goal}` : `${done}`;
+  const rest = goal ? 'this week' : (done === 1 ? 'session this week' : 'sessions this week');
   return (
-    <TouchableOpacity
-      style={wk.wrap}
+    <DomeCard
+      tone="cool"
+      style={tl.tile}
+      contentStyle={tl.inner}
       onPress={onPress}
-      activeOpacity={0.6}
-      accessibilityRole="button"
-      accessibilityLabel={`This week, ${count}. Open your trend`}
+      accessibilityLabel={`This week, ${goal ? `${done} of ${plural(goal, 'session')}` : plural(done, 'session')}, ${currentWeekRange()}. Open your trend`}
     >
-      <View style={wk.top}>
-        <Text style={wk.title}>This week</Text>
-        <View style={wk.metaRow}>
-          <Text style={wk.meta} numberOfLines={1}>{count} · {currentWeekRange()}</Text>
-          <Ionicons name="chevron-forward" size={11} color={INK_3} />
-        </View>
-      </View>
-      <View style={wk.days}>
-        {DAY_LETTERS.map((letter, i) => {
+      <Text style={tl.line} numberOfLines={1}>
+        <Text style={tl.big}>{big}</Text> {rest}
+      </Text>
+      <View style={tl.dots}>
+        {DAY_LETTERS.map((_, i) => {
           const trained = (activity?.[i]?.sessions?.length ?? 0) > 0;
-          const isToday = i === today;
-          return (
-            <View key={i} style={wk.day}>
-              <View style={[wk.seg, trained ? { backgroundColor: accent } : isToday && wk.segNow]} />
-              <Text style={[wk.letter, isToday && [wk.letterNow, { color: accentInk }]]}>{letter}</Text>
-            </View>
-          );
+          if (trained) return <View key={i} style={[tl.dot, tl.dotOn]} />;
+          if (i === today) return <View key={i} style={[tl.dot, tl.dotToday]}><View style={tl.dotCore} /></View>;
+          return <View key={i} style={tl.dot} />;
         })}
       </View>
+    </DomeCard>
+  );
+}
+
+// ─── Last lesson: corrections count, opens the lesson summary ────────────────
+function LessonTile({ lesson, onPress }) {
+  const n = lesson?.corrections ?? 0;
+  return (
+    <DomeCard
+      tone="cool"
+      style={tl.tile}
+      contentStyle={tl.inner}
+      onPress={onPress}
+      accessibilityLabel={`Read last lesson summary. ${lessonMeta(lesson)}`}
+    >
+      <Text style={tl.line} numberOfLines={1}>
+        {n > 0 ? <><Text style={tl.big}>{n}</Text> {n === 1 ? 'correction' : 'corrections'}</> : <Text style={tl.big}>Summary</Text>}
+      </Text>
+      <View style={tl.foot}>
+        <Text style={tl.small} numberOfLines={1}>Last lesson</Text>
+        <ArrowUpRight />
+      </View>
+    </DomeCard>
+  );
+}
+
+// ─── The dome: one arc per focus point, the readiness figure under them ───────
+// Concentric arcs between the screen edges (outermost = first card), each
+// filled in gold as far as that focus point is drilled. Everything scales with
+// the screen width from the 390pt design.
+const ARC_R = [250, 228, 206];
+function Dome3({ percent, arcs, onPress, disabled, label }) {
+  const W = Dimensions.get('window').width;
+  const k = W / 390;
+  const H = 182 * k;
+  const cx = W / 2;
+  const cy = 262 * k;
+  const half = (W / 2) - 16 * k;
+  const pc = Math.max(0, Math.min(100, Math.round(percent || 0)));
+  const shown = arcs.length ? arcs.slice(0, 3) : [null, null, null];
+  return (
+    <TouchableOpacity
+      activeOpacity={0.8}
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={{ width: W, height: H + 10 * k }}
+    >
+      <Svg width={W} height={H} style={{ overflow: 'visible' }}>
+        <Defs>
+          <SvgLinear id="domeGuide" x1="0" y1="0" x2={W} y2="0" gradientUnits="userSpaceOnUse">
+            <Stop offset="0" stopColor="#ffffff" stopOpacity="0" />
+            <Stop offset="0.16" stopColor="#ffffff" stopOpacity="0.46" />
+            <Stop offset="0.84" stopColor="#ffffff" stopOpacity="0.46" />
+            <Stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+          </SvgLinear>
+          <SvgLinear id="domeGold" x1={cx - half} y1="0" x2={cx + half} y2="0" gradientUnits="userSpaceOnUse">
+            <Stop offset="0" stopColor="#e8b530" stopOpacity="0.18" />
+            <Stop offset="0.5" stopColor="#f0c24a" stopOpacity="0.65" />
+            <Stop offset="1" stopColor="#f9df9b" stopOpacity="1" />
+          </SvgLinear>
+        </Defs>
+        {shown.map((a, i) => {
+          const r = ARC_R[i] * k;
+          const y = cy - Math.sqrt(Math.max(0, r * r - half * half));
+          const d = `M ${cx - half} ${y} A ${r} ${r} 0 0 1 ${cx + half} ${y}`;
+          const len = r * 2 * Math.asin(Math.min(1, half / r));
+          // A focus point that has barely started still shows a visible stretch.
+          const frac = a && a.target > 0 ? (a.done > 0 ? Math.max(0.06, Math.min(1, a.done / a.target)) : 0) : 0;
+          return (
+            <G key={i}>
+              <Path d={d} fill="none" stroke="url(#domeGuide)" strokeWidth={1} />
+              {frac > 0 ? (
+                <>
+                  <Path d={d} fill="none" stroke="url(#domeGold)" strokeWidth={14 * k} strokeLinecap="round" strokeDasharray={[len * frac, len]} opacity={0.16} />
+                  <Path d={d} fill="none" stroke="url(#domeGold)" strokeWidth={5 * k} strokeLinecap="round" strokeDasharray={[len * frac, len]} />
+                </>
+              ) : null}
+            </G>
+          );
+        })}
+      </Svg>
+      <View style={[dm.figure, { top: 76 * k }]} pointerEvents="none">
+        <Text style={[dm.num, { fontSize: (pc >= 100 ? 66 : 78) * k, lineHeight: 78 * k }]} allowFontScaling={false}>{pc}</Text>
+        <View style={{ width: 0 }}>
+          <Text style={[dm.pct, { fontSize: 28 * k }]} allowFontScaling={false}>%</Text>
+        </View>
+      </View>
+      <Text style={[dm.ready, { top: 158 * k }]} allowFontScaling={false}>ready</Text>
     </TouchableOpacity>
   );
 }
 
-// ─── Readiness dial: a 270° arc open at the bottom, with a gold head ──────────
-const DIAL_ARC = 'M 18.18 81.82 A 45 45 0 1 1 81.82 81.82';
-const DIAL_LEN = 212.06;
-const DIAL_SIZE = 132;
-
-function ReadyDial({ percent, color = GOLD }) {
-  const pc = Math.max(0, Math.min(100, Math.round(percent || 0)));
-  const th = ((135 + 2.7 * pc) * Math.PI) / 180;
-  return (
-    <View style={rd.dial}>
-      <Svg width={DIAL_SIZE} height={DIAL_SIZE} viewBox="0 0 100 100">
-        <Path d={DIAL_ARC} fill="none" stroke={LINE} strokeWidth={3} strokeLinecap="round" />
-        {pc > 0 ? (
-          <Path
-            d={DIAL_ARC}
-            fill="none"
-            stroke={color}
-            strokeWidth={3}
-            strokeLinecap="round"
-            strokeDasharray={[DIAL_LEN, DIAL_LEN]}
-            strokeDashoffset={DIAL_LEN * (1 - pc / 100)}
-          />
-        ) : null}
-        <Circle cx={50 + 45 * Math.cos(th)} cy={50 + 45 * Math.sin(th)} r={4.4} fill={color} />
-      </Svg>
-      <View style={rd.center} pointerEvents="none">
-        <Text style={rd.pct} allowFontScaling={false}>
-          {pc}<Text style={rd.pctUnit}>%</Text>
-        </Text>
-        <Text style={rd.ready} allowFontScaling={false}>Ready</Text>
-      </View>
-    </View>
-  );
-}
-
-// ─── A focus point in the carousel ────────────────────────────────────────────
-function FocusSlide({ width, couple, tag, index, count, who, focus, done, target, action }) {
+// ─── A focus point card ───────────────────────────────────────────────────────
+// A thin arc in the bottom-right corner fills in gold as the drills are done.
+function FocusSlide({ width, couple, focus, done, target, action, who }) {
   const full = target > 0 && done >= target;
+  const frac = target > 0 ? Math.min(1, done / target) : 0;
   return (
-    <View style={[fc.card, { width, backgroundColor: couple ? NAVY : INK }]}>
-      <View style={fc.body}>
-        <View style={fc.top}>
-          <Text style={fc.tag}>{tag}</Text>
-          {count > 1 ? (
-            <View style={fc.ix}>
-              <Text style={fc.ixTxt}>Focus <Text style={fc.ixNum}>{index + 1}</Text> of {count}</Text>
-            </View>
+    <DomeCard tone="warm" style={[fc.card, { width }]} contentStyle={fc.inner}>
+      <View pointerEvents="none" style={fc.corner}>
+        <Svg width={130} height={110} viewBox="200 0 130 110">
+          <Path d="M 250.5 108.0 A 110 110 0 0 1 330 74" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={1} />
+          {frac > 0 ? (
+            <Path d="M 250.5 108.0 A 110 110 0 0 1 330 74" fill="none" stroke={Dome.goldSoft} strokeWidth={2} strokeLinecap="round" opacity={0.85} strokeDasharray={[89 * frac, 89]} />
           ) : null}
-          {who ? (
-            <View style={fc.who}>
-              <View style={[fc.av, { borderColor: couple ? NAVY : INK }]}>
-                <Text style={fc.avTxt}>{who[0]}</Text>
-              </View>
-              <LinearGradient
-                colors={[GOLD_300, GOLD]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={[fc.av, fc.avPartner, { borderColor: couple ? NAVY : INK }]}
-              >
-                <Text style={[fc.avTxt, { color: INK }]}>{who[1]}</Text>
-              </LinearGradient>
-            </View>
-          ) : null}
-        </View>
-        <Text style={fc.title} numberOfLines={2}>{focus.name}</Text>
-        {focus.subtitle ? <Text style={fc.desc} numberOfLines={2}>{focus.subtitle}</Text> : null}
+        </Svg>
       </View>
-
+      {couple && who ? (
+        <View style={fc.who}>
+          <Initials initials={who[0]} size={24} />
+          <Initials initials={who[1]} size={24} gold style={{ marginLeft: -8 }} />
+          <Text style={fc.whoTxt}>Couple focus</Text>
+        </View>
+      ) : null}
+      <Text style={fc.title} numberOfLines={2}>{focus.name}</Text>
+      {focus.subtitle ? <Text style={fc.desc} numberOfLines={2}>{focus.subtitle}</Text> : null}
       <View style={fc.foot}>
         {target > 0 ? (
           <View style={fc.steps}>
@@ -263,93 +292,64 @@ function FocusSlide({ width, couple, tag, index, count, who, focus, done, target
                 <View key={i} style={[fc.tick, i < done && fc.tickOn]} />
               ))}
             </View>
-            <Text style={fc.stepsTxt}>{done} of {target} drilled</Text>
+            <Text style={fc.stepsTxt} numberOfLines={1}>{done} of {target} drilled</Text>
           </View>
-        ) : null}
-        <SlideAction action={action} full={full} />
+        ) : <View />}
+        <SlideAction action={action} full={full} name={focus.name} />
       </View>
-    </View>
+    </DomeCard>
   );
 }
 
-function SlideAction({ action, full }) {
+function SlideAction({ action, full, name }) {
   if (action.kind === 'progress' || action.kind === 'partner') {
     const partner = action.kind === 'partner';
     return (
-      <TouchableOpacity style={fc.live} onPress={action.onPress} activeOpacity={0.8}>
-        <View style={fc.liveLeft}>
-          {partner
-            ? <Ionicons name="lock-closed" size={13} color="rgba(255,255,255,0.85)" />
-            : <View style={fc.liveDot} />}
-          <Text style={fc.liveTxt} numberOfLines={1}>{action.label}</Text>
-        </View>
-        <View style={fc.liveLeft}>
-          <Text style={[fc.liveTimer, action.over && { color: GOLD }]}>{action.timer}</Text>
-          <Ionicons name="chevron-forward" size={14} color="rgba(255,255,255,0.5)" />
-        </View>
+      <TouchableOpacity style={fc.live} onPress={action.onPress} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel={`${action.label}, ${action.timer}`}>
+        {partner
+          ? <Ionicons name="lock-closed" size={13} color="rgba(255,255,255,0.85)" />
+          : <View style={fc.liveDot} />}
+        <Text style={[fc.liveTimer, action.over && { color: Dome.gold }]}>{action.timer}</Text>
+        <Ionicons name="chevron-forward" size={14} color="rgba(255,255,255,0.6)" />
       </TouchableOpacity>
     );
   }
   const idle = action.kind === 'locked' || action.kind === 'starting';
+  if (action.kind === 'locked') {
+    return <Text style={fc.lockedTxt} numberOfLines={2}>Finish your session first</Text>;
+  }
   const again = full && !idle;
-  const label = action.kind === 'locked' ? 'Finish your session first'
-    : action.kind === 'starting' ? 'Starting…'
-    : again ? 'Drill again' : 'Start now';
+  const label = action.kind === 'starting' ? 'Starting…' : again ? 'Drill again' : 'Start now';
+  if (again) {
+    return (
+      <GhostButton
+        label={label}
+        icon={<ReplayIcon />}
+        onPress={action.onPress}
+        disabled={idle}
+        accessibilityLabel={`${label}: ${name}`}
+      />
+    );
+  }
   return (
-    <TouchableOpacity
-      style={[fc.go, again && fc.goAgain, idle && { opacity: 0.5 }]}
+    <GoldButton
+      label={label}
+      icon={<PlayIcon />}
       onPress={action.onPress}
       disabled={idle}
-      activeOpacity={0.85}
-    >
-      <Text style={[fc.goTxt, again && { color: '#FFFFFF' }]}>{label}</Text>
-      {!idle ? <Ionicons name="arrow-forward" size={16} color={again ? '#FFFFFF' : INK} /> : null}
-    </TouchableOpacity>
+      accessibilityLabel={`${label}: ${name}`}
+    />
   );
 }
 
-function CarouselDots({ count, active, onDot }) {
-  if (count <= 1) return null;
-  return (
-    <View style={dt.row}>
-      {Array.from({ length: count }).map((_, i) => (
-        <TouchableOpacity
-          key={i}
-          onPress={() => onDot(i)}
-          hitSlop={{ top: 10, bottom: 10, left: 3, right: 3 }}
-          accessibilityLabel={`Focus point ${i + 1}`}
-        >
-          <View style={[dt.dot, i === active && dt.dotOn]} />
-        </TouchableOpacity>
-      ))}
-      <Text style={dt.label}>{active === count - 1 ? 'Last' : 'Swipe'} · {active + 1} of {count}</Text>
-    </View>
-  );
-}
-
-function LessonSummaryCard({ lesson, onPress }) {
-  return (
-    <TouchableOpacity style={ls.card} onPress={onPress} activeOpacity={0.8}>
-      <View style={ls.icon}>
-        <Ionicons name="document-text-outline" size={17} color={GOLD_INK} />
-      </View>
-      <View style={ls.text}>
-        <Text style={ls.title} numberOfLines={1}>Read last lesson summary</Text>
-        <Text style={ls.meta} numberOfLines={1}>{lessonMeta(lesson)}</Text>
-      </View>
-      <Ionicons name="chevron-forward" size={14} color={INK_3} />
-    </TouchableOpacity>
-  );
-}
-
-function Bone({ width, height, radius = 8, color = 'rgba(10,10,10,0.07)', style }) {
+function Bone({ width, height, radius = 8, color = 'rgba(255,255,255,0.08)', style }) {
   return (
     <View style={[{ width, height, borderRadius: radius, backgroundColor: color }, style]} />
   );
 }
 
 // Skeleton shown while a not-yet-prefetched style loads after a toggle. Mirrors
-// the style-dependent part (dial + focus cards); the week rail above stays put.
+// the style-dependent part (dome + focus cards).
 function TrainSwitchSkeleton({ cardWidth }) {
   const pulse = useRef(new Animated.Value(0.4)).current;
   useEffect(() => {
@@ -362,28 +362,15 @@ function TrainSwitchSkeleton({ cardWidth }) {
     loop.start();
     return () => { try { loop.stop(); } catch {} };
   }, []);
-  const onDark = 'rgba(255,255,255,0.12)';
   return (
     <Animated.View style={{ opacity: pulse }}>
-      <View style={rd.head}>
-        <Bone width={DIAL_SIZE} height={DIAL_SIZE} radius={DIAL_SIZE / 2} />
-        <View style={[rd.copy, { gap: 10 }]}>
-          <Bone width="90%" height={16} radius={5} />
-          <Bone width="60%" height={16} radius={5} />
-          <Bone width="75%" height={11} radius={4} />
-        </View>
+      <View style={{ alignItems: 'center', paddingTop: 70, paddingBottom: 30, gap: 14 }}>
+        <Bone width={150} height={64} radius={14} />
+        <Bone width={220} height={16} radius={5} />
       </View>
-      <View style={fp.head}>
-        <Bone width={90} height={10} radius={3} />
-      </View>
-      <View style={{ flexDirection: 'row', paddingHorizontal: SIDE, gap: CARD_GAP }}>
-        <View style={[fc.card, { width: cardWidth, height: 292, backgroundColor: INK }]}>
-          <Bone width={96} height={10} radius={3} color={onDark} />
-          <Bone width="80%" height={26} radius={6} color={onDark} style={{ marginTop: 16 }} />
-          <Bone width="100%" height={13} radius={4} color={onDark} style={{ marginTop: 16 }} />
-          <Bone width="100%" height={46} radius={23} color={onDark} style={{ marginTop: 'auto' }} />
-        </View>
-        <View style={[fc.card, { width: cardWidth, height: 292, backgroundColor: INK }]} />
+      <View style={{ flexDirection: 'row', paddingHorizontal: Dome.side, gap: CARD_GAP, marginTop: 20 }}>
+        <Bone width={cardWidth} height={230} radius={Dome.radiusCard} />
+        <Bone width={cardWidth} height={230} radius={Dome.radiusCard} />
       </View>
     </Animated.View>
   );
@@ -439,7 +426,7 @@ export default function HomeScreen({ navigation }) {
     return () => { alive = false; };
   }, []));
   // Train doesn't scroll: it keeps clear of the floating tab bar.
-  const tabBarSpace = useTabBarSpace();
+  const tabBarSpace = useDomeTabBarSpace();
   const [category, setCategory] = useState(null); // global: 'latin' | 'ballroom' | null
 
   // The dancer's coach for the style on screen: undefined until read, null when
@@ -1292,7 +1279,8 @@ export default function HomeScreen({ navigation }) {
   }
 
   const windowWidth = Dimensions.get('window').width;
-  const cardWidth = items.length > 1 ? windowWidth - SIDE * 2 - CARD_PEEK : windowWidth - SIDE * 2;
+  // The next card always peeks (W - 60); a single card takes the full width.
+  const cardWidth = items.length > 1 ? windowWidth - 60 : windowWidth - Dome.side * 2;
   const interval = cardWidth + CARD_GAP;
   const carouselIdx = Math.min(isCouple ? coupleIdx : soloIdx, Math.max(0, items.length - 1));
   const setCarouselIdx = isCouple ? setCoupleIdx : setSoloIdx;
@@ -1338,23 +1326,28 @@ export default function HomeScreen({ navigation }) {
     : (dancers || null);
 
   return (
-    <View style={{ flex: 1, backgroundColor: PAGE }}>
+    <View style={{ flex: 1, backgroundColor: Dome.bg }}>
+    <DomeBackground />
     <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
       <Animated.View style={{ flex: 1, opacity: fadeAnim, paddingBottom: tabBarSpace }}>
 
       <TabHeader
         navigation={navigation}
-        style={s.header}
+        dome
         // What the dancer asked their coach while training, and the answers (a
-        // parent follows their child's).
-        actions={(
-          <HeaderIconButton icon="chatbubbles-outline"
+        // parent follows their child's). Shown once there is something to read.
+        actions={unseenAnswers > 0 ? (
+          <GlassIconButton
+            icon="chatbubbles-outline"
+            iconSize={19}
             label={isParent ? 'Questions to the coach' : 'Your questions'}
             badge={unseenAnswers}
-            onPress={() => navigation.navigate('ChildQuestions')} />
-        )}
+            onPress={() => navigation.navigate('ChildQuestions')}
+          />
+        ) : null}
         lead={
           <StyleTitle
+            dark
             label={styleName}
             category={category}
             canSwitch={showFilter}
@@ -1389,62 +1382,81 @@ export default function HomeScreen({ navigation }) {
         onContentSizeChange={(_, h) => setContentH(h)}
         {...(overflow ? pagePull.scrollProps : {})}
         refreshControl={overflow && !pagePull.ios ? (
-          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={GOLD_INK} colors={[GOLD]} />
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={Dome.gold} colors={[Dome.gold]} />
         ) : undefined}
       >
-        <WeekRail
-          activity={weekActivity}
-          goal={weeklySessionGoal(user?.solo_practice_frequency)}
-          onPress={openTrend}
-          accent={isCouple ? COUPLE_BLUE : GOLD}
-          accentInk={isCouple ? COUPLE_BLUE : GOLD_INK}
-        />
+        {showTabs ? (
+          <Segmented
+            options={[{ key: 'solo', label: 'Solo' }, { key: 'couple', label: 'Couple' }]}
+            value={viewMode}
+            onChange={(k) => { if (!anyInProgress) tapMode(k); }}
+            height={40}
+            style={s.tabs}
+          />
+        ) : null}
 
-        {showTabs ? <ModeTabs mode={viewMode} onChange={tapMode} disabled={anyInProgress} style={s.tabs} /> : null}
-
-        {/* Swap the dial + cards for a skeleton while they load — either a
+        {/* Swap the dome + cards for a skeleton while they load — either a
             not-yet-prefetched style toggle, or the very first load before the
             slots resolve. After the first load resolves, an empty side is the
             genuine "no focus points" state, not loading. */}
         {(categorySwitching || (!initialLoadDone && !slot1 && !coupleSlots?.slot1)) ? (
-          <TrainSwitchSkeleton cardWidth={windowWidth - SIDE * 2 - CARD_PEEK} />
+          <TrainSwitchSkeleton cardWidth={cardWidth} />
         ) : (
           <Animated.View style={modeSlideStyle}>
-            {/* Dial + copy open the readiness detail — once there is something
+            {/* The dome opens the readiness detail — once there is something
                 to break down. */}
-            <TouchableOpacity
-              style={rd.head}
-              onPress={openReadiness}
-              disabled={focuses.length === 0}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityLabel={`${sideReadiness?.percent ?? 0}% ready. ${lead}. Open readiness`}
-            >
-              <ReadyDial percent={sideReadiness?.percent ?? 0} color={isCouple ? COUPLE_BLUE : GOLD} />
-              <View style={rd.copy}>
-                <Text style={rd.lead}>{lead}</Text>
-                <Text style={rd.sub}>{sub}</Text>
-                {emptyCta ? (
-                  <TouchableOpacity onPress={emptyCta.onPress} activeOpacity={0.7} style={rd.cta}>
-                    <Text style={rd.ctaTxt}>{emptyCta.label} →</Text>
-                  </TouchableOpacity>
-                ) : null}
+            <View style={s.hero}>
+              <Dome3
+                percent={sideReadiness?.percent ?? 0}
+                arcs={items.slice(0, 3).map((f) => progressOf(f))}
+                onPress={openReadiness}
+                disabled={focuses.length === 0}
+                label={`${sideReadiness?.percent ?? 0}% ready. ${lead}. Open readiness`}
+              />
+              <Text style={s.lead} numberOfLines={2}>{lead}</Text>
+              {focuses.length === 0 || setupStep ? <Text style={s.sub} numberOfLines={3}>{sub}</Text> : null}
+              {emptyCta ? (
+                <TouchableOpacity onPress={emptyCta.onPress} activeOpacity={0.7} style={s.cta} accessibilityRole="button">
+                  <Text style={s.ctaTxt}>{emptyCta.label}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            {setupStep === 'studio' || setupStep === 'coach' ? (
+              <View style={s.setup}>
+                <GoldButton
+                  full
+                  height={56}
+                  icon={setupStep === 'studio' ? 'business-outline' : 'person-add-outline'}
+                  label={setupStep === 'studio' ? 'Add your studio' : 'Add your coach'}
+                  onPress={() => navigation.navigate('PROFILE', setupStep === 'studio'
+                    ? { tab: 'settings', open: 'studio' }
+                    : { tab: 'links', open: 'coach', category })}
+                />
               </View>
-              {focuses.length > 0 ? <Ionicons name="chevron-forward" size={13} color={INK_3} /> : null}
-            </TouchableOpacity>
+            ) : null}
+
+            <View style={s.tiles}>
+              <WeekTile
+                activity={weekActivity}
+                goal={weeklySessionGoal(user?.solo_practice_frequency)}
+                onPress={openTrend}
+              />
+              {lesson ? (
+                <LessonTile
+                  lesson={lesson}
+                  onPress={() => navigation.navigate('ClassDetail', { inputId: lesson.id })}
+                />
+              ) : <View style={tl.tile} />}
+            </View>
 
             {items.length > 0 ? (
               <>
-                <View style={fp.head}>
-                  <Text style={fp.label}>Focus points</Text>
-                  <TouchableOpacity
-                    onPress={() => navigation.navigate('AllFocusPoints', { category, tab: shownMode, canSwitch: showFilter })}
-                    activeOpacity={0.6}
-                    hitSlop={{ top: 8, bottom: 8, left: 12 }}
-                  >
-                    <Text style={fp.link}>See all {seeAllCount} →</Text>
-                  </TouchableOpacity>
-                </View>
+                <SectionHead
+                  title="Focus points"
+                  link={`See all ${seeAllCount}`}
+                  onLink={() => navigation.navigate('AllFocusPoints', { category, tab: shownMode, canSwitch: showFilter })}
+                />
 
                 <ScrollView
                   key={carouselKey}
@@ -1473,9 +1485,6 @@ export default function HomeScreen({ navigation }) {
                         key={f.id}
                         width={cardWidth}
                         couple={isCouple}
-                        tag={isCouple ? 'Couple focus' : 'Solo focus'}
-                        index={i}
-                        count={items.length}
                         who={who}
                         focus={f}
                         done={done}
@@ -1485,41 +1494,10 @@ export default function HomeScreen({ navigation }) {
                     );
                   })}
                 </ScrollView>
-
-                <CarouselDots
-                  count={items.length}
-                  active={carouselIdx}
-                  onDot={(k) => carouselRef.current?.scrollTo({ x: k * interval, animated: true })}
-                />
               </>
-            ) : null}
-
-            {setupStep === 'studio' || setupStep === 'coach' ? (
-              <View style={rd.setup}>
-                <TouchableOpacity
-                  style={rd.setupBtn}
-                  activeOpacity={0.88}
-                  accessibilityRole="button"
-                  onPress={() => navigation.navigate('PROFILE', setupStep === 'studio'
-                    ? { tab: 'settings', open: 'studio' }
-                    : { tab: 'links', open: 'coach', category })}
-                >
-                  <Ionicons name={setupStep === 'studio' ? 'business-outline' : 'person-add-outline'} size={18} color={INK} />
-                  <Text style={rd.setupT}>{setupStep === 'studio' ? 'Add your studio' : 'Add your coach'}</Text>
-                </TouchableOpacity>
-              </View>
             ) : null}
           </Animated.View>
         )}
-
-        {lesson ? (
-          <Animated.View style={[s.foot, modeSlideStyle]}>
-            <LessonSummaryCard
-              lesson={lesson}
-              onPress={() => navigation.navigate('ClassDetail', { inputId: lesson.id })}
-            />
-          </Animated.View>
-        ) : null}
       </ScrollView>
       </Animated.View>
       </View>
@@ -1533,105 +1511,66 @@ export default function HomeScreen({ navigation }) {
 // ─── Main styles ──────────────────────────────────────────────────────────────
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: 'transparent' },
-  header: { paddingTop: 6, paddingBottom: 0 },
-  tabs: { marginTop: 16, marginHorizontal: SIDE },
+  tabs: { marginTop: 14, marginHorizontal: Dome.side },
   pullSpinner: { position: 'absolute', top: (PULL_REST - 27) / 2, left: 0, right: 0, alignItems: 'center' },
-  scrollContent: { flexGrow: 1, paddingBottom: 14 },
-  // The summary card sits at the foot of the screen when there's room, and
-  // simply follows the cards when there isn't.
-  foot: { marginTop: 'auto', paddingTop: 18, paddingHorizontal: SIDE },
+  scrollContent: { flexGrow: 1, paddingBottom: 16 },
+  hero: { alignItems: 'center', paddingTop: 6 },
+  lead: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1, marginTop: 4, paddingHorizontal: 28, textAlign: 'center' },
+  sub: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: Dome.fg2, marginTop: 6, paddingHorizontal: 36, textAlign: 'center' },
+  cta: { paddingVertical: 10, paddingHorizontal: 12 },
+  ctaTxt: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.gold },
+  setup: { paddingHorizontal: Dome.side, paddingTop: 20 },
+  tiles: { flexDirection: 'row', gap: 10, paddingHorizontal: Dome.side, paddingTop: 24 },
 });
 
-// ─── This week rail ───────────────────────────────────────────────────────────
-const wk = StyleSheet.create({
-  wrap: { paddingTop: 24, paddingHorizontal: SIDE },
-  top: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 10 },
-  title: { fontFamily: Fonts.semiBold, fontSize: 10, letterSpacing: 1.6, textTransform: 'uppercase', color: INK },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
-  meta: { fontFamily: Fonts.regular, fontSize: 11.5, color: INK_2, flexShrink: 1 },
-  days: { flexDirection: 'row', marginTop: 9, marginHorizontal: -2.5 },
-  day: { flex: 1, paddingHorizontal: 2.5 },
-  seg: { height: 3, borderRadius: 2, backgroundColor: LINE },
-  segNow: { backgroundColor: INK_3 },
-  letter: { fontFamily: Fonts.regular, fontSize: 9, letterSpacing: 0.9, color: INK_2, textAlign: 'center', paddingTop: 5 },
-  letterNow: { fontFamily: Fonts.bold, color: GOLD_INK },
+// ─── Tiles (this week, last lesson) ───────────────────────────────────────────
+const tl = StyleSheet.create({
+  tile: { flex: 1, minWidth: 0, height: 92 },
+  inner: { flex: 1, paddingVertical: 16, paddingHorizontal: 20, justifyContent: 'space-between' },
+  line: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  big: { fontFamily: Fonts.medium, fontSize: 22, color: Dome.fg1 },
+  dots: { flexDirection: 'row', justifyContent: 'space-between' },
+  dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 1.5, borderColor: Dome.muted },
+  dotOn: { backgroundColor: '#FFFFFF', borderWidth: 0 },
+  dotToday: { borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  dotCore: { width: 4, height: 4, borderRadius: 2, backgroundColor: '#FFFFFF' },
+  foot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  small: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, flexShrink: 1 },
 });
 
-// ─── Readiness head ───────────────────────────────────────────────────────────
-const rd = StyleSheet.create({
-  // Train's first steps, as Home's Start pill is for a coach.
-  setup: { paddingHorizontal: SIDE, paddingTop: 24 },
-  setupBtn: { height: 58, borderRadius: 999, backgroundColor: GOLD, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 11 },
-  setupT: { fontFamily: Fonts.bold, fontSize: 19, letterSpacing: -0.4, color: INK },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 18, paddingTop: 16, paddingHorizontal: SIDE },
-  dial: { width: DIAL_SIZE, height: DIAL_SIZE },
-  center: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
-  pct: { fontFamily: Fonts.bold, fontSize: 40, letterSpacing: -1.8, color: INK, fontVariant: ['tabular-nums'], lineHeight: 45 },
-  pctUnit: { fontFamily: Fonts.medium, fontSize: 17, letterSpacing: 0, color: INK_2 },
-  ready: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.52, textTransform: 'uppercase', color: INK_2, marginTop: 2 },
-  copy: { flex: 1, minWidth: 0, gap: 6 },
-  lead: { fontFamily: Fonts.semiBold, fontSize: 15.5, letterSpacing: -0.28, lineHeight: 20, color: INK },
-  sub: { fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 18, color: INK_2 },
-  cta: { alignSelf: 'flex-start', paddingVertical: 4 },
-  ctaTxt: { fontFamily: Fonts.semiBold, fontSize: 12.5, color: GOLD_INK },
+// ─── Dome ─────────────────────────────────────────────────────────────────────
+const dm = StyleSheet.create({
+  figure: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center' },
+  num: { fontFamily: DomeType.numeric, letterSpacing: -3, color: Dome.fg1, fontVariant: ['tabular-nums'] },
+  pct: { position: 'absolute', left: 5, bottom: -2, width: 40, fontFamily: Fonts.regular, color: Dome.link },
+  ready: { position: 'absolute', left: 0, right: 0, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2 },
 });
 
-// ─── Focus points header + track ──────────────────────────────────────────────
+// ─── Focus points track ───────────────────────────────────────────────────────
 const fp = StyleSheet.create({
-  head: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, paddingTop: 16, paddingHorizontal: SIDE, paddingBottom: 9 },
-  label: { fontFamily: Fonts.semiBold, fontSize: 10, letterSpacing: 1.6, textTransform: 'uppercase', color: INK_2 },
-  link: { fontFamily: Fonts.semiBold, fontSize: 12.5, color: GOLD_INK },
   // A ScrollView grows by default; the cards keep their own height instead of
   // filling the free space of the page.
   carousel: { flexGrow: 0 },
-  track: { paddingHorizontal: SIDE, gap: CARD_GAP, alignItems: 'stretch' },
+  track: { paddingHorizontal: Dome.side, gap: CARD_GAP, alignItems: 'stretch', paddingBottom: 8 },
 });
 
 // ─── Focus card ───────────────────────────────────────────────────────────────
 const fc = StyleSheet.create({
-  card: { minHeight: 292, borderRadius: 20, paddingVertical: 16, paddingHorizontal: 18 },
-  body: { gap: 10 },
-  top: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 27 },
-  tag: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.33, textTransform: 'uppercase', color: GOLD },
-  ix: { paddingLeft: 9, borderLeftWidth: 1, borderLeftColor: 'rgba(255,255,255,0.24)' },
-  ixTxt: { fontFamily: Fonts.regular, fontSize: 11, letterSpacing: 0.11, color: 'rgba(255,255,255,0.7)' },
-  ixNum: { fontFamily: Fonts.semiBold, color: '#FFFFFF' },
-  who: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center' },
-  // 23pt disc + a 2pt ring in the card colour, so the pair reads as cut out.
-  av: { width: 27, height: 27, borderRadius: 13.5, borderWidth: 2, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.2)', overflow: 'hidden' },
-  avPartner: { marginLeft: -10 },
-  avTxt: { fontFamily: Fonts.semiBold, fontSize: 9.5, color: '#FFFFFF' },
-  title: { fontFamily: Fonts.bold, fontSize: 28, letterSpacing: -1.06, lineHeight: 30, color: '#FFFFFF' },
-  desc: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: 'rgba(255,255,255,0.72)' },
-  foot: { marginTop: 'auto', paddingTop: 14, gap: 12 },
-  steps: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  ticks: { flex: 1, flexDirection: 'row', gap: 4 },
-  tick: { flex: 1, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.22)' },
-  tickOn: { backgroundColor: GOLD },
-  stepsTxt: { fontFamily: Fonts.regular, fontSize: 11.5, color: 'rgba(255,255,255,0.75)', fontVariant: ['tabular-nums'] },
-  go: { height: 46, borderRadius: 999, backgroundColor: GOLD, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
-  goAgain: { backgroundColor: 'transparent', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
-  goTxt: { fontFamily: Fonts.semiBold, fontSize: 15, letterSpacing: -0.15, color: INK },
-  live: { height: 46, borderRadius: 999, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: 'rgba(255,255,255,0.1)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' },
-  liveLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
-  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: GOLD },
-  liveTxt: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: '#FFFFFF', flexShrink: 1 },
-  liveTimer: { fontFamily: Fonts.semiBold, fontSize: 14, color: 'rgba(255,255,255,0.7)', fontVariant: ['tabular-nums'] },
-});
-
-// ─── Carousel dots ────────────────────────────────────────────────────────────
-const dt = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 12 },
-  dot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: 'rgba(10,10,10,0.2)' },
-  dotOn: { width: 20, backgroundColor: GOLD },
-  label: { fontFamily: Fonts.regular, fontSize: 10.5, letterSpacing: 0.63, color: INK_2, marginLeft: 7 },
-});
-
-// ─── Last lesson summary ──────────────────────────────────────────────────────
-const ls = StyleSheet.create({
-  card: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 13, paddingHorizontal: 15, borderRadius: 15, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: 'rgba(10,10,10,0.09)' },
-  icon: { width: 34, height: 34, borderRadius: 10, backgroundColor: '#FCEFC9', alignItems: 'center', justifyContent: 'center' },
-  text: { flex: 1, minWidth: 0, gap: 2 },
-  title: { fontFamily: Fonts.semiBold, fontSize: 15, letterSpacing: -0.22, color: INK },
-  meta: { fontFamily: Fonts.regular, fontSize: 11.5, color: INK_2 },
+  card: { minHeight: 232 },
+  inner: { flex: 1, paddingTop: 22, paddingRight: 18, paddingBottom: 18, paddingLeft: 22 },
+  corner: { position: 'absolute', right: -18, bottom: 56 },
+  who: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+  whoTxt: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, marginLeft: 8 },
+  title: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: Dome.fg1 },
+  desc: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, marginTop: 8, paddingRight: 6 },
+  foot: { marginTop: 'auto', paddingTop: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  steps: { gap: 8, minWidth: 0, flexShrink: 1 },
+  ticks: { flexDirection: 'row', gap: 3, width: 84 },
+  tick: { flex: 1, height: 6, borderRadius: 3, backgroundColor: Dome.muted },
+  tickOn: { backgroundColor: '#FFFFFF' },
+  stepsTxt: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, fontVariant: ['tabular-nums'] },
+  live: { height: 48, borderRadius: 24, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Dome.gold },
+  liveTimer: { fontFamily: Fonts.semiBold, fontSize: 16, color: Dome.fg1, fontVariant: ['tabular-nums'] },
+  lockedTxt: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, textAlign: 'right', flexShrink: 1, maxWidth: 140 },
 });

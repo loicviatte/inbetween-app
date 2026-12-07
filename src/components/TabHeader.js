@@ -12,6 +12,8 @@ import { locallyRespondedAttendance } from '../storage/attendanceState';
 import { supabase } from '../services/supabase/client';
 import AccountSheet from './AccountSheet';
 import { useChildPhoneNudge, ChildPhoneBanner, ChildPhoneHeaderIcon } from './ChildPhoneNudge';
+import { Glass, GlassIconButton } from './dome';
+import { LinkIcon, SlidersIcon, BellIcon } from './dome/icons';
 
 // A parent's account shows their child's training through the same screens,
 // so the header says, on every tab, whose account this is.
@@ -51,7 +53,9 @@ export function HeaderIconButton({ icon, onPress, on = false, badge = 0, label }
   );
 }
 
-export default function TabHeader({ navigation, onProfilePress, editMode = false, center = null, right = null, lead = null, style = null, actions = null, hideChildNudge = false }) {
+// dome: the dark redesign's bar — avatar, the screen's title, then the
+// screen's own buttons, Links, Settings and the bell, all round glass buttons.
+export default function TabHeader({ navigation, onProfilePress, editMode = false, center = null, right = null, lead = null, style = null, actions = null, hideChildNudge = false, dome = false }) {
   const { avatarUri, initials: contextInitials, setInitials } = useProfile();
 
   const [cachedPhoto, setCachedPhoto] = useState(null);
@@ -131,6 +135,56 @@ export default function TabHeader({ navigation, onProfilePress, editMode = false
     } else {
       setAccountOpen(true);
     }
+  }
+
+  if (dome) {
+    return (
+      <View>
+        <View style={[styles.domeRow, style]}>
+          <TouchableOpacity
+            onPress={handleProfilePress}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`${initials}, account`}
+          >
+            {photoUri ? (
+              <Image source={{ uri: photoUri }} style={styles.domeAvatar} />
+            ) : (
+              <Glass radius={22} style={styles.domeAvatar}>
+                <Text style={styles.domeInitials}>{initials}</Text>
+              </Glass>
+            )}
+          </TouchableOpacity>
+          <View style={styles.domeLead}>
+            {lead || (isParent ? <Text style={styles.domeParent} numberOfLines={1}>Parent's account</Text> : null)}
+          </View>
+          {actions}
+          {nudge.mode === 'icon' ? <ChildPhoneHeaderIcon nudge={nudge} /> : null}
+          <GlassIconButton
+            label="Links: your coach and partner"
+            iconNode={<LinkIcon />}
+            onPress={() => navigation.navigate('PROFILE', { tab: 'links' })}
+          />
+          <GlassIconButton
+            label="Settings"
+            iconNode={<SlidersIcon />}
+            onPress={() => navigation.navigate('PROFILE', { tab: 'settings' })}
+          />
+          <GlassIconButton
+            label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+            iconNode={<BellIcon />}
+            badge={unreadCount}
+            onPress={() => navigation.navigate('Notifications')}
+          />
+        </View>
+        {nudge.mode === 'banner' ? <ChildPhoneBanner nudge={nudge} style={{ marginTop: 12 }} /> : null}
+        <AccountSheet
+          visible={accountOpen}
+          onClose={() => setAccountOpen(false)}
+          onOpenSettings={() => navigation.navigate('PROFILE', { tab: 'settings' })}
+        />
+      </View>
+    );
   }
 
   return (
@@ -221,6 +275,11 @@ export default function TabHeader({ navigation, onProfilePress, editMode = false
 const PARENT_INK = '#7A5710';
 
 const styles = StyleSheet.create({
+  domeRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, height: 44, marginTop: 4 },
+  domeAvatar: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  domeInitials: { fontFamily: Fonts.medium, fontSize: 14, color: '#FFFFFF' },
+  domeLead: { flex: 1, minWidth: 0, justifyContent: 'center' },
+  domeParent: { fontFamily: Fonts.medium, fontSize: 16, color: '#FFFFFF' },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',

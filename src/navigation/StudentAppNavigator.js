@@ -1,15 +1,15 @@
 // Student navigator extracted from App.js so the coach + trainer modules
 // stay off the cold-start critical path for student users.
 
-import React, { useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import React from 'react';
+import { View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { LinearGradient } from 'expo-linear-gradient';
 import HomeScreen from '../screens/HomeScreen';
 import LogScreen from '../screens/LogScreen';
 import StatsScreen from '../screens/StatsScreen';
-import CustomTabBar from '../components/CustomTabBar';
+import DomeTabBar from '../components/dome/DomeTabBar';
+import { Dome } from '../theme/dome';
 import { ProfileProvider } from '../context/ProfileContext';
 import { useAgeLock } from '../components/AgeCheckGate';
 
@@ -17,33 +17,14 @@ const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 
 function MainTabs() {
-  const [activeRoute, setActiveRoute] = useState('TRAIN');
   return (
-    <View style={{ flex: 1 }}>
-      {activeRoute === 'PROFILE' && (
-        <LinearGradient
-          colors={['#F7F6F3', '#F4EFDC', '#F9DF9B']}
-          locations={[0, 0.55, 1]}
-          start={{ x: 0.1, y: 0 }}
-          end={{ x: 0.95, y: 1 }}
-          style={StyleSheet.absoluteFillObject}
-        />
-      )}
-      {/* Train's flat page colour continues behind the floating tab bar. */}
-      {activeRoute === 'TRAIN' && (
-        <View style={[StyleSheet.absoluteFillObject, { backgroundColor: '#F2F0EB' }]} />
-      )}
+    <View style={{ flex: 1, backgroundColor: Dome.bg }}>
       <Tab.Navigator
         initialRouteName="TRAIN"
-        tabBar={(props) => <CustomTabBar {...props} overlay />}
-        screenListeners={{
-          state: (e) => {
-            const r = e.data?.state?.routes?.[e.data.state.index];
-            if (r?.name) setActiveRoute(r.name);
-          },
-        }}
+        tabBar={(props) => <DomeTabBar {...props} />}
         screenOptions={{
           headerShown: false,
+          sceneStyle: { backgroundColor: Dome.bg },
           tabBarStyle: { backgroundColor: 'transparent', borderTopWidth: 0, elevation: 0 },
         }}
       >
@@ -66,7 +47,7 @@ export default function StudentAppNavigator() {
   }
   return (
     <ProfileProvider>
-      <Stack.Navigator screenOptions={{ headerShown: false, detachInactiveScreens: false }}>
+      <Stack.Navigator screenOptions={{ headerShown: false, detachInactiveScreens: false, contentStyle: { backgroundColor: Dome.bg } }}>
         <Stack.Screen name="MainTabs" component={MainTabs} />
         <Stack.Screen
           name="StatsDetail"

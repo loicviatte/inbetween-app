@@ -235,6 +235,14 @@ export default function App() {
     'Syne-SemiBold': require('@expo-google-fonts/syne/600SemiBold/Syne_600SemiBold.ttf'),
     'Syne-Bold': require('@expo-google-fonts/syne/700Bold/Syne_700Bold.ttf'),
     'Syne-ExtraBold': require('@expo-google-fonts/syne/800ExtraBold/Syne_800ExtraBold.ttf'),
+    // Redesign (Dome): Outfit sets the text, Michroma the big numbers.
+    'Outfit-Light': require('@expo-google-fonts/outfit/300Light/Outfit_300Light.ttf'),
+    'Outfit-Regular': require('@expo-google-fonts/outfit/400Regular/Outfit_400Regular.ttf'),
+    'Outfit-Medium': require('@expo-google-fonts/outfit/500Medium/Outfit_500Medium.ttf'),
+    'Outfit-SemiBold': require('@expo-google-fonts/outfit/600SemiBold/Outfit_600SemiBold.ttf'),
+    'Outfit-Bold': require('@expo-google-fonts/outfit/700Bold/Outfit_700Bold.ttf'),
+    'Outfit-ExtraBold': require('@expo-google-fonts/outfit/800ExtraBold/Outfit_800ExtraBold.ttf'),
+    'Michroma-Regular': require('@expo-google-fonts/michroma/400Regular/Michroma_400Regular.ttf'),
   });
 
   // Kick off the batched AsyncStorage hydration. Singleton promise so any

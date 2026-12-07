@@ -1,0 +1,305 @@
+// Dome kit — the building blocks of the dark redesign. Every redesigned screen
+// is made of these, so a change of look happens here once.
+//
+//   DomeBackground  the page ground (black, blue haze left, gold glow top right)
+//   Glass           the raised dark-glass surface (icon buttons, pills, bars)
+//   DomeCard        a card: tone "cool" (blue light top-left) or "warm" (gold glow bottom-right)
+//   GlassIconButton a 44pt round glass button with an icon and an optional badge
+//   BackPill        the "‹ Lessons" back button at the top of a pushed screen
+//   GoldButton      the one gold action of a view
+//   GhostButton     the outlined secondary action
+//   Segmented       a row of tabs in a glass pill, the selected one white
+//   SectionHead     a section title with an optional link on the right
+//   Initials        a small round avatar with initials
+//   DomeScreen      background + safe area, the frame of every redesigned screen
+import React from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, useWindowDimensions } from 'react-native';
+import Svg, { Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
+import { LinearGradient } from 'expo-linear-gradient';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Dome, DomeText } from '../../theme/dome';
+import { Fonts } from '../../theme';
+
+// CSS 165deg, as expo-linear-gradient points.
+const G165 = { start: { x: 0.37, y: 0 }, end: { x: 0.63, y: 1 } };
+
+// ─── Background ───────────────────────────────────────────────────────────────
+// Two radial lights over near-black, drawn once at screen size. `height` lets a
+// long page keep the lights at the top rather than stretched over its length.
+export function DomeBackground({ style, height }) {
+  const { width, height: winH } = useWindowDimensions();
+  const h = height || winH;
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: Dome.bg }, style]}>
+      <Svg width={width} height={h} viewBox="0 0 100 100" preserveAspectRatio="none">
+        <Defs>
+          <RadialGradient id="domeBlue" gradientUnits="userSpaceOnUse" cx="8" cy="24" rx="150" ry="62" fx="8" fy="24">
+            <Stop offset="0" stopColor="#263c62" stopOpacity="1" />
+            <Stop offset="0.4" stopColor="#17243b" stopOpacity="1" />
+            <Stop offset="0.78" stopColor="#05070b" stopOpacity="0" />
+          </RadialGradient>
+          <RadialGradient id="domeGold" gradientUnits="userSpaceOnUse" cx="108" cy="2" rx="95" ry="48" fx="108" fy="2">
+            <Stop offset="0" stopColor="#f0c24a" stopOpacity="0.5" />
+            <Stop offset="0.32" stopColor="#e8b530" stopOpacity="0.2" />
+            <Stop offset="0.66" stopColor="#000000" stopOpacity="0" />
+          </RadialGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100" height="100" fill="url(#domeBlue)" />
+        <Rect x="0" y="0" width="100" height="100" fill="url(#domeGold)" />
+      </Svg>
+    </View>
+  );
+}
+
+// The frame of a redesigned screen: the ground, then the safe area.
+export function DomeScreen({ children, edges = ['top', 'left', 'right'], style }) {
+  return (
+    <View style={{ flex: 1, backgroundColor: Dome.bg }}>
+      <DomeBackground />
+      <SafeAreaView style={[{ flex: 1 }, style]} edges={edges}>
+        {children}
+      </SafeAreaView>
+    </View>
+  );
+}
+
+// ─── Glass ────────────────────────────────────────────────────────────────────
+export function Glass({ style, children, radius = 22, shadow = true, ...rest }) {
+  return (
+    <View style={[{ borderRadius: radius }, shadow && sh.glass, style]} {...rest}>
+      <LinearGradient
+        colors={[Dome.glassTop, Dome.glassBottom]}
+        {...G165}
+        style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+      />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, k.rim, { borderRadius: radius }]} />
+      {children}
+    </View>
+  );
+}
+
+// ─── Card ─────────────────────────────────────────────────────────────────────
+// tone "cool": a blue light from the top-left (lists, summaries, stat tiles).
+// tone "warm": a gold glow from the bottom-right (focus points, the hero card).
+export function DomeCard({ tone = 'cool', style, contentStyle, children, radius = Dome.radiusCard, onPress, accessibilityLabel, accessibilityRole, disabled }) {
+  const body = (
+    <>
+      <View style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden' }]} pointerEvents="none">
+        <LinearGradient
+          colors={tone === 'warm' ? ['#232733', Dome.cardMid, '#0f1116'] : [Dome.glassTop, Dome.cardMid, Dome.cardBottom]}
+          locations={[0, 0.55, 1]}
+          {...G165}
+          style={StyleSheet.absoluteFill}
+        />
+        <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
+          <Defs>
+            <RadialGradient id="cardCool" gradientUnits="userSpaceOnUse" cx="0" cy="0" rx="120" ry="120" fx="0" fy="0">
+              <Stop offset="0" stopColor="#4a6a9a" stopOpacity={tone === 'warm' ? 0.22 : 0.42} />
+              <Stop offset={tone === 'warm' ? 0.6 : 0.42} stopColor="#2e4670" stopOpacity={tone === 'warm' ? 0 : 0.14} />
+              <Stop offset="0.7" stopColor="#000000" stopOpacity="0" />
+            </RadialGradient>
+            <RadialGradient id="cardWarm" gradientUnits="userSpaceOnUse" cx="100" cy="100" rx="95" ry="120" fx="100" fy="100">
+              <Stop offset="0" stopColor="#f0c24a" stopOpacity="0.30" />
+              <Stop offset="0.38" stopColor="#e8b530" stopOpacity="0.10" />
+              <Stop offset="0.66" stopColor="#000000" stopOpacity="0" />
+            </RadialGradient>
+          </Defs>
+          <Rect x="0" y="0" width="100" height="100" fill="url(#cardCool)" />
+          {tone === 'warm' ? <Rect x="0" y="0" width="100" height="100" fill="url(#cardWarm)" /> : null}
+        </Svg>
+        <View style={[StyleSheet.absoluteFill, k.rim, { borderRadius: radius }]} />
+      </View>
+      <View style={contentStyle}>{children}</View>
+    </>
+  );
+  const frame = [{ borderRadius: radius, backgroundColor: Dome.cardMid }, sh.card, style];
+  if (onPress) {
+    return (
+      <TouchableOpacity
+        style={frame}
+        onPress={onPress}
+        activeOpacity={0.85}
+        disabled={disabled}
+        accessibilityRole={accessibilityRole || 'button'}
+        accessibilityLabel={accessibilityLabel}
+      >
+        {body}
+      </TouchableOpacity>
+    );
+  }
+  return <View style={frame} accessibilityLabel={accessibilityLabel}>{body}</View>;
+}
+
+// ─── Buttons ──────────────────────────────────────────────────────────────────
+export function Badge({ count, style }) {
+  if (!count) return null;
+  return (
+    <View style={[k.badge, style]}>
+      <Text style={k.badgeTxt} allowFontScaling={false}>{count > 9 ? '9+' : count}</Text>
+    </View>
+  );
+}
+
+export function GlassIconButton({ icon, iconNode, size = 44, iconSize = 20, onPress, badge = 0, label, style, disabled }) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.75}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={[{ width: size, height: size }, disabled && { opacity: 0.4 }, style]}
+    >
+      <Glass radius={size / 2} style={[k.center, { width: size, height: size }]}>
+        {iconNode || <Ionicons name={icon} size={iconSize} color={Dome.fg1} />}
+      </Glass>
+      <Badge count={badge} style={k.badgePos} />
+    </TouchableOpacity>
+  );
+}
+
+export function BackPill({ label = 'Back', onPress, style }) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.75}
+      accessibilityRole="button"
+      accessibilityLabel={`Back to ${label}`}
+      hitSlop={{ top: 4, bottom: 4 }}
+      style={[{ alignSelf: 'flex-start' }, style]}
+    >
+      <Glass style={k.back}>
+        <Ionicons name="chevron-back" size={18} color={Dome.fg1} />
+        <Text style={k.backTxt} numberOfLines={1}>{label}</Text>
+      </Glass>
+    </TouchableOpacity>
+  );
+}
+
+export function GoldButton({ label, icon, onPress, disabled, style, height = 48, full = false, textStyle, accessibilityLabel }) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      disabled={disabled}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || label}
+      style={[{ height, borderRadius: height / 2 }, full && { alignSelf: 'stretch' }, sh.gold, disabled && { opacity: 0.45 }, style]}
+    >
+      <LinearGradient
+        colors={[Dome.goldTop, Dome.gold]}
+        style={[k.btn, { height, borderRadius: height / 2 }, full && { justifyContent: 'center' }]}
+      >
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: height / 2, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.5)' }]} />
+        {typeof icon === 'string' ? <Ionicons name={icon} size={16} color={Dome.onGold} /> : icon || null}
+        <Text style={[k.goldTxt, textStyle]} numberOfLines={1}>{label}</Text>
+      </LinearGradient>
+    </TouchableOpacity>
+  );
+}
+
+export function GhostButton({ label, icon, onPress, disabled, style, height = 48, full = false, textStyle, accessibilityLabel }) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      disabled={disabled}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || label}
+      style={[k.btn, k.ghost, { height, borderRadius: height / 2 }, full && { alignSelf: 'stretch', justifyContent: 'center' }, disabled && { opacity: 0.45 }, style]}
+    >
+      {typeof icon === 'string' ? <Ionicons name={icon} size={16} color={Dome.fg1} /> : icon || null}
+      <Text style={[k.ghostTxt, textStyle]} numberOfLines={1}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+// ─── Segmented tabs ───────────────────────────────────────────────────────────
+// options: [{ key, label, badge? }]
+export function Segmented({ options, value, onChange, style, height = 48 }) {
+  const inner = height - 10;
+  return (
+    <Glass radius={height / 2} style={[k.seg, { height }, style]} accessibilityRole="tablist">
+      {options.map((o) => {
+        const on = o.key === value;
+        return (
+          <TouchableOpacity
+            key={o.key}
+            onPress={() => onChange?.(o.key)}
+            activeOpacity={0.75}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            style={[k.segItem, { height: inner, borderRadius: inner / 2 }, on && k.segOn]}
+          >
+            <Text style={[k.segTxt, on && k.segTxtOn]} numberOfLines={1}>{o.label}</Text>
+            {o.badge ? <Text style={[k.segBadge, on && { color: '#000' }]}>{o.badge}</Text> : null}
+          </TouchableOpacity>
+        );
+      })}
+    </Glass>
+  );
+}
+
+// ─── Section head ─────────────────────────────────────────────────────────────
+export function SectionHead({ title, link, onLink, count, style }) {
+  return (
+    <View style={[k.section, style]}>
+      <Text style={DomeText.h2} numberOfLines={1}>{title}</Text>
+      {link ? (
+        <TouchableOpacity onPress={onLink} activeOpacity={0.6} hitSlop={{ top: 12, bottom: 12, left: 12, right: 8 }} accessibilityRole="button">
+          <Text style={DomeText.link}>{link}</Text>
+        </TouchableOpacity>
+      ) : count != null ? (
+        <Text style={DomeText.meta}>{count}</Text>
+      ) : null}
+    </View>
+  );
+}
+
+// ─── Avatar ───────────────────────────────────────────────────────────────────
+export function Initials({ name, initials, size = 28, gold = false, style }) {
+  const txt = initials || (name || '').split(' ').filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '·';
+  if (gold) {
+    return (
+      <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={[k.center, { width: size, height: size, borderRadius: size / 2 }, style]}>
+        <Text style={[k.initials, { fontSize: size * 0.41, color: Dome.onGold }]}>{txt}</Text>
+      </LinearGradient>
+    );
+  }
+  return (
+    <View style={[k.center, k.initialsBox, { width: size, height: size, borderRadius: size / 2 }, style]}>
+      <Text style={[k.initials, { fontSize: size * 0.41 }]}>{txt}</Text>
+    </View>
+  );
+}
+
+// ─── Styles ───────────────────────────────────────────────────────────────────
+const sh = StyleSheet.create({
+  glass: { shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 10, shadowOffset: { width: 0, height: 8 }, elevation: 4 },
+  card: { shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 17, shadowOffset: { width: 0, height: 14 }, elevation: 8 },
+  gold: { shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 1, shadowOffset: { width: 0, height: 1 } },
+});
+
+const k = StyleSheet.create({
+  center: { alignItems: 'center', justifyContent: 'center' },
+  rim: { borderWidth: 1, borderColor: Dome.border, borderTopColor: Dome.borderTop },
+  badge: { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  badgeTxt: { fontFamily: Fonts.semiBold, fontSize: 11, color: '#000000' },
+  badgePos: { position: 'absolute', top: -3, right: -3 },
+  back: { height: 44, paddingLeft: 10, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  backTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
+  btn: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingLeft: 19, paddingRight: 24 },
+  goldTxt: { fontFamily: Fonts.semiBold, fontSize: 16, letterSpacing: 0.1, color: Dome.onGold },
+  ghost: { backgroundColor: Dome.ghostFill, borderWidth: 1, borderColor: Dome.ghostBorder },
+  ghostTxt: { fontFamily: Fonts.medium, fontSize: 16, letterSpacing: 0.1, color: Dome.fg1 },
+  seg: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 5, gap: 2 },
+  segItem: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 10 },
+  segOn: { backgroundColor: '#FFFFFF' },
+  segTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  segTxtOn: { fontFamily: Fonts.semiBold, color: '#000000' },
+  segBadge: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2 },
+  section: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Dome.textSide, paddingTop: 24, paddingBottom: 10, gap: 12 },
+  initialsBox: { backgroundColor: Dome.avatar, borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' },
+  initials: { fontFamily: Fonts.medium, color: '#FFFFFF' },
+});
