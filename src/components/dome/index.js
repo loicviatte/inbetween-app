@@ -17,7 +17,7 @@ import { View, Text, TouchableOpacity, StyleSheet, useWindowDimensions } from 'r
 import Svg, { Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Dome, DomeText } from '../../theme/dome';
 import { Fonts } from '../../theme';
 
@@ -52,12 +52,22 @@ export function DomeBackground({ style, height }) {
   );
 }
 
-// The frame of a redesigned screen: the ground, then the safe area.
+// Where content starts under the status bar. The designs put the first row at
+// 58pt (a Dynamic Island iPhone); phones with a taller safe area keep theirs.
+export const DOME_TOP = 58;
+export function useDomeTop() {
+  const insets = useSafeAreaInsets();
+  return Math.max(insets.top, DOME_TOP);
+}
+
+// The frame of a redesigned screen: the ground, then content from useDomeTop().
 export function DomeScreen({ children, edges = ['top', 'left', 'right'], style }) {
+  const top = useDomeTop();
+  const rest = edges.filter((e) => e !== 'top');
   return (
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
       <DomeBackground />
-      <SafeAreaView style={[{ flex: 1 }, style]} edges={edges}>
+      <SafeAreaView style={[{ flex: 1 }, edges.includes('top') && { paddingTop: top }, style]} edges={rest}>
         {children}
       </SafeAreaView>
     </View>

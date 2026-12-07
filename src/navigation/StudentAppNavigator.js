@@ -1,8 +1,8 @@
 // Student navigator extracted from App.js so the coach + trainer modules
 // stay off the cold-start critical path for student users.
 
-import React from 'react';
-import { View } from 'react-native';
+import React, { useEffect } from 'react';
+import { View, Linking } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -17,7 +17,39 @@ import { useAgeLock } from '../components/AgeCheckGate';
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 
-function MainTabs() {
+const TAB_ROUTES = ['PROFILE', 'TRAIN', 'LOG'];
+
+// Dev builds only: inbetween://dev/<Route>?p=<json params> opens any student
+// screen, so a screen can be checked against its design without tapping there.
+function useDevJump(navigation) {
+  useEffect(() => {
+    if (!__DEV__) return undefined;
+    const go = (url) => {
+      const m = /^inbetween:\/\/dev\/([A-Za-z]+)(?:\?p=(.*))?$/.exec(url || '');
+      if (!m) return;
+      let params;
+      try { params = m[2] ? JSON.parse(decodeURIComponent(m[2])) : undefined; } catch { params = undefined; }
+      if (TAB_ROUTES.includes(m[1])) navigation.navigate('MainTabs', { screen: m[1], params });
+      else navigation.navigate(m[1], params);
+    };
+    Linking.getInitialURL().then(go).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => go(url));
+    return () => sub.remove();
+  }, [navigation]);
+
+  // Review simulators: src/dev/jump-<n>.json (see src/dev/devJump.js).
+  const jump = __DEV__ ? require('../dev/devJump').currentJump() : null;
+  const key = jump ? JSON.stringify(jump) : '';
+  useEffect(() => {
+    if (!jump?.route) return;
+    if (TAB_ROUTES.includes(jump.route)) navigation.navigate('MainTabs', { screen: jump.route, params: jump.params || undefined });
+    else navigation.navigate(jump.route, jump.params || undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+}
+
+function MainTabs({ navigation }) {
+  useDevJump(navigation);
   return (
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
       <Tab.Navigator
