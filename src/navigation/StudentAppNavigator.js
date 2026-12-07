@@ -3,6 +3,7 @@
 
 import React from 'react';
 import { View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import HomeScreen from '../screens/HomeScreen';
@@ -47,6 +48,8 @@ export default function StudentAppNavigator() {
   }
   return (
     <ProfileProvider>
+      {/* The Dome redesign is dark: light status bar over it. */}
+      <StatusBar style="light" />
       <Stack.Navigator screenOptions={{ headerShown: false, detachInactiveScreens: false, contentStyle: { backgroundColor: Dome.bg } }}>
         <Stack.Screen name="MainTabs" component={MainTabs} />
         <Stack.Screen
