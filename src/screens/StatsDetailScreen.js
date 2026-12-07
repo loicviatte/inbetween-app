@@ -266,7 +266,7 @@ const FLOOR = 140;
 const CEIL = 23;
 function TrendChart({ trend, goal, peak, sel }) {
   const { width } = useWindowDimensions();
-  const w = width - Dome.side * 2 - 44;
+  const w = width - Dome.side * 2 - 46;   // card border 1 + padding 22, each side
   const n = trend.length;
   const x = (i) => (n <= 1 ? CW / 2 : 10 + (i * (CW - 20)) / (n - 1));
   const y = (m) => FLOOR - (Math.max(0, m) / peak) * (FLOOR - CEIL);
@@ -473,6 +473,7 @@ function build(kind, d, navigation, scrollRef, coupleId) {
         stats: [[String(weeklyGoal), 'min goal'], [String(streakWeeks), streakWeeks === 1 ? 'week in a row' : 'weeks in a row']],
         noMeter: true,
         heroBottom: 6,
+        hideSay: true,
         percent: Math.round((weeksAtGoal / Math.max(1, trendWeeks)) * 100),
         note: `Goal ${weeklyGoal} min a week · ${totalMinutes} min trained`,
         about: {
@@ -684,10 +685,16 @@ export default function StatsDetailScreen({ route, navigation }) {
       </View>
 
       <ScrollView ref={scrollRef} contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
-        <View style={[s.hero, v.heroBottom ? { paddingBottom: v.heroBottom } : null]}>
+        {/* As drawn, the note (and Trend's sentence) live in the hero's spoken
+            label rather than on screen: the screen opens on the number. */}
+        <View
+          style={[s.hero, v.heroBottom ? { paddingBottom: v.heroBottom } : null]}
+          accessible
+          accessibilityLabel={[`${v.n}${v.unit ? ` ${v.unit}` : ''} ${v.word}`, ...(v.stats || []).map(([a, b]) => `${a} ${b}`), v.hideSay ? v.say : null, v.note].filter(Boolean).join('. ')}
+        >
           <View style={s.heroLeft}>
             <View style={s.lede}>
-              <Text style={s.heroNum} allowFontScaling={false}>{v.n}</Text>
+              <Text style={s.heroNum} allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{v.n}</Text>
               {!!v.unit && <Text style={s.heroUnit}>{v.unit}</Text>}
             </View>
             <Text style={s.heroWord}>{v.word}</Text>
@@ -707,8 +714,7 @@ export default function StatsDetailScreen({ route, navigation }) {
           )}
         </View>
         {!v.plain && !v.noMeter && <Meter percent={v.percent} />}
-        {!!v.say && <Text style={s.say}>{v.say}</Text>}
-        {!!v.note && <Text style={[s.heroNote, !v.say && s.heroNoteAlone]}>{v.note}</Text>}
+        {!!v.say && !v.hideSay && <Text style={s.say}>{v.say}</Text>}
         {v.body}
         {v.about ? <About q={v.about.q} paras={v.about.paras} /> : null}
       </ScrollView>
@@ -727,19 +733,18 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16,
     paddingTop: 30, paddingLeft: Dome.textSide, paddingRight: 24,
   },
-  heroLeft: { flexShrink: 1 },
+  heroLeft: { flexShrink: 1, minWidth: 0 },
   lede: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-  heroNum: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 76, letterSpacing: -4, color: Dome.fg1 },
+  // Michroma's ascender clips in a 76pt line: draw it in 112 and give 36 back.
+  heroNum: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 112, marginTop: -16, marginBottom: -20, flexShrink: 1, letterSpacing: -4, color: Dome.fg1 },
   heroUnit: { fontFamily: Fonts.regular, fontSize: 22, color: Dome.link },
   heroWord: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2, marginTop: 4, marginLeft: 5 },
-  heroSide: { gap: 10, paddingBottom: 2 },
+  heroSide: { gap: 10, marginBottom: -1 }, // 2pt in the markup; RN sets Outfit's baseline 3pt higher in a 30pt line
   heroSideRule: { height: 1, backgroundColor: 'rgba(255,255,255,0.16)' },
   heroStat: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'flex-end', gap: 8 },
   heroStatNum: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: Dome.fg1 },
   heroStatLab: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
   say: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1, marginTop: 16, marginHorizontal: Dome.textSide },
-  heroNote: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 6, marginHorizontal: Dome.textSide },
-  heroNoteAlone: { marginTop: 12 },
 
   meter: { height: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden', marginTop: 22, marginHorizontal: Dome.textSide },
   meterFill: { height: '100%', borderRadius: 1 },
@@ -752,14 +757,15 @@ const s = StyleSheet.create({
   h2: { flex: 1, fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1 },
   side: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
   card: { marginHorizontal: Dome.side },
-  list: { paddingVertical: 4 },
+  // The design's 1px border sits inside each card box; ours is an overlay, so +1.
+  list: { paddingVertical: 5 },
   sep: { height: 1, marginLeft: 22, backgroundColor: Dome.hairline },
   go: {
     width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.10)',
     alignItems: 'center', justifyContent: 'center', flexShrink: 0,
   },
   chartCard: { marginTop: 26 },
-  chartIn: { paddingTop: 22, paddingHorizontal: 22, paddingBottom: 14 },
+  chartIn: { paddingTop: 23, paddingHorizontal: 23, paddingBottom: 15 },
 
   read: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, paddingHorizontal: 22, paddingTop: 14, paddingBottom: 14 },
   readB: { fontFamily: Fonts.medium, color: Dome.fg1 },
@@ -812,7 +818,7 @@ const s = StyleSheet.create({
   dvNum: { fontFamily: Fonts.medium, color: Dome.fg1 },
 
   // ── one week, day by day ──
-  weekIn: { paddingTop: 18, paddingHorizontal: 14, paddingBottom: 16 },
+  weekIn: { paddingTop: 19, paddingHorizontal: 15, paddingBottom: 17 },
   days: { flexDirection: 'row' },
   day: { flex: 1, alignItems: 'center', gap: 6 },
   dayMin: { height: 18, fontFamily: Fonts.medium, fontSize: 15, lineHeight: 18, color: Dome.fg1 },
@@ -848,7 +854,7 @@ const s = StyleSheet.create({
   youTxt: { fontFamily: Fonts.semiBold, fontSize: 12.5, color: '#000000' },
 
   // ── streak ──
-  streakIn: { paddingTop: 24, paddingHorizontal: 22, paddingBottom: 18 },
+  streakIn: { paddingTop: 25, paddingHorizontal: 23, paddingBottom: 19 },
   grid: { flexDirection: 'row', gap: 6 },
   cellCol: { flex: 1, alignItems: 'center', gap: 8 },
   cell: { alignSelf: 'stretch', height: 3, borderRadius: 2 },

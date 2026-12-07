@@ -576,13 +576,14 @@ const s = StyleSheet.create({
   emptySub: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: Dome.fg2, marginTop: 8, textAlign: 'center' },
 
   // ── readiness ──
-  readyIn: { paddingVertical: 5 },
+  // +1 everywhere: the design's 1px card border sits inside the box.
+  readyIn: { paddingVertical: 6 },
   rowLine: { height: 1, marginHorizontal: 20, backgroundColor: Dome.hairline },
   frow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingLeft: 20, paddingRight: 14, minHeight: 44 },
   fText: { flex: 1, minWidth: 0 },
   fName: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
   fProg: { alignItems: 'flex-end', gap: 7 },
-  fCount: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 20.6, color: Dome.fg1 },
+  fCount: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
   fSegs: { flexDirection: 'row', gap: 3, width: 54 },
   fSeg: { flex: 1, height: 6, borderRadius: 3, backgroundColor: Dome.muted },
   fSegOn: { backgroundColor: Dome.fg1 },
@@ -592,22 +593,22 @@ const s = StyleSheet.create({
   // ── momentum · streak ──
   duo: { flexDirection: 'row', gap: 10, paddingHorizontal: Dome.side, paddingTop: 14 },
   duoCard: { flex: 1, height: 152 },
-  duoIn: { flex: 1, paddingTop: 14, paddingRight: 14, paddingBottom: 16, paddingLeft: 20 },
+  duoIn: { flex: 1, paddingTop: 15, paddingRight: 15, paddingBottom: 17, paddingLeft: 21 }, // +1: the design's border is inside the box
   tHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   tLabel: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
-  tVal: { marginTop: 2, fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  tVal: { marginTop: 3, fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
   tNum: { fontFamily: Fonts.medium, fontSize: 28, lineHeight: 32, color: Dome.fg1 },
-  tMeter: { marginTop: 8 },
+  tMeter: { marginTop: 7 },
   tFoot: { marginTop: 'auto' },
   tFootMain: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg1 },
   tFootSub: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
   tFootSubS: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
-  sq: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 },
+  sq: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 5 },
   sqCell: { width: 10, height: 10, borderRadius: 5, borderWidth: 1.5, borderColor: Dome.muted },
   sqOn: { backgroundColor: Dome.fg1, borderColor: Dome.fg1 },
 
   // ── where you train ──
-  whereIn: { paddingTop: 14, paddingRight: 14, paddingBottom: 14, paddingLeft: 20 },
+  whereIn: { paddingTop: 15, paddingRight: 15, paddingBottom: 15, paddingLeft: 21 },
   drow: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 30 },
   dn: { width: 92, fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
   dt: { flex: 1, height: 6, borderRadius: 3, backgroundColor: TRACK, overflow: 'hidden' },
@@ -618,7 +619,7 @@ const s = StyleSheet.create({
   whereRead: { flex: 1, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
 
   // ── lessons ──
-  lessonsIn: { paddingVertical: 4 },
+  lessonsIn: { paddingVertical: 5 },
   lrow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingLeft: 20, paddingRight: 16, minHeight: 52 },
   ll: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
   lr: { flex: 1, alignItems: 'flex-end' },

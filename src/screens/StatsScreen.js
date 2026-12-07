@@ -1583,9 +1583,7 @@ export default function StatsScreen({ navigation, route }) {
 
           {/* ── Per-tab scrollable content ── The cards dissolve as they slide
               under the header and behind the floating tab bar: a real alpha
-              mask, since the page behind is a gradient, not a flat colour. The
-              mask starts EDGE_FADE above its slot and the content starts
-              EDGE_FADE lower, so at rest nothing sits in the fade. */}
+              mask, since the page behind is a gradient, not a flat colour. */}
           {/* Pull to refresh draws the InBetween mark in the gap the pull opens,
               behind the content (iOS; Android keeps its native spinner). */}
           {pull.ios && canPull ? (
@@ -1596,7 +1594,7 @@ export default function StatsScreen({ navigation, route }) {
             </View>
           ) : null}
           <MaskedView
-            style={[styles.content, { marginTop: -EDGE_FADE }]}
+            style={styles.content}
             maskElement={
               <View style={{ flex: 1 }}>
                 <LinearGradient colors={['transparent', '#000']} style={{ height: EDGE_FADE }} />
@@ -1612,7 +1610,7 @@ export default function StatsScreen({ navigation, route }) {
           <ScrollView
             ref={contentScrollRef}
             style={styles.content}
-            contentContainerStyle={[styles.contentInner, { paddingTop: CONTENT_TOP + EDGE_FADE, paddingBottom: CONTENT_BOTTOM + tabBarSpace }]}
+            contentContainerStyle={[styles.contentInner, { paddingTop: CONTENT_TOP, paddingBottom: CONTENT_BOTTOM + tabBarSpace }]}
             showsVerticalScrollIndicator={false}
             overScrollMode="never"
             {...(canPull ? pull.scrollProps : null)}
@@ -1929,7 +1927,7 @@ export default function StatsScreen({ navigation, route }) {
                     return (
                       <>
                         <Text style={em.h1}>Weekly goal</Text>
-                        <Text style={em.lead}>Minutes of practice a week. Your dashboard compares this week against it.</Text>
+                        <Text style={em.lead}>The minutes you want to train each week.</Text>
                         <View style={em.stepper}>
                           <TouchableOpacity
                             onPress={() => less != null && setEditGoal(less)}
@@ -2192,9 +2190,9 @@ const styles = StyleSheet.create({
   addChildBtn: { marginHorizontal: Dome.side, marginTop: 12 },
   noChildText: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, paddingHorizontal: Dome.textSide, marginBottom: 2 },
 
-  // The content starts right under the bar (as in the designs); its top fade
-  // overlaps the bar's last EDGE_FADE points, so the bar sits above it for taps.
-  header: { zIndex: 2 },
+  // The content starts right under the bar, as in the designs. Every view opens
+  // with at least 18pt of padding, so at rest nothing sits in the top fade.
+  header: {},
   backRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: Dome.side, height: 44 },
   // Zero-height anchor under the header: the mark hangs in the pulled gap.
   pullLogoAnchor: { height: 0, zIndex: 0 },
@@ -2242,7 +2240,7 @@ const styles = StyleSheet.create({
 const lk = StyleSheet.create({
   group: { marginHorizontal: Dome.side },
   sec: { alignItems: 'baseline' },
-  groupIn: { paddingVertical: 4 },
+  groupIn: { paddingVertical: 5 }, // 4 + the design's in-box 1px border
   line: { height: 1, backgroundColor: Dome.hairline },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 13, paddingLeft: 20, paddingRight: 16, minHeight: 67 },
   name: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
