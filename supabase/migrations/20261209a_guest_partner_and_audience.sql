@@ -78,7 +78,12 @@ alter table public.focus_points
   add column if not exists audience_confidence numeric,
   add column if not exists needs_check boolean not null default false,
   add column if not exists student_flag text check (student_flag in ('unsure')),
-  add column if not exists student_flagged_at timestamptz;
+  add column if not exists student_flagged_at timestamptz,
+  -- The dancer's "?" can be undone from the toast: who moved it, when, and how
+  -- it was before (owner, status, deadline; the couple row it became, if any).
+  add column if not exists redirected_by uuid references public.users(id) on delete set null,
+  add column if not exists redirected_at timestamptz,
+  add column if not exists redirect_prev jsonb;
 alter table public.couple_focus_points
   add column if not exists audience_confidence numeric,
   add column if not exists needs_check boolean not null default false;
@@ -165,6 +170,9 @@ drop policy if exists guest_dancers_select on public.guest_dancers;
 create policy guest_dancers_select on public.guest_dancers
   for select to authenticated
   using (created_by = (select auth.uid()) or is_guest_coach(id)
+         or exists (select 1 from couples c
+                     where c.guest_id = guest_dancers.id
+                       and (select auth.uid()) in (c.user_a_id, c.user_b_id))
          or ((select auth.jwt()) ->> 'email') = admin_email());
 
 -- ─── 6. "You are paired" skips a guest (it has no inbox) ────────────────────
@@ -292,6 +300,7 @@ declare
   v_me uuid := auth.uid();
   f focus_points;
   c couples;
+  v_cfp uuid;
 begin
   select * into f from focus_points where id = p_focus for update;
   if not found or f.user_id is distinct from v_me then
@@ -301,6 +310,12 @@ begin
     from class_inputs ci join couples cp on cp.id = ci.couple_id
    where ci.id = coalesce(f.source_class_input_id, f.class_input_id) and ci.lesson_type = 'couple';
   if not found then raise exception 'only for couple lessons' using errcode = 'P0001'; end if;
+
+  update focus_points
+     set redirected_by = v_me, redirected_at = now(),
+         redirect_prev = jsonb_build_object('user_id', f.user_id, 'guest_id', f.guest_id, 'status', f.status,
+                                            'deadline', f.coach_review_deadline, 'choice', p_choice)
+   where id = f.id;
 
   if p_choice = 'partner' then
     update focus_points
@@ -312,8 +327,12 @@ begin
       normalized_name, subtitle, context, drill, dance, tier, category, status, first_timestamp, created_at)
     values (c.id, f.class_input_id, f.source_class_input_id, f.name, f.extracted_name,
       f.normalized_name, f.subtitle, f.context, f.drill, f.dance, f.tier, f.category,
-      case when f.status = 'pending_coach' then 'pending_coach' else 'active' end, f.first_timestamp, now());
-    update focus_points set is_deleted = true, status = 'past' where id = f.id;
+      case when f.status = 'pending_coach' then 'pending_coach' else 'active' end, f.first_timestamp, now())
+    returning id into v_cfp;
+    update focus_points
+       set is_deleted = true, status = 'past',
+           redirect_prev = redirect_prev || jsonb_build_object('couple_fp_id', v_cfp)
+     where id = f.id;
   elsif p_choice = 'unsure' then
     update focus_points
        set status = 'pending_coach', coach_review_deadline = null,
@@ -372,6 +391,103 @@ revoke all on function public.purge_ended_guest_couples() from public, anon, aut
 select cron.unschedule('purge-ended-guest-couples')
  where exists (select 1 from cron.job where jobname = 'purge-ended-guest-couples');
 select cron.schedule('purge-ended-guest-couples', '40 3 * * *', $$select public.purge_ended_guest_couples()$$);
+
+-- The toast's Undo: the dancer who used "?" takes the point back, within an
+-- hour and only if nobody acted on it since (the partner/coach/couple row
+-- still as the redirect left it).
+create or replace function public.student_undo_redirect(p_focus uuid)
+returns void
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_me uuid := auth.uid();
+  f focus_points;
+  prev jsonb;
+  v_cfp uuid;
+begin
+  select * into f from focus_points where id = p_focus for update;
+  if not found or f.redirected_by is distinct from v_me or f.redirect_prev is null then
+    raise exception 'nothing to undo' using errcode = 'P0001';
+  end if;
+  if f.redirected_at < now() - interval '1 hour' then
+    raise exception 'too late to undo' using errcode = 'P0001';
+  end if;
+  prev := f.redirect_prev;
+  v_cfp := nullif(prev ->> 'couple_fp_id', '')::uuid;
+  if v_cfp is not null then
+    if exists (select 1 from couple_practice_logs where couple_focus_point_id = v_cfp) then
+      raise exception 'already practised as a couple point' using errcode = 'P0001';
+    end if;
+    delete from couple_focus_points where id = v_cfp;
+  end if;
+  update focus_points
+     set user_id = (prev ->> 'user_id')::uuid,
+         guest_id = nullif(prev ->> 'guest_id', '')::uuid,
+         status = prev ->> 'status',
+         coach_review_deadline = nullif(prev ->> 'deadline', '')::timestamptz,
+         is_deleted = false,
+         student_flag = null, student_flagged_at = null,
+         needs_check = false,
+         redirected_by = null, redirected_at = null, redirect_prev = null
+   where id = f.id;
+end; $$;
+
+-- The coach creates a couple for one of their students with a guest partner
+-- (board DC-Couple-New). The couple takes the student's coaches; the student
+-- can then invite the guest from their app.
+create or replace function public.coach_create_guest_couple(p_student uuid, p_first_name text, p_role text)
+returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_me uuid := auth.uid();
+  s users;
+  v_code text;
+  v_guest uuid;
+  v_couple uuid;
+  v_alphabet text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+begin
+  if v_me is null then raise exception 'not signed in' using errcode = '42501'; end if;
+  if p_role not in ('leader', 'follower') then raise exception 'role must be leader or follower'; end if;
+  select * into s from users where id = p_student;
+  if not found or not (v_me in (s.latin_coach_id, s.ballroom_coach_id)
+       or exists (select 1 from coach_requests cr where cr.coach_id = v_me and cr.student_id = p_student and cr.status = 'accepted')) then
+    raise exception 'not your student' using errcode = '42501';
+  end if;
+  if exists (select 1 from couples c where c.unpaired_at is null and p_student in (c.user_a_id, c.user_b_id)) then
+    raise exception 'This student already has a partner.' using errcode = 'P0001';
+  end if;
+
+  loop
+    v_code := (select string_agg(substr(v_alphabet, 1 + floor(random() * length(v_alphabet))::int, 1), '')
+                 from generate_series(1, 6));
+    exit when not exists (select 1 from guest_dancers where invite_code = v_code)
+          and not exists (select 1 from users where invite_code = v_code);
+  end loop;
+
+  insert into guest_dancers (first_name, role, created_by, invite_code)
+  values (btrim(p_first_name), p_role, p_student, v_code)
+  returning id into v_guest;
+
+  insert into couples (user_a_id, user_b_id, guest_id, leader_user_id,
+                       does_latin, does_ballroom, latin_couple_coach_id, ballroom_couple_coach_id)
+  values (p_student, null, v_guest, case when p_role = 'leader' then null else p_student end,
+          coalesce(s.latin_coach_id, case when s.ballroom_coach_id is null then v_me end) is not null,
+          s.ballroom_coach_id is not null,
+          coalesce(s.latin_coach_id, case when s.ballroom_coach_id is null then v_me end),
+          s.ballroom_coach_id)
+  returning id into v_couple;
+
+  update users set couple_id = v_couple where id = p_student;
+  return jsonb_build_object('guest_id', v_guest, 'couple_id', v_couple, 'invite_code', v_code);
+end; $$;
+
+revoke all on function public.student_undo_redirect(uuid) from public, anon;
+revoke all on function public.coach_create_guest_couple(uuid, text, text) from public, anon;
+grant execute on function public.student_undo_redirect(uuid) to authenticated;
+grant execute on function public.coach_create_guest_couple(uuid, text, text) to authenticated;
 
 revoke all on function public.add_guest_partner(text, text) from public, anon;
 revoke all on function public.claim_guest_invite(text) from public, anon;
