@@ -327,31 +327,83 @@ function PauseGlyph({ size = 16, color = Dome.fg1 }) {
   );
 }
 
-function StopGlyph({ size = 14, color = Dome.link }) {
+
+// ─── Session controls (DF-Active, DF-Active-Hold, DX-Session-Paused) ─────────
+// Three round buttons, 34pt apart: Stop (60, glass — hold to end), Pause (84,
+// white) or Resume (84, gold), the assistant (60, glass). While Stop is held it
+// grows (×1.08), a white ring fills round it, "Keep holding to end" shows above
+// and the other two fade to 35%.
+const AnimatedSvgCircle = Animated.createAnimatedComponent(SvgCircle);
+const HOLD_R = 28;
+const HOLD_LEN = 2 * Math.PI * HOLD_R;
+
+function SessionControls({ paused, onPause, onResume, holdAnim, onHoldEnd, showAssistant, aiOpen, onAssistant }) {
+  const [holding, setHolding] = useState(false);
+  const dim = holding ? 0.35 : 1;
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <SvgRect x="6" y="6" width="12" height="12" rx="2.5" stroke={color} strokeWidth={2} />
-    </Svg>
+    <View style={styles.ctlWrap}>
+      <Text style={[styles.ctlHint, { opacity: holding ? 1 : 0 }]} accessibilityLiveRegion="polite">
+        Keep holding to end
+      </Text>
+      <View style={styles.ctlRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Hold to end the session"
+          accessibilityHint="Press and hold for two seconds"
+          onPressIn={() => {
+            setHolding(true);
+            Animated.timing(holdAnim, { toValue: 1, duration: 2000, useNativeDriver: false }).start(({ finished }) => {
+              if (finished) { setHolding(false); onHoldEnd(); holdAnim.setValue(0); }
+            });
+          }}
+          onPressOut={() => {
+            setHolding(false);
+            holdAnim.stopAnimation();
+            Animated.timing(holdAnim, { toValue: 0, duration: 200, useNativeDriver: false }).start();
+          }}
+          style={{ transform: [{ scale: holding ? 1.08 : 1 }] }}
+        >
+          <Glass radius={30} style={styles.ctlSide}>
+            <Svg width={60} height={60} viewBox="0 0 60 60" style={styles.ctlRing} pointerEvents="none">
+              <AnimatedSvgCircle
+                cx={30} cy={30} r={HOLD_R}
+                fill="none" stroke="#FFFFFF" strokeWidth={3} strokeLinecap="round"
+                strokeDasharray={[HOLD_LEN, HOLD_LEN]}
+                strokeDashoffset={holdAnim.interpolate({ inputRange: [0, 1], outputRange: [HOLD_LEN, 0] })}
+                transform="rotate(-90 30 30)"
+              />
+            </Svg>
+            <Svg width={20} height={20} viewBox="0 0 24 24">
+              <SvgRect x="5.5" y="5.5" width="13" height="13" rx="3" fill="#FFFFFF" />
+            </Svg>
+          </Glass>
+        </Pressable>
+
+        <View style={{ opacity: dim }}>
+          {paused ? (
+            <TouchableOpacity onPress={onResume} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Resume" style={styles.ctlMainShadowGold}>
+              <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={[styles.ctlMain, { paddingLeft: 3 }]}>
+                <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.ctlGoldRim]} />
+                <Svg width={30} height={30} viewBox="0 0 24 24">
+                  <SvgPath d="M8 5.2v13.6a1 1 0 0 0 1.5.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 8 5.2Z" fill={Dome.onGold} />
+                </Svg>
+              </LinearGradient>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity onPress={onPause} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Pause" style={[styles.ctlMain, styles.ctlMainWhite]}>
+              <PauseGlyph size={28} color="#000000" />
+            </TouchableOpacity>
+          )}
+        </View>
+
+        <View style={{ opacity: dim, width: 60, height: 60 }}>
+          {showAssistant ? <AssistantButton open={aiOpen} onPress={onAssistant} /> : null}
+        </View>
+      </View>
+    </View>
   );
 }
 
-// The dark pill of the running session (Pause): glass gradient, 60pt.
-function DarkPillButton({ label, icon, onPress, accessibilityLabel }) {
-  return (
-    <TouchableOpacity
-      onPress={onPress}
-      activeOpacity={0.85}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel || label}
-      style={styles.darkPill}
-    >
-      <Glass radius={30} style={styles.darkPillInner}>
-        {icon}
-        <Text style={styles.darkPillText}>{label}</Text>
-      </Glass>
-    </TouchableOpacity>
-  );
-}
 
 // The session timer drawn as a dome: a thin white arc with the gold
 // progress riding along it, the time in the middle.
@@ -1933,28 +1985,6 @@ I don't have that in your data, but you can send the question to your coach if y
     ? !!(focusPoint?.subtitle || focusPoint?.context || focusPoint?.coach_note)
     : !!focusPoint?.context;
 
-  const holdToEnd = (
-    <Pressable
-      style={styles.holdBtn}
-      accessibilityRole="button"
-      accessibilityLabel="Hold to end session"
-      accessibilityHint="Press and hold for two seconds"
-      onPressIn={() => {
-        Animated.timing(stopHoldAnim, { toValue: 1, duration: 2000, useNativeDriver: false }).start(({ finished }) => {
-          if (finished) { handleEndSession(); stopHoldAnim.setValue(0); }
-        });
-      }}
-      onPressOut={() => {
-        stopHoldAnim.stopAnimation();
-        Animated.timing(stopHoldAnim, { toValue: 0, duration: 200, useNativeDriver: false }).start();
-      }}
-    >
-      <Animated.View style={[styles.holdFill, { width: stopHoldAnim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]} />
-      <StopGlyph />
-      <Text style={styles.holdText}>Hold to end session</Text>
-    </Pressable>
-  );
-
   return (
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
     <DomeBackground />
@@ -1977,11 +2007,16 @@ I don't have that in your data, but you can send the question to your coach if y
               <Text style={styles.pausedCaption}>left of {duration} minutes</Text>
             )}
           </View>
-          <View style={styles.pausedActions}>
-            <GoldBar label="Resume" icon={<PlayIcon size={14} />} onPress={resumeSession} height={58} />
-            <GhostButton label="Restart session" onPress={() => setShowStopConfirm(true)} height={56} full style={[styles.ghostSoft, styles.ghostCentred]} />
-            {/* Not drawn in DX-Session-Paused: it takes the 44pt under the actions. */}
-            <View style={styles.pausedHold}>{holdToEnd}</View>
+          <View style={styles.pausedControls}>
+          <SessionControls
+            paused
+            onResume={resumeSession}
+            holdAnim={stopHoldAnim}
+            onHoldEnd={handleEndSession}
+            showAssistant={dataReady}
+            aiOpen={aiOpen}
+            onAssistant={toggleAiPanel}
+          />
           </View>
         </View>
       ) : (
@@ -2239,7 +2274,7 @@ I don't have that in your data, but you can send the question to your coach if y
         </KeyboardAvoidingView>
 
         {/* CTA — outside KAV, always pinned to the bottom */}
-        <View style={[styles.ctaWrap, { paddingBottom: sessionActive && !partnerView ? 28 : 36 }]}>
+        <View style={[styles.ctaWrap, { paddingBottom: sessionActive && !partnerView ? 34 : 36 }]}>
           {!sessionActive && !sessionDone && (
             <View style={styles.ctaRow}>
               <GoldBar
@@ -2254,10 +2289,14 @@ I don't have that in your data, but you can send the question to your coach if y
           )}
 
           {sessionActive && !sessionPaused && !partnerView && (
-            <View style={styles.ctaRow}>
-              <DarkPillButton label="Pause" icon={<PauseGlyph />} onPress={pauseSession} />
-              {dataReady && <AssistantButton open={aiOpen} onPress={toggleAiPanel} />}
-            </View>
+            <SessionControls
+              onPause={pauseSession}
+              holdAnim={stopHoldAnim}
+              onHoldEnd={handleEndSession}
+              showAssistant={dataReady}
+              aiOpen={aiOpen}
+              onAssistant={toggleAiPanel}
+            />
           )}
 
           {(partnerView || sessionDone) && dataReady && (
@@ -2266,7 +2305,6 @@ I don't have that in your data, but you can send the question to your coach if y
             </View>
           )}
 
-          {sessionActive && !partnerView && holdToEnd}
         </View>
       </View>
       )}
@@ -2567,6 +2605,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: Dome.link,
   },
+  pausedControls: { position: 'absolute', left: Dome.side, right: Dome.side, bottom: 34 },
   pausedActions: {
     paddingHorizontal: Dome.side,
     paddingBottom: 0,
@@ -2577,6 +2616,17 @@ const styles = StyleSheet.create({
     height: 44,
     alignItems: 'center',
   },
+
+  // ── Session controls (Stop · Pause/Resume · assistant) ──
+  ctlWrap: { alignItems: 'center', gap: 12 },
+  ctlHint: { height: 20, fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: Dome.link },
+  ctlRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 34 },
+  ctlSide: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center', shadowOpacity: 0.55, shadowRadius: 17, shadowOffset: { width: 0, height: 14 } },
+  ctlRing: { position: 'absolute', left: -1, top: -1 },
+  ctlMain: { width: 84, height: 84, borderRadius: 42, alignItems: 'center', justifyContent: 'center' },
+  ctlMainWhite: { backgroundColor: '#FFFFFF', shadowColor: '#000', shadowOpacity: 0.55, shadowRadius: 17, shadowOffset: { width: 0, height: 14 } },
+  ctlMainShadowGold: { borderRadius: 42, shadowColor: '#000', shadowOpacity: 0.45, shadowRadius: 15, shadowOffset: { width: 0, height: 14 } },
+  ctlGoldRim: { borderRadius: 42, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.5)' },
 
   // ── Bottom actions ──
   ctaWrap: {

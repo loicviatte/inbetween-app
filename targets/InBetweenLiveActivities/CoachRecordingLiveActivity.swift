@@ -36,23 +36,28 @@ struct CoachRecordingLiveActivity: Widget {
       DynamicIsland {
         // Expanded (DC-Live-Expanded): one row — disc 46, name over the kind,
         // the time over "● REC" on the right.
+        // iOS keeps the leading zone narrow: the disc alone there, the name and
+        // kind in the centre zone, which runs up to the time.
         DynamicIslandExpandedRegion(.leading) {
-          HStack(spacing: 13) {
-            GlassDisc(state: context.state, size: 46, fontSize: 15.5)
-            VStack(alignment: .leading, spacing: 2) {
-              Text(coachTitle(context.state))
-                .font(Live.outfit(17.5, .medium))
-                .foregroundColor(.white)
-                .lineLimit(1)
-                .truncationMode(.tail)
-              Text(kindLabel(context.state))
-                .font(Live.outfit(13.5))
-                .foregroundColor(Live.fg2)
-                .lineLimit(1)
-            }
+          GlassDisc(state: context.state, size: 46, fontSize: 15.5)
+            .padding(.leading, 6)
+            .frame(maxHeight: .infinity, alignment: .center)
+        }
+        DynamicIslandExpandedRegion(.center) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(coachTitle(context.state))
+              .font(Live.outfit(17.5, .medium))
+              .foregroundColor(.white)
+              .lineLimit(1)
+              .minimumScaleFactor(0.85)
+              .truncationMode(.tail)
+            Text(kindLabel(context.state))
+              .font(Live.outfit(13.5))
+              .foregroundColor(Live.fg2)
+              .lineLimit(1)
           }
-          .padding(.leading, 6)
-          .frame(maxHeight: .infinity, alignment: .center)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+          .padding(.leading, 4)
         }
         DynamicIslandExpandedRegion(.trailing) {
           VStack(alignment: .trailing, spacing: 6) {

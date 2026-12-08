@@ -17,22 +17,28 @@ struct FocusPointLiveActivity: Widget {
       DynamicIsland {
         // Expanded (DF-Live-Expanded): disc 46 · name over "Focus session" ·
         // time + "left"; then the gold progress line.
+        // iOS keeps the leading zone narrow: the disc alone there, the focus
+        // point and its state in the centre zone, which runs up to the time.
         DynamicIslandExpandedRegion(.leading) {
-          HStack(spacing: 13) {
-            TargetDisc(size: 46, glyph: 21)
-            VStack(alignment: .leading, spacing: 2) {
-              Text(context.state.focusPointName)
-                .font(Live.outfit(17.5, .medium))
-                .foregroundColor(.white)
-                .lineLimit(1)
-                .truncationMode(.tail)
-              Text(subtitle(context.state))
-                .font(Live.outfit(13.5))
-                .foregroundColor(Live.fg2)
-                .lineLimit(1)
-            }
+          TargetDisc(size: 46, glyph: 21)
+            .padding(.leading, 6)
+            .frame(maxHeight: .infinity, alignment: .center)
+        }
+        DynamicIslandExpandedRegion(.center) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(context.state.focusPointName)
+              .font(Live.outfit(17.5, .medium))
+              .foregroundColor(.white)
+              .lineLimit(1)
+              .minimumScaleFactor(0.85)
+              .truncationMode(.tail)
+            Text(subtitle(context.state))
+              .font(Live.outfit(13.5))
+              .foregroundColor(Live.fg2)
+              .lineLimit(1)
           }
-          .padding(.leading, 6)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+          .padding(.leading, 4)
         }
         DynamicIslandExpandedRegion(.trailing) {
           HStack(alignment: .firstTextBaseline, spacing: 6) {
