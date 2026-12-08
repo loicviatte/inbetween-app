@@ -36,7 +36,6 @@ import StudentAppNavigator from './src/navigation/StudentAppNavigator';
 import { isFirstScreenReady, onFirstScreenReady } from './src/utils/firstPaint';
 import InBetweenLoader from './src/components/InBetweenLoader';
 import RootErrorBoundary from './src/components/RootErrorBoundary';
-import { ADMIN_EMAIL } from './src/services/featureFlags';
 
 const navigationRef = createNavigationContainerRef();
 
@@ -82,10 +81,6 @@ function ColdStartOverlay({ done }) {
     </Animated.View>
   );
 }
-
-// The one account that sees the trainer screens — services/featureFlags holds
-// the address, shared with the admin dashboard and the RLS policies.
-const TRAINER_EMAIL = ADMIN_EMAIL;
 
 const AppTheme = {
   ...DefaultTheme,
@@ -398,9 +393,6 @@ export default function App() {
   let activeNavigator;
   if (!session || onboardingHeld) {
     activeNavigator = <AuthNavigator />;
-  } else if (userEmail === TRAINER_EMAIL) {
-    const TrainerNavigator = require('./src/navigation/TrainerNavigator').default;
-    activeNavigator = <TrainerNavigator />;
   } else if (userRole === 'coach') {
     const CoachAppNavigator = require('./src/navigation/CoachAppNavigator').default;
     activeNavigator = <CoachAppNavigator navigationRef={navigationRef} />;
@@ -440,7 +432,7 @@ export default function App() {
             trainer navigator likewise has no screen that calls
             markFirstScreenReady(), so gate it on minElapsed instead of firstReady
             — otherwise the overlay blocks all taps until the 6s hang-guard. */}
-        <ColdStartOverlay done={(firstReady && minElapsed) || !session || (userEmail === TRAINER_EMAIL && minElapsed)} />
+        <ColdStartOverlay done={(firstReady && minElapsed) || !session} />
       </View>
       </RootErrorBoundary>
     </SafeAreaProvider>

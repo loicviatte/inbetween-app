@@ -119,6 +119,9 @@ export default function StudentAppNavigator() {
           getComponent={() => require('../screens/ChildQuestionsScreen').default}
           options={{ animation: 'slide_from_right' }}
         />
+        {__DEV__ ? (
+          <Stack.Screen name="DevGallery" getComponent={() => require('../dev/DevGallery').default} />
+        ) : null}
         <Stack.Screen
           name="MergeDecision"
           getComponent={() => require('../screens/MergeDecisionScreen').default}
@@ -127,21 +130,6 @@ export default function StudentAppNavigator() {
         <Stack.Screen
           name="AllFocusPoints"
           getComponent={() => require('../screens/AllFocusPointsScreen').default}
-          options={{ animation: 'slide_from_right' }}
-        />
-        <Stack.Screen
-          name="TrainerReview"
-          getComponent={() => require('../screens/TrainerReviewScreen').default}
-          options={{ animation: 'slide_from_right' }}
-        />
-        <Stack.Screen
-          name="TrainerStudents"
-          getComponent={() => require('../screens/TrainerStudentsScreen').default}
-          options={{ animation: 'slide_from_right' }}
-        />
-        <Stack.Screen
-          name="TrainerFocusHistory"
-          getComponent={() => require('../screens/TrainerFocusHistoryScreen').default}
           options={{ animation: 'slide_from_right' }}
         />
         <Stack.Screen

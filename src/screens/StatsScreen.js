@@ -35,7 +35,6 @@ import ProfileDashboard from '../components/ProfileDashboard';
 import ChildPhoneCard from '../components/ChildPhoneCard';
 import { logOutWithChecks } from '../services/logout';
 import { HEALTH_CONSENT, healthConsentState, giveHealthConsent, withdrawHealthConsent } from '../services/healthConsent';
-import { isAdminEmail } from '../services/featureFlags';
 import ProfileSkeleton from '../components/ProfileSkeleton';
 import StudioPicker from '../components/StudioPicker';
 import { useFocusEffect } from '@react-navigation/native';
@@ -946,8 +945,6 @@ export default function StatsScreen({ navigation, route }) {
   const [coachCode, setCoachCode] = useState('');
   const [coachLinking, setCoachLinking] = useState(false);
   const [coachLinkError, setCoachLinkError] = useState('');
-  const [pendingReviews, setPendingReviews] = useState(0);
-  const [isTrainer, setIsTrainer] = useState(false);
   const [latinCoach, setLatinCoach] = useState(null);
   const [ballroomCoach, setBallroomCoach] = useState(null);
   const [latinCode, setLatinCode] = useState('');
@@ -1004,22 +1001,6 @@ export default function StatsScreen({ navigation, route }) {
     const incomingReq = ok ? (b.incomingRequest ?? null) : undefined;
     const outgoingReq = ok ? (b.outgoingRequest ?? null) : undefined;
     const myCode = b.inviteCode ?? '';
-
-    // Trainer-only: count pending reviews
-    const trainerEmail = session?.user?.email;
-    if (isAdminEmail(trainerEmail)) {
-      setIsTrainer(true);
-      try {
-        const { count: pendingCount } = await supabase
-          .from('ai_training_candidates')
-          .select('id', { count: 'exact' })
-          .eq('reviewed', false);
-        setPendingReviews(pendingCount ?? 0);
-      } catch {}
-    } else {
-      setIsTrainer(false);
-      setPendingReviews(0);
-    }
 
     // A cold/slow backend can return null on the very first load (before any
     // cache exists) → the hero would show "Your Name". Retry getUser once
@@ -1844,26 +1825,6 @@ export default function StatsScreen({ navigation, route }) {
                   )}
                 </Group>
 
-                {isTrainer && pendingReviews > 0 && (
-                  <GhostButton
-                    label={`${pendingReviews} focus point${pendingReviews === 1 ? '' : 's'} to review`}
-                    icon="sparkles-outline"
-                    full
-                    onPress={() => navigation.navigate('TrainerReview')}
-                    style={styles.trainerBtn}
-                  />
-                )}
-
-                {isTrainer && (
-                  <GhostButton
-                    label="Students & scores"
-                    icon="stats-chart-outline"
-                    full
-                    onPress={() => navigation.navigate('TrainerStudents')}
-                    style={styles.trainerBtn}
-                  />
-                )}
-
                 <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.7} accessibilityRole="button">
                   <Text style={styles.logoutText}>Log out</Text>
                 </TouchableOpacity>
@@ -2229,9 +2190,6 @@ const styles = StyleSheet.create({
     borderColor: '#FF6B5E',
   },
   logoutText: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
-
-  // ── Trainer-only ──
-  trainerBtn: { marginHorizontal: Dome.side, marginTop: 12 },
 });
 
 // ─── Links rows + cards ───────────────────────────────────────────────────────
