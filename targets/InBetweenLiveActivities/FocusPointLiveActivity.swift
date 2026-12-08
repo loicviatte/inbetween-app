@@ -2,184 +2,247 @@ import ActivityKit
 import WidgetKit
 import SwiftUI
 
+// The dancer's focus session, in the Dome redesign (artboards DF-Live-Compact,
+// DF-Live-Expanded, DF-Live-Lock): a gold progress ring, the focus point in a
+// glass disc with a target glyph, the time left in Michroma, a thin gold bar.
+
 @available(iOS 16.2, *)
 struct FocusPointLiveActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: FocusPointAttributes.self) { context in
       FocusLockScreenView(state: context.state)
-        .activityBackgroundTint(Color.white)
-        .activitySystemActionForegroundColor(InBetweenTheme.ink)
+        .activityBackgroundTint(Live.ground)
+        .activitySystemActionForegroundColor(.white)
     } dynamicIsland: { context in
       DynamicIsland {
+        // Expanded (DF-Live-Expanded): disc 46 · name over "Focus session" ·
+        // time + "left"; then the gold progress line.
         DynamicIslandExpandedRegion(.leading) {
-          HStack(spacing: 10) {
-            ZStack {
-              Circle().fill(InBetweenTheme.orange)
-              Image(systemName: "scope")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(InBetweenTheme.ink)
-            }
-            .frame(width: 32, height: 32)
+          HStack(spacing: 13) {
+            TargetDisc(size: 46, glyph: 21)
             VStack(alignment: .leading, spacing: 2) {
               Text(context.state.focusPointName)
-                .font(.system(size: 14, weight: .semibold))
+                .font(Live.outfit(17.5, .medium))
                 .foregroundColor(.white)
                 .lineLimit(1)
-              Text("Focus point")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(.white.opacity(0.55))
+                .truncationMode(.tail)
+              Text(subtitle(context.state))
+                .font(Live.outfit(13.5))
+                .foregroundColor(Live.fg2)
+                .lineLimit(1)
             }
           }
+          .padding(.leading, 6)
         }
         DynamicIslandExpandedRegion(.trailing) {
-          VStack(alignment: .trailing, spacing: 2) {
-            timerText(context.state, size: 19)
+          HStack(alignment: .firstTextBaseline, spacing: 6) {
+            timerText(context.state)
+              .font(Live.michroma(21))
+              .monospacedDigit()
               .foregroundColor(.white)
               .lineLimit(1)
               .minimumScaleFactor(0.7)
-              .frame(minWidth: 64, alignment: .trailing)
-            Text(captionText(context.state))
-              .font(.system(size: 9.5, weight: .medium))
-              .tracking(0.8)
-              .foregroundColor(.white.opacity(0.50))
+              .frame(minWidth: 58, alignment: .trailing)
+            Text(caption(context.state))
+              .font(Live.outfit(13.5))
+              .foregroundColor(Live.fg2)
           }
+          .padding(.trailing, 12)
+          .frame(maxHeight: .infinity, alignment: .center)
         }
         DynamicIslandExpandedRegion(.bottom) {
-          HStack(spacing: 10) {
-            if let endsAt = context.state.endsAt {
-              ProgressView(timerInterval: context.state.startedAt...endsAt, countsDown: false)
-                .tint(InBetweenTheme.orange)
-                .labelsHidden()
-                .progressViewStyle(.linear)
-            } else {
-              HStack(spacing: 8) {
-                Image(systemName: "infinity")
-                  .font(.system(size: 11, weight: .semibold))
-                  .foregroundColor(InBetweenTheme.orange)
-                Text("Open session")
-                  .font(.system(size: 12, weight: .medium))
-                  .foregroundColor(.white.opacity(0.62))
-                Spacer()
-              }
-            }
-          }
-          .padding(.top, 6)
+          ProgressLine(state: context.state)
+            .padding(.horizontal, 10)
+            .padding(.top, 4)
         }
       } compactLeading: {
-        Image(systemName: "scope")
-          .font(.system(size: 14, weight: .semibold))
-          .foregroundColor(InBetweenTheme.orange)
+        // Compact (DF-Live-Compact): the gold ring of the session done | time.
+        ProgressRing(state: context.state, size: 22)
+          .padding(.leading, 1)
       } compactTrailing: {
-        timerText(context.state, size: 13)
+        timerText(context.state)
+          .font(Live.outfit(15, .medium))
+          .monospacedDigit()
           .foregroundColor(.white)
-          .frame(maxWidth: 54)
-          .padding(.leading, 14)
-          .padding(.trailing, 2)
+          .multilineTextAlignment(.trailing)
+          .lineLimit(1)
+          .minimumScaleFactor(0.8)
+          .frame(maxWidth: 52, alignment: .trailing)
       } minimal: {
-        Image(systemName: "scope")
-          .font(.system(size: 14, weight: .semibold))
-          .foregroundColor(InBetweenTheme.orange)
+        ProgressRing(state: context.state, size: 20)
       }
-      .keylineTint(InBetweenTheme.orange)
+      .keylineTint(Live.gold)
     }
   }
 }
 
+extension Live {
+  static let gold = Color(hex: 0xF0C24A)
+  static let goldDeep = Color(hex: 0xE8B530)
+  static let goldSoft = Color(hex: 0xF9DF9B)
+}
+
+private func subtitle(_ s: FocusPointAttributes.ContentState) -> String {
+  if s.isPaused { return "Paused" }
+  if s.targetReached { return "Target reached" }
+  return "Focus session"
+}
+
+// A timed session counts down ("3:42 left"); an open one counts up.
+private func caption(_ s: FocusPointAttributes.ContentState) -> String {
+  s.endsAt == nil ? "in" : "left"
+}
+
 @available(iOS 16.2, *)
 @ViewBuilder
-private func timerText(_ s: FocusPointAttributes.ContentState, size: CGFloat) -> some View {
-  if let endsAt = s.endsAt {
+private func timerText(_ s: FocusPointAttributes.ContentState) -> some View {
+  if let endsAt = s.endsAt, !s.targetReached {
     Text(timerInterval: s.startedAt...endsAt, countsDown: true)
-      .font(.system(size: size, weight: .semibold).monospacedDigit())
       .multilineTextAlignment(.trailing)
   } else {
     Text(s.startedAt, style: .timer)
-      .font(.system(size: size, weight: .semibold).monospacedDigit())
       .multilineTextAlignment(.trailing)
   }
 }
 
-private func captionText(_ s: FocusPointAttributes.ContentState) -> String {
-  s.endsAt == nil ? "ELAPSED" : "REMAINING"
+// The target glyph in a dark glass disc.
+@available(iOS 16.2, *)
+private struct TargetDisc: View {
+  let size: CGFloat
+  let glyph: CGFloat
+  var body: some View {
+    ZStack {
+      Circle().fill(
+        LinearGradient(colors: [Live.glassTop, Live.glassBottom],
+                       startPoint: UnitPoint(x: 0.37, y: 0), endPoint: UnitPoint(x: 0.63, y: 1))
+      )
+      Circle().strokeBorder(Color.white.opacity(0.13), lineWidth: 1)
+      TargetGlyph()
+        .stroke(Color.white, style: StrokeStyle(lineWidth: 2 * glyph / 24, lineCap: .round))
+        .frame(width: glyph, height: glyph)
+    }
+    .frame(width: size, height: size)
+  }
 }
 
-private func captionLetterSpacing(_ s: FocusPointAttributes.ContentState) -> CGFloat {
-  s.endsAt == nil ? 1.0 : 1.0
+// The artboard's target: a 7-radius circle with four ticks (24×24 box).
+private struct TargetGlyph: Shape {
+  func path(in rect: CGRect) -> Path {
+    let k = rect.width / 24
+    var p = Path()
+    p.addEllipse(in: CGRect(x: 5 * k, y: 5 * k, width: 14 * k, height: 14 * k))
+    for (a, b) in [((12.0, 2.0), (12.0, 7.0)), ((12.0, 17.0), (12.0, 22.0)), ((2.0, 12.0), (7.0, 12.0)), ((17.0, 12.0), (22.0, 12.0))] {
+      p.move(to: CGPoint(x: a.0 * k, y: a.1 * k))
+      p.addLine(to: CGPoint(x: b.0 * k, y: b.1 * k))
+    }
+    return p.offsetBy(dx: rect.minX, dy: rect.minY)
+  }
 }
 
+// The session done as a gold ring (timed sessions); a still gold ring otherwise.
+@available(iOS 16.2, *)
+private struct ProgressRing: View {
+  let state: FocusPointAttributes.ContentState
+  let size: CGFloat
+  var body: some View {
+    Group {
+      if let endsAt = state.endsAt, !state.targetReached, !state.isPaused {
+        ProgressView(timerInterval: state.startedAt...endsAt, countsDown: false) {
+          EmptyView()
+        } currentValueLabel: {
+          EmptyView()
+        }
+        .progressViewStyle(.circular)
+        .tint(Live.gold)
+      } else {
+        Circle()
+          .stroke(state.isPaused ? Color.white.opacity(0.28) : Live.gold, lineWidth: 2.4)
+          .padding(2.5)
+      }
+    }
+    .frame(width: size, height: size)
+  }
+}
+
+// The thin gold line of the session done, on a faint track.
+@available(iOS 16.2, *)
+private struct ProgressLine: View {
+  let state: FocusPointAttributes.ContentState
+  var body: some View {
+    Group {
+      if let endsAt = state.endsAt, !state.targetReached {
+        ProgressView(timerInterval: state.startedAt...endsAt, countsDown: false) {
+          EmptyView()
+        } currentValueLabel: {
+          EmptyView()
+        }
+        .progressViewStyle(.linear)
+        .tint(Live.gold)
+      } else {
+        ZStack(alignment: .leading) {
+          Capsule().fill(Color.white.opacity(0.3)).frame(height: 1)
+          if state.targetReached {
+            Capsule()
+              .fill(LinearGradient(colors: [Live.goldDeep.opacity(0), Live.goldDeep, Live.goldSoft],
+                                   startPoint: .leading, endPoint: .trailing))
+              .frame(height: 3)
+          }
+        }
+        .frame(height: 5)
+      }
+    }
+  }
+}
+
+// Lock screen (DF-Live-Lock): the mark and "Focus session"; the disc, the focus
+// point and the time left in Michroma; the gold line.
 @available(iOS 16.2, *)
 struct FocusLockScreenView: View {
   let state: FocusPointAttributes.ContentState
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack {
+    ZStack {
+      DomeLockGround()
+      VStack(alignment: .leading, spacing: 14) {
         HStack(spacing: 8) {
-          Image("InBetweenLogo")
+          Image("InBetweenMark")
             .resizable()
             .aspectRatio(contentMode: .fit)
-            .frame(width: 18, height: 18)
-          Text("InBetween")
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundColor(InBetweenTheme.ink.opacity(0.55))
+            .frame(width: 22, height: 22)
+          Text(subtitle(state))
+            .font(Live.outfit(13.5))
+            .foregroundColor(Live.link)
+            .lineLimit(1)
+          Spacer()
         }
-        Spacer()
-        HStack(spacing: 7) {
-          Image(systemName: "scope")
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundColor(InBetweenTheme.orange)
-          Text("FOCUS")
-            .font(.system(size: 11, weight: .semibold))
-            .tracking(1.0)
-            .foregroundColor(InBetweenTheme.orange)
-        }
-      }
-
-      HStack(alignment: .center, spacing: 14) {
-        ZStack {
-          Circle().fill(InBetweenTheme.orange)
-          Image(systemName: "scope")
-            .font(.system(size: 22, weight: .semibold))
-            .foregroundColor(InBetweenTheme.ink)
-        }
-        .frame(width: 46, height: 46)
-        VStack(alignment: .leading, spacing: 3) {
+        HStack(alignment: .center, spacing: 14) {
+          TargetDisc(size: 52, glyph: 24)
           Text(state.focusPointName)
-            .font(.system(size: 18, weight: .semibold))
-            .foregroundColor(InBetweenTheme.ink)
+            .font(Live.outfit(21, .medium))
+            .foregroundColor(.white)
             .lineLimit(1)
             .truncationMode(.tail)
-          Text("Focus point")
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundColor(InBetweenTheme.ink.opacity(0.55))
-            .lineLimit(1)
-        }
-        Spacer()
-        VStack(alignment: .trailing, spacing: 2) {
-          timerText(state, size: 22)
-            .foregroundColor(InBetweenTheme.ink)
-            .lineLimit(1)
-            .multilineTextAlignment(.trailing)
-            .frame(minWidth: 76, alignment: .trailing)
-          Text(captionText(state))
-            .font(.system(size: 10, weight: .medium))
-            .tracking(1.0)
-            .foregroundColor(InBetweenTheme.ink.opacity(0.50))
-        }
-      }
-      .padding(.top, 14)
-
-      if let endsAt = state.endsAt {
-        ProgressView(timerInterval: state.startedAt...endsAt, countsDown: false)
-          .tint(InBetweenTheme.orange)
-          .labelsHidden()
-          .progressViewStyle(.linear)
-          .padding(.top, 12)
-          .overlay(alignment: .top) {
-            Rectangle().fill(InBetweenTheme.hairlineLight).frame(height: 0.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          HStack(alignment: .firstTextBaseline, spacing: 7) {
+            timerText(state)
+              .font(Live.michroma(30))
+              .monospacedDigit()
+              .foregroundColor(.white)
+              .lineLimit(1)
+              .minimumScaleFactor(0.7)
+              .frame(minWidth: 70, alignment: .trailing)
+            Text(caption(state))
+              .font(Live.outfit(14))
+              .foregroundColor(Live.link)
           }
+        }
+        ProgressLine(state: state)
+          .padding(.horizontal, 2)
       }
+      .padding(.top, 16)
+      .padding(.trailing, 20)
+      .padding(.bottom, 20)
+      .padding(.leading, 18)
     }
-    .padding(16)
   }
 }

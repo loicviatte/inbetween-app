@@ -6,7 +6,7 @@ import SwiftUI
 // DC-Live-Expanded, DC-Live-Lock): a pulsing coral dot and the gold InBetween
 // mark, the student in a glass disc, the elapsed time in Michroma, "● REC".
 
-private enum Live {
+enum Live {
   static let rec = Color(hex: 0xFF6B5E)
   static let paused = Color(hex: 0x8A8A8A)
   static let fg2 = Color(hex: 0xB5B5B5)
@@ -169,12 +169,7 @@ struct CoachLockScreenView: View {
 
   var body: some View {
     ZStack {
-      // The Dome ground: near-black with the blue haze left and gold glow top right.
-      Live.ground
-      RadialGradient(colors: [Color(hex: 0x263C62), Color(hex: 0x17243B).opacity(0.6), .clear],
-                     center: UnitPoint(x: 0.08, y: 0.24), startRadius: 0, endRadius: 320)
-      RadialGradient(colors: [Color(hex: 0xF0C24A).opacity(0.35), Color(hex: 0xE8B530).opacity(0.12), .clear],
-                     center: UnitPoint(x: 1.08, y: 0.02), startRadius: 0, endRadius: 220)
+      DomeLockGround()
       VStack(alignment: .leading, spacing: 14) {
         HStack {
           HStack(spacing: 8) {
@@ -212,6 +207,21 @@ struct CoachLockScreenView: View {
       .padding(.trailing, 20)
       .padding(.bottom, 18)
       .padding(.leading, 18)
+    }
+  }
+}
+
+// The Dome ground for lock-screen cards: near-black with the blue haze left and
+// the gold glow top right (shared by every Live Activity).
+@available(iOS 16.2, *)
+struct DomeLockGround: View {
+  var body: some View {
+    ZStack {
+      Live.ground
+      RadialGradient(colors: [Color(hex: 0x263C62), Color(hex: 0x17243B).opacity(0.6), .clear],
+                     center: UnitPoint(x: 0.08, y: 0.24), startRadius: 0, endRadius: 320)
+      RadialGradient(colors: [Color(hex: 0xF0C24A).opacity(0.35), Color(hex: 0xE8B530).opacity(0.12), .clear],
+                     center: UnitPoint(x: 1.08, y: 0.02), startRadius: 0, endRadius: 220)
     }
   }
 }
