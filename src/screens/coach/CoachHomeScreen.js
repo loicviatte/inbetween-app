@@ -195,7 +195,23 @@ function RosterBones() {
   );
 }
 
-function SectionHead({ label, count, dot }) {
+// A roster section head. The first one on the page also carries the sort and
+// search buttons on its right (DC-CoachStudents, padding 22 16 10 22).
+function SectionHead({ label, count, dot, tools }) {
+  if (tools) {
+    return (
+      <View style={st.sectionHeadTools}>
+        <View style={st.sectionTitleRow}>
+          <View style={st.sectionL}>
+            {dot ? <View style={st.sectionDot} /> : null}
+            <Text style={st.sectionT}>{label}</Text>
+          </View>
+          <Text style={st.sectionN}>{count}</Text>
+        </View>
+        {tools}
+      </View>
+    );
+  }
   return (
     <View style={st.sectionHead}>
       <View style={st.sectionL}>
@@ -545,6 +561,59 @@ export default function CoachHomeScreen({ navigation, route }) {
   const readyShare = total > 0 ? ready / total : 0;
   const needYou = asked + toValidate;
 
+  // Which section head comes first on the page: it carries the sort and search
+  // buttons (and the search field opens under it).
+  const firstHead = isStudents
+    ? (requests.length > 0 ? 'req'
+      : bones || filteredStudents.length === 0 ? 'none'
+      : shownTab === 'readiness' ? (attention.length > 0 ? 'attention' : 'track')
+      : 'last')
+    : (coupleReqs.length > 0 ? 'req' : couples.length === 0 ? 'none' : 'couples');
+  const searchField = searchOpen && studentsOn ? (
+    <View style={st.search}>
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={Dome.fg2} strokeWidth={2} strokeLinecap="round">
+    <Circle cx="11" cy="11" r="6.5" />
+    <Path d="M16 16l4 4" />
+    </Svg>
+    <TextInput style={st.searchInput} value={searchQuery} onChangeText={setSearchQuery}
+    placeholder="Search students…" placeholderTextColor={Dome.muted} autoFocus clearButtonMode="while-editing"
+    keyboardAppearance="dark" selectionColor={Dome.gold} />
+    </View>
+  ) : null;
+  // Sort and search: on the first section head of the roster.
+  const tools = (
+    <View style={st.ctrlBtns}>
+      <TouchableOpacity
+        onPress={() => setTab((t) => (t === 'readiness' ? 'last' : 'readiness'))}
+        activeOpacity={0.75}
+        accessibilityRole="button"
+        accessibilityLabel={tab === 'last' ? 'Sorted by last private lesson. Sort by readiness' : 'Sorted by readiness. Sort by last private lesson'}
+      >
+        <Glass radius={24} style={[st.ctrlBtn, tab === 'last' && st.ctrlBtnOn]}>
+          <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={tab === 'last' ? '#000000' : '#FFFFFF'} strokeWidth={2} strokeLinecap="round">
+            <Path d="M4 7h16M7 12h10M10 17h4" />
+          </Svg>
+        </Glass>
+      </TouchableOpacity>
+      {studentsOn && (
+        <TouchableOpacity
+          onPress={() => { setSearchOpen((v) => !v); if (searchOpen) setSearchQuery(''); }}
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel="Search students"
+          accessibilityState={{ expanded: searchOpen }}
+        >
+          <Glass radius={24} style={[st.ctrlBtn, searchOpen && st.ctrlBtnOn]}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={searchOpen ? '#000000' : '#FFFFFF'} strokeWidth={2} strokeLinecap="round">
+              <Circle cx="11" cy="11" r="6.5" />
+              <Path d="M16 16l4 4" />
+            </Svg>
+          </Glass>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+
   return (
     <View style={st.page}>
       {pull.ios ? (
@@ -562,11 +631,32 @@ export default function CoachHomeScreen({ navigation, route }) {
       >
         {/* ── Roster summary ── */}
         <Animated.View style={[st.sum, viewSlideStyle]}>
-          <View style={st.sumTop}>
-            {bones
-              ? <Pulse><DBone w={64} h={46} r={8} style={{ marginVertical: 4 }} /></Pulse>
-              : <Text style={st.sumCount} allowFontScaling={false}>{total}</Text>}
-            <Text style={st.sumLabel}>{isStudents ? (total === 1 ? 'student' : 'students') : (total === 1 ? 'couple' : 'couples')}</Text>
+          <View style={st.sumRow}>
+            <View style={st.sumTop}>
+              {bones
+                ? <Pulse><DBone w={64} h={46} r={8} style={{ marginVertical: 4 }} /></Pulse>
+                : <Text style={st.sumCount} allowFontScaling={false}>{total}</Text>}
+              <Text style={st.sumLabel}>{isStudents ? (total === 1 ? 'student' : 'students') : (total === 1 ? 'couple' : 'couples')}</Text>
+            </View>
+            {/* Students | Couples, up in the summary row */}
+            <Glass radius={22} style={st.seg} accessibilityRole="tablist">
+              {[['students', 'Students'], ['couples', 'Couples']].map(([key, label]) => {
+                const on = (key === 'students') === studentsOn;
+                return (
+                  <TouchableOpacity
+                    key={key}
+                    onPress={() => setView(key)}
+                    activeOpacity={0.75}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: on }}
+                    hitSlop={{ top: 5, bottom: 5 }}
+                    style={[st.segItem, on && st.segOn]}
+                  >
+                    <Text style={[st.segT, on && st.segTOn]}>{label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </Glass>
           </View>
           <View style={st.bar}>
             <View style={st.barLine} />
@@ -624,75 +714,13 @@ export default function CoachHomeScreen({ navigation, route }) {
           </DomeCard>
         )}
 
-        {/* ── Students | Couples, sort, search ── */}
-        <View style={st.controls}>
-          <Glass radius={24} style={st.seg} accessibilityRole="tablist">
-            {[['students', 'Students'], ['couples', 'Couples']].map(([key, label]) => {
-              const on = (key === 'students') === studentsOn;
-              return (
-                <TouchableOpacity
-                  key={key}
-                  onPress={() => setView(key)}
-                  activeOpacity={0.75}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: on }}
-                  style={[st.segItem, on && st.segOn]}
-                >
-                  <Text style={[st.segT, on && st.segTOn]}>{label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </Glass>
-          <View style={st.ctrlBtns}>
-            <TouchableOpacity
-              onPress={() => setTab((t) => (t === 'readiness' ? 'last' : 'readiness'))}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              accessibilityLabel={tab === 'last' ? 'Sorted by last private lesson. Sort by readiness' : 'Sorted by readiness. Sort by last private lesson'}
-            >
-              <Glass radius={24} style={[st.ctrlBtn, tab === 'last' && st.ctrlBtnOn]}>
-                <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={tab === 'last' ? '#000000' : '#FFFFFF'} strokeWidth={2} strokeLinecap="round">
-                  <Path d="M4 7h16M7 12h10M10 17h4" />
-                </Svg>
-              </Glass>
-            </TouchableOpacity>
-            {studentsOn && (
-              <TouchableOpacity
-                onPress={() => { setSearchOpen((v) => !v); if (searchOpen) setSearchQuery(''); }}
-                activeOpacity={0.75}
-                accessibilityRole="button"
-                accessibilityLabel="Search students"
-                accessibilityState={{ expanded: searchOpen }}
-              >
-                <Glass radius={24} style={[st.ctrlBtn, searchOpen && st.ctrlBtnOn]}>
-                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={searchOpen ? '#000000' : '#FFFFFF'} strokeWidth={2} strokeLinecap="round">
-                    <Circle cx="11" cy="11" r="6.5" />
-                    <Path d="M16 16l4 4" />
-                  </Svg>
-                </Glass>
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-
-        {searchOpen && studentsOn && (
-          <View style={st.search}>
-            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={Dome.fg2} strokeWidth={2} strokeLinecap="round">
-              <Circle cx="11" cy="11" r="6.5" />
-              <Path d="M16 16l4 4" />
-            </Svg>
-            <TextInput style={st.searchInput} value={searchQuery} onChangeText={setSearchQuery}
-              placeholder="Search students…" placeholderTextColor={Dome.muted} autoFocus clearButtonMode="while-editing"
-              keyboardAppearance="dark" selectionColor={Dome.gold} />
-          </View>
-        )}
-
         <Animated.View style={viewSlideStyle}>
         <Animated.View style={tabSlideStyle}>
           {/* Requests waiting on the coach */}
           {isStudents && requests.length > 0 && (
             <>
-              <SectionHead label="Requests" count={requests.length} />
+              <SectionHead label="Requests" count={requests.length} tools={firstHead === 'req' ? tools : null} />
+              {firstHead === 'req' ? searchField : null}
               <DomeCard style={st.rowCard} contentStyle={st.reqCard}>
                 {requests.map((r, i) => (
                   <RequestRow key={r.id} first={i === 0} name={r.name}
@@ -705,7 +733,8 @@ export default function CoachHomeScreen({ navigation, route }) {
           )}
           {!isStudents && coupleReqs.length > 0 && (
             <>
-              <SectionHead label="Requests" count={coupleReqs.length} />
+              <SectionHead label="Requests" count={coupleReqs.length} tools={firstHead === 'req' ? tools : null} />
+              {firstHead === 'req' ? searchField : null}
               <DomeCard style={st.rowCard} contentStyle={st.reqCard}>
                 {coupleReqs.map((r, i) => (
                   <RequestRow key={r.id} first={i === 0} couple name={r.coupleName} sub={`Wants you as their ${r.category} couple coach`}
@@ -715,6 +744,12 @@ export default function CoachHomeScreen({ navigation, route }) {
             </>
           )}
 
+          {firstHead === 'none' ? (
+            <>
+              <View style={st.toolsOnly}>{tools}</View>
+              {searchField}
+            </>
+          ) : null}
           {bones ? (
             <RosterBones />
           ) : (
@@ -730,20 +765,23 @@ export default function CoachHomeScreen({ navigation, route }) {
               <>
                 {attention.length > 0 && (
                   <>
-                    <SectionHead label="Needs attention" count={attention.length} dot />
+                    <SectionHead label="Needs attention" count={attention.length} dot tools={firstHead === 'attention' ? tools : null} />
+              {firstHead === 'attention' ? searchField : null}
                     {attention.map((s, i) => studentRow(s, i, true, false))}
                   </>
                 )}
                 {onTrack.length > 0 && (
                   <>
-                    <SectionHead label="On track" count={onTrack.length} />
+                    <SectionHead label="On track" count={onTrack.length} tools={firstHead === 'track' ? tools : null} />
+              {firstHead === 'track' ? searchField : null}
                     {onTrack.map((s, i) => studentRow(s, i, false, false))}
                   </>
                 )}
               </>
             ) : (
               <>
-                <SectionHead label="Longest since a private lesson" count={byLastPrivate.length} />
+                <SectionHead label="Longest since a private lesson" count={byLastPrivate.length} tools={firstHead === 'last' ? tools : null} />
+              {firstHead === 'last' ? searchField : null}
                 {byLastPrivate.map((s, i) => studentRow(s, i, false, true))}
               </>
             )
@@ -754,7 +792,8 @@ export default function CoachHomeScreen({ navigation, route }) {
             </Text>
           ) : (
             <>
-              <SectionHead label={shownTab === 'last' ? 'Longest since a private lesson' : 'Couples'} count={couples.length} />
+              <SectionHead label={shownTab === 'last' ? 'Longest since a private lesson' : 'Couples'} count={couples.length} tools={firstHead === 'couples' ? tools : null} />
+              {firstHead === 'couples' ? searchField : null}
               {(shownTab === 'last' ? couplesByLastPrivate : couples).map((c, i) => (
                 <Row
                   key={c.coupleId}
@@ -785,7 +824,9 @@ const st = StyleSheet.create({
 
   // Summary (padding 28 22 0)
   sum: { paddingTop: 28, paddingHorizontal: 22 },
-  sumTop: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
+  // Count + label on the left, Students | Couples on the right (margin-right -6)
+  sumRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginRight: -6 },
+  sumTop: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, flexShrink: 1 },
   // Michroma sits high in its iOS line box: a taller box pulled back by margins.
   sumCount: { fontFamily: DomeType.numeric, fontSize: 52, lineHeight: 70, marginTop: -8, marginBottom: -8, letterSpacing: -2, color: Dome.fg1 },
   sumLabel: { fontFamily: Fonts.regular, fontSize: 17, lineHeight: 22, color: Dome.link, marginBottom: -1 },
@@ -804,15 +845,16 @@ const st = StyleSheet.create({
   needT: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
   needS: { marginTop: 2, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
 
-  // Students | Couples, sort, search (padding 20 16 0)
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 20, paddingHorizontal: 16 },
-  seg: { height: 48, flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 5 },
-  segItem: { height: 38, paddingHorizontal: 18, borderRadius: 19, justifyContent: 'center' },
+  // Students | Couples, in the summary row (pill 44, tabs 34, padding 14)
+  seg: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 5 },
+  segItem: { height: 34, paddingHorizontal: 14, borderRadius: 17, justifyContent: 'center' },
   segOn: { backgroundColor: '#FFFFFF' },
-  segT: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  segT: { fontFamily: Fonts.regular, fontSize: 14.5, color: Dome.link },
   segTOn: { fontFamily: Fonts.semiBold, color: '#000000' },
+  // Sort and search, 44pt, on the first section head
   ctrlBtns: { flexDirection: 'row', gap: 8 },
-  ctrlBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  ctrlBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  toolsOnly: { flexDirection: 'row', justifyContent: 'flex-end', paddingTop: 22, paddingRight: 16, paddingBottom: 10 },
   ctrlBtnOn: { backgroundColor: '#FFFFFF' },
   search: {
     flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, marginHorizontal: 16, height: 48, borderRadius: 24,
@@ -820,6 +862,9 @@ const st = StyleSheet.create({
   },
   searchInput: { flex: 1, fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg1, padding: 0 },
 
+  // First section head, with sort + search (padding 22 16 10 22)
+  sectionHeadTools: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 22, paddingRight: 16, paddingBottom: 10, paddingLeft: 22 },
+  sectionTitleRow: { flexDirection: 'row', alignItems: 'baseline', gap: 10, flexShrink: 1 },
   // Section heads (padding 24 22 10)
   sectionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingTop: 24, paddingHorizontal: 22, paddingBottom: 10 },
   sectionL: { flexDirection: 'row', alignItems: 'center' },
