@@ -91,6 +91,19 @@ export function normalizeInviteCode(raw) {
   return String(raw || '').toUpperCase().replace(/\s+/g, '');
 }
 
+// inbetween://invite?code=THEO-4K7Q2X, or the website's
+// https://www.useinbetween.com/invite?code=… (same handling as the consent
+// link). null for any other link.
+export function inviteCodeFromUrl(url) {
+  if (!url || !/^(inbetween:\/\/invite|https?:\/\/(www\.)?useinbetween\.com\/invite)\b/i.test(url)) return null;
+  const m = /[?&]code=([^&#]+)/.exec(url);
+  if (!m) return null;
+  let raw = m[1];
+  try { raw = decodeURIComponent(raw); } catch { /* keep as is */ }
+  const code = normalizeInviteCode(raw);
+  return code || null;
+}
+
 // What the invite screen shows before an account exists: first names and
 // counts only. null when the code is unknown, used, or its couple ended.
 //   { guest_first_name, inviter_first_name, coach_first_name,

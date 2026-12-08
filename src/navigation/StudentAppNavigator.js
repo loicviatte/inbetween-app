@@ -13,6 +13,7 @@ import DomeTabBar from '../components/dome/DomeTabBar';
 import { Dome } from '../theme/dome';
 import { ProfileProvider } from '../context/ProfileContext';
 import { useAgeLock } from '../components/AgeCheckGate';
+import useInviteClaim from '../screens/invite/useInviteClaim';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -50,6 +51,9 @@ function useDevJump(navigation) {
 
 function MainTabs({ navigation }) {
   useDevJump(navigation);
+  // A partner's invite code waiting on this phone is claimed once, here
+  // (off while guestPartner.GUEST_LIVE is false).
+  useInviteClaim(navigation);
   return (
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
       <Tab.Navigator
@@ -141,6 +145,11 @@ export default function StudentAppNavigator() {
           name="AllFocusPoints"
           getComponent={() => require('../screens/AllFocusPointsScreen').default}
           options={{ animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="InviteLinked"
+          getComponent={() => require('../screens/invite/InviteLinkedScreen').default}
+          options={{ animation: 'fade', presentation: 'fullScreenModal', contentStyle: { backgroundColor: '#06060c' } }}
         />
         <Stack.Screen
           name="AttendanceConfirm"

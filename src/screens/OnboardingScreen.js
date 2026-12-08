@@ -27,10 +27,11 @@ import { BlurView } from 'expo-blur';
 import Slider from '@react-native-community/slider';
 import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
+import * as Clipboard from 'expo-clipboard';
 import { Fonts } from '../theme';
 import { Dome, DomeType } from '../theme/dome';
 import {
-  DomeBackground, DomeCard, GlassIconButton, GoldButton, GhostButton, TopSheen, useDomeTop,
+  DomeBackground, DomeCard, Glass, GlassIconButton, GoldButton, GhostButton, TopSheen, useDomeTop,
 } from '../components/dome';
 import { ChevronLeft } from '../components/dome/icons';
 import { supabase } from '../services/supabase/client';
@@ -54,6 +55,15 @@ import {
   savePendingInvite, loadPendingInvite, clearPendingInvite, tokenFromUrl, getConsentCopy,
   sendPhoneCode, checkPhoneCode,
 } from '../services/minorConsent';
+// A partner's invite code (boards DO-Invite-*). Not the parent invitation above:
+// that one is minorConsent's pending invite; this one is guestPartner's.
+import {
+  GUEST_LIVE, normalizeInviteCode, inviteCodeFromUrl,
+  savePendingInvite as saveGuestInvite, clearPendingInvite as clearGuestInvite,
+} from '../services/couple/guestPartner';
+import InviteLanding from '../components/onboarding/invite/InviteLanding';
+import InviteCodeField from '../components/onboarding/invite/InviteCodeField';
+import { useInviteCheck, previewInvite, isInviteCode } from '../components/onboarding/invite/inviteCheck';
 
 // ── tokens: the Dome redesign (dark) ────────────────────────────────────────
 // Artboards DO-Hook, DO-Role, DO-Level, DO-Lessons, DO-Studio, DO-Ready. Steps
@@ -462,7 +472,7 @@ const DEV_COACHES = [{ id: 'dev-coach-0', name: 'Marco Bellini', dance_style: 'L
 // scope, so it plays again only after the app process is killed.
 let welcomePlayed = false;
 
-function Welcome({ onStart, onSignIn }) {
+function Welcome({ onStart, onSignIn, onCode }) {
   const [instant] = useState(() => welcomePlayed);
   const fill = useRef(new Animated.Value(instant ? 1 : 0)).current;      // the rail's gold line + spark
   const lit = useRef(new Animated.Value(instant ? 1 : 0)).current;       // the Saturday ring
@@ -535,6 +545,12 @@ function Welcome({ onStart, onSignIn }) {
         <TouchableOpacity onPress={onSignIn} style={s.ghost} accessibilityRole="button">
           <Text style={s.ghostT}>I already have an account</Text>
         </TouchableOpacity>
+        {/* a partner's invite code (off until guest partners are live) */}
+        {onCode ? (
+          <TouchableOpacity onPress={onCode} style={s.codeLink} accessibilityRole="button" hitSlop={{ left: 12, right: 12 }}>
+            <Text style={s.codeLinkT}>I have a code</Text>
+          </TouchableOpacity>
+        ) : null}
         <Text style={s.legal0}>
           By continuing you agree to our{' '}
           <Text style={s.legal0Link} onPress={() => Linking.openURL(TERMS_URL)} accessibilityRole="link">Terms</Text>
@@ -593,6 +609,12 @@ export default function OnboardingScreen({ navigation, route }) {
     signupPhone: '', signupPhoneCountry: DEFAULT_COUNTRY, smsId: '', smsMasked: '', smsCode: '', phoneToken: '',
     alloc: { Technique: 40, Musicality: 25, Mental: 20, Performance: 15 },
     name: '', childName: '', email: '', password: '', slug: '',
+    // A partner's invite code (DO-Invite-*): the code, what it previews, where
+    // it came from ('link' | 'code'), the under-18 sheet, the minor path taken
+    // from it; and the "Dancing solo or as a couple" step of the normal flow.
+    guestCode: '', invitePreview: null, inviteFrom: '', inviteSheet: false, inviteMinor: false,
+    fromInvite: false, codeError: '',
+    partnerMode: '', partnerCode: '', partnerSaved: false,
   });
   const [step, setStep] = useState('welcome');
   const [dir, setDir] = useState(1);
@@ -619,9 +641,22 @@ export default function OnboardingScreen({ navigation, route }) {
   // `them` when a parent is filling this in, `you` otherwise.
   const copy = (key, h1, sub2) => (isParent && PARENT_COPY[key]) || [h1, sub2];
   const isMinor = !isCoach && !isParent && MINOR_AGES.includes(a.age);
-  const flow = isCoach ? COACH_FLOW : isParent ? PARENT_FLOW : isMinor ? MINOR_FLOW : STUDENT_FLOW;
+  // Partner invite codes: live with guestPartner.GUEST_LIVE; the dev previews
+  // (src/dev/DevInvite) show them before that.
+  const inviteOn = GUEST_LIVE || (__DEV__ && !!route?.params?.devInvite);
+  // "Dancing solo or as a couple" sits after the level — not for someone who
+  // came in with a code already.
+  const withPartner = (f) => (inviteOn && !a.guestCode ? f.flatMap((x) => (x === 'level' ? ['level', 'partner'] : [x])) : f);
+  const flow = isCoach ? COACH_FLOW : isParent ? PARENT_FLOW : withPartner(isMinor ? MINOR_FLOW : STUDENT_FLOW);
   const inFlow = flow.indexOf(step);
   const progress = inFlow < 0 ? 1 : (inFlow + 1) / flow.length;
+
+  // The code being typed on the partner step, or the one the invite account
+  // links to — checked once complete (inviteCheck.js).
+  const inviteCheck = useInviteCheck(
+    step === 'partner' && a.partnerMode === 'couple' ? a.partnerCode : step === 'inviteRegister' ? a.guestCode : '',
+    { code: a.guestCode, preview: a.invitePreview },
+  );
 
   useEffect(() => { scroller.current?.scrollTo({ y: 0, animated: false }); }, [step]);
   useEffect(() => () => setOnboardingHold(false), []);
@@ -687,7 +722,11 @@ export default function OnboardingScreen({ navigation, route }) {
   useEffect(() => {
     const open = (url) => {
       const token = tokenFromUrl(url);
-      if (token) { set({ invToken: token }); setStep('parentCode'); }
+      if (token) { set({ invToken: token }); setStep('parentCode'); return; }
+      // A partner's invite link: inbetween://invite?code=… (the website's
+      // /invite page sends people here) → the invite landing.
+      const code = GUEST_LIVE ? inviteCodeFromUrl(url) : null;
+      if (code) openInvite(code, 'link');
     };
     Linking.getInitialURL().then(open).catch(() => {});
     const sub = Linking.addEventListener('url', ({ url }) => open(url));
@@ -741,6 +780,50 @@ export default function OnboardingScreen({ navigation, route }) {
 
   function go(to, d = 1) { haptic(); setDir(d); setStep(to); }
 
+  // ── a partner's invite code ─────────────────────────────────────────────
+  // Known → DO-Invite-Landing. Unknown or used → the code screen, saying so.
+  async function openInvite(raw, from) {
+    const code = normalizeInviteCode(raw);
+    setError('');
+    set({ guestCode: code, codeError: '', inviteFrom: from, inviteSheet: false });
+    if (from === 'link') { setDir(1); setStep('inviteCode'); }
+    setBusy(true);
+    try {
+      const preview = await previewInvite(code);
+      if (!preview) {
+        set({ codeError: 'We don’t know this code. Check it with your partner: a code works once.' });
+        if (from === 'link') set({ inviteFrom: 'code' });
+        return;
+      }
+      set({ invitePreview: preview, inviteFrom: from });
+      go('inviteLanding');
+    } catch (e) {
+      set({ codeError: e?.message || 'We couldn’t check this code. Try again in a moment.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pasteInvite() {
+    haptic();
+    try {
+      const text = normalizeInviteCode(await Clipboard.getStringAsync());
+      if (!isInviteCode(text)) { set({ codeError: 'There’s no invite code to paste. Copy it again, or type it.' }); return; }
+      set({ guestCode: text, codeError: '' });
+    } catch {
+      set({ codeError: 'We couldn’t paste. Type the code instead.' });
+    }
+  }
+
+  // The code waits on this phone until a signed-in account claims it
+  // (screens/invite/useInviteClaim) — whichever way the account comes.
+  function keepInvite() { return saveGuestInvite(a.guestCode).catch(() => {}); }
+
+  async function submitInvite() {
+    await keepInvite();
+    return submit();
+  }
+
   // A submitted studio goes the same way as "Create …": its name is kept here and
   // the row is created with the account (see submit).
   function confirmStudio() {
@@ -773,6 +856,18 @@ export default function OnboardingScreen({ navigation, route }) {
   }
 
   function next() {
+    if (step === 'inviteCode') return openInvite(a.guestCode, 'code');
+    if (step === 'partner') {
+      // A known partner code waits for the account; a code dropped (solo, or
+      // the field emptied) is forgotten again.
+      if (a.partnerMode === 'couple' && inviteCheck.status === 'ok') {
+        saveGuestInvite(a.partnerCode).catch(() => {});
+        set({ partnerSaved: true });
+      } else if (a.partnerSaved) {
+        clearGuestInvite().catch(() => {});
+        set({ partnerSaved: false });
+      }
+    }
     const i = flow.indexOf(step);
     if (step === 'studio' && a.noStudio && !isCoach && afterCoach) {
       set({ noCoach: true, coachId: null, coachName: '' });
@@ -801,6 +896,9 @@ export default function OnboardingScreen({ navigation, route }) {
 
   function back() {
     const i = flow.indexOf(step);
+    if (step === 'inviteCode') return go('welcome', -1);
+    if (step === 'inviteRegister') return go('inviteLanding', -1);
+    if (step === 'style' && a.inviteMinor) { set({ inviteMinor: false, role: '' }); return go('inviteLanding', -1); }
     if (step === 'minorParent' && a.editingInvite) { set({ editingInvite: false }); return go('minorWaiting', -1); }
     if (step === 'parentCode') return go(isParent ? 'parentEntry' : 'welcome', -1);
     if (step === 'parentContext') return go('parentCode', -1);
@@ -1048,11 +1146,15 @@ export default function OnboardingScreen({ navigation, route }) {
     // until it exists, or the app opens on the parent's own empty profile.
     if ((isCoach && COACH_CARD_ONBOARDING) || a.focus.length || isParent) setOnboardingHold(true);
     const dbRole = isCoach ? 'coach' : 'student';
-    const metadata = { name: a.name.trim(), role: dbRole, dance_style: a.style };
+    // Someone signing up from a partner's invite answered none of the questions:
+    // nothing is invented for them (no style, no lesson counts, no target).
+    const answered = !a.fromInvite;
+    const metadata = { name: a.name.trim(), role: dbRole };
+    if (a.style) metadata.dance_style = a.style;
     if (isParent) metadata.account_for = 'child';
     else if (!isCoach) metadata.account_for = 'self';
     if (a.studioId && !a.createStudio) metadata.studio_id = a.studioId;
-    if (!isCoach) {
+    if (!isCoach && answered) {
       metadata.lessons_per_month = a.lessons;
       metadata.solo_practice_frequency = a.soloLabel;
     }
@@ -1092,7 +1194,7 @@ export default function OnboardingScreen({ navigation, route }) {
       healthConsentAt: healthConsentGiven() ? new Date().toISOString() : null,
       healthConsentVersion: healthConsentGiven() ? HEALTH_CONSENT_VERSION : null,
       accountChecksAcceptedAt: !isParent && healthConsentGiven() ? new Date().toISOString() : null,
-      student: !isCoach && !isParent ? {
+      student: !isCoach && !isParent && answered ? {
         lessons: a.lessons, soloLabel: a.soloLabel, weeklyGoal: weeklyTarget(a),
         coachId: a.coachId || null, cats: coachCats, focus: a.focus,
       } : null,
@@ -1138,7 +1240,9 @@ export default function OnboardingScreen({ navigation, route }) {
       studioId = made.id;
     }
     if (userId) {
-      await supabase.from('users').update({ role: dbRole, dance_style: a.style, studio_id: studioId || null }).eq('id', userId);
+      await supabase.from('users').update({
+        role: dbRole, studio_id: studioId || null, ...(a.style ? { dance_style: a.style } : {}),
+      }).eq('id', userId);
       if (isCoach && COACH_CARD_ONBOARDING) {
         // Eleven answers that until now only existed in this screen's state.
         const { slug, error: cardErr } = await saveCoachCard(userId, a);
@@ -1168,7 +1272,7 @@ export default function OnboardingScreen({ navigation, route }) {
         // answered "the parent's own".
         clearSubjectCache();
         invalidateCache();
-      } else if (!isCoach) {
+      } else if (!isCoach && answered) {
         const { error: stuErr } = await supabase.from('users').update({
           lessons_per_month: a.lessons, solo_practice_frequency: a.soloLabel,
           weekly_goal_minutes: weeklyTarget(a),
@@ -1201,7 +1305,7 @@ export default function OnboardingScreen({ navigation, route }) {
 
   const gate = {
     role: !!a.role, style: !!a.style, level: !!a.level,
-    age: !!a.age && (!isParent || MINOR_AGES.includes(a.age)), solo: !!a.soloLabel,
+    age: !!a.age && (!(isParent || a.inviteMinor) || MINOR_AGES.includes(a.age)), solo: !!a.soloLabel,
     lessons: true, studio: !!a.studioId || a.noStudio || a.createStudio,
     coach: !!a.coachId || a.noCoach, recap: true,
     recall: a.recall.trim().length > 11, analysing: false, focusLocked: true, focusLive: true,
@@ -1224,6 +1328,10 @@ export default function OnboardingScreen({ navigation, route }) {
     who: a.who.length > 0, cred: true, cardLocked: true, planReady: true, cardLive: true, confirm: true,
     account: !!(a.name.trim() && a.email.trim() && a.password.length >= 6
       && (isParent ? a.childName.trim() : a.acctChecks.every(Boolean))),
+    inviteCode: isInviteCode(a.guestCode),
+    inviteRegister: !!(inviteCheck.status === 'ok' && a.name.trim() && a.email.trim() && a.password.length >= 6
+      && a.acctChecks.every(Boolean)),
+    partner: !!a.partnerMode && (a.partnerMode === 'solo' || !a.partnerCode.trim() || inviteCheck.status === 'ok'),
   }[step];
 
   const planLine = [a.role && (isCoach ? 'Coach' : isParent ? 'Parent' : 'Student'), a.style, a.level].filter(Boolean).join(' · ');
@@ -1258,7 +1366,7 @@ export default function OnboardingScreen({ navigation, route }) {
       );
       case 'age': return (
         <Q plan={planLine} {...qc(copy('age', 'Your age category', 'Competition grading works by age — it keeps your focus list realistic.'))}>
-          {AGES.filter((r) => !isParent || MINOR_AGES.includes(r.v)).map((r, i) => (
+          {AGES.filter((r) => !(isParent || a.inviteMinor) || MINOR_AGES.includes(r.v)).map((r, i) => (
             <Opt key={r.v} t={r.t} d={r.d} on={a.age === r.v} delay={0.1 + i * 0.06}
               onPress={() => { haptic(); set({ age: r.v }); }} />
           ))}
@@ -1775,39 +1883,106 @@ export default function OnboardingScreen({ navigation, route }) {
         <Q h1="Check your inbox." sub={`We sent a confirmation link to ${a.email.trim()}. Open it and you’re in.`} />
       );
 
+      // DO-Invite-Register: the account form, the invite code on top. Same
+      // fields, same permission boxes, same sign-up call (submit) as 'account'.
+      case 'inviteRegister': return (
+        <Q large top={28} h1="Create your account"
+          sub={`Your invite code links you to ${inviteCheck.preview?.inviter_first_name || a.invitePreview?.inviter_first_name || 'your partner'}.`}>
+          <View style={s.fields}>
+            <Rise delay={0}>
+              <InviteCodeField value={a.guestCode} check={inviteCheck}
+                onChange={(t) => set({ guestCode: t })} />
+            </Rise>
+            {accountFields(0.04)}
+          </View>
+          {accountPermission()}
+          {!!error && <Text style={s.err}>{error}</Text>}
+        </Q>
+      );
+
+      // No board: the onboarding's own code entry, in DO-PairChild's language.
+      case 'inviteCode': return (
+        <Q h1="Enter your invite code" sub="Your partner shares it from InBetween. It looks like THEO-4K7Q2X.">
+          <Rise delay={0.08}>
+            <InviteCodeField value={a.guestCode} error={a.codeError} autoFocus={!devRef.current}
+              check={{ status: busy ? 'checking' : 'idle' }}
+              onChange={(t) => set({ guestCode: t, codeError: '' })} />
+          </Rise>
+          <Rise delay={0.12} style={s.pasteWrap}>
+            <TouchableOpacity onPress={pasteInvite} activeOpacity={0.75} accessibilityRole="button">
+              <Glass radius={22} style={s.paste}><Text style={s.pasteT}>Paste code</Text></Glass>
+            </TouchableOpacity>
+          </Rise>
+        </Q>
+      );
+
+      // No board: "Dancing solo or as a couple", after the level. A couple may
+      // give their partner's invite code now (checked, then kept for the
+      // account); without one, the partner is added later from Links.
+      case 'partner': return (
+        <Q plan={planLine} h1="Dancing solo or as a couple?" sub="A couple gets focus points of its own, shared by both of you.">
+          <Opt t="Solo" d="Your lessons, your focus points" on={a.partnerMode === 'solo'} delay={0.1}
+            onPress={() => { haptic(); set({ partnerMode: 'solo' }); }} />
+          <Opt t="As a couple" d="You train with a regular partner" on={a.partnerMode === 'couple'} delay={0.16}
+            onPress={() => {
+              haptic(); set({ partnerMode: 'couple' });
+              setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 120);
+            }} />
+          {a.partnerMode === 'couple' && (
+            <Rise style={s.partnerCode}>
+              <InviteCodeField label="Partner’s invite code · optional" value={a.partnerCode} check={inviteCheck}
+                okHint={(pv) => `You’ll be linked to ${pv?.inviter_first_name || 'your partner'}`}
+                onChange={(t) => set({ partnerCode: t })} />
+              <Text style={s.fieldNote}>No code? You can add your partner later from Links.</Text>
+            </Rise>
+          )}
+        </Q>
+      );
+
       default: return ( // account
         <Q large top={28} h1={isCoach ? (COACH_CARD_ONBOARDING ? 'Publish your coach card' : 'Create your account') : 'Create your account'}
           sub={isCoach ? (COACH_CARD_ONBOARDING ? 'Under a minute. Your card is built and waiting.' : 'Under a minute. Everything you just set up is already in.')
             : isParent ? 'Under a minute. The account is yours; the training is theirs.'
             : 'Under a minute. Everything you just set up is already in.'}>
-          <View style={s.fields}>
-            <Rise delay={0}><Field label="Your name" value={a.name} onChange={(t) => set({ name: t })}
-              placeholder="Alexandra Lambert" autoCapitalize="words" textContentType="name" /></Rise>
-            <Rise delay={0.06}><Field label="Email" value={a.email} onChange={(t) => set({ email: t })}
-              placeholder="you@example.com" autoCapitalize="none" keyboardType="email-address" textContentType="emailAddress" /></Rise>
-            <Rise delay={0.12}><Field label="Password" value={a.password} onChange={(t) => set({ password: t })}
-              placeholder="Min. 6 characters" secureTextEntry textContentType="newPassword" /></Rise>
-          </View>
-          {!isParent && (
-            <View style={s.perm}>
-              <Rise delay={0.16}><Text style={s.permT}>Your permission</Text></Rise>
-              <ListCard delay={0.2}>
-                {accountChecks(isCoach).map((line, i, all) => (
-                  <CheckRow
-                    key={line}
-                    label={line}
-                    on={a.acctChecks[i]}
-                    last={i === all.length - 1}
-                    onPress={() => { haptic(); set({ acctChecks: a.acctChecks.map((c, k) => (k === i ? !c : c)) }); }}
-                  />
-                ))}
-              </ListCard>
-            </View>
-          )}
+          <View style={s.fields}>{accountFields(0)}</View>
+          {!isParent && accountPermission()}
           {!!error && <Text style={s.err}>{error}</Text>}
         </Q>
       );
     }
+  }
+
+  // The account form's fields and its permission card — the 'account' step's,
+  // shared with the invite sign-up (DO-Invite-Register) so both ask the same.
+  function accountFields(d0) {
+    return (
+      <>
+        <Rise delay={d0}><Field label="Your name" value={a.name} onChange={(t) => set({ name: t })}
+          placeholder="Alexandra Lambert" autoCapitalize="words" textContentType="name" /></Rise>
+        <Rise delay={d0 + 0.06}><Field label="Email" value={a.email} onChange={(t) => set({ email: t })}
+          placeholder="you@example.com" autoCapitalize="none" keyboardType="email-address" textContentType="emailAddress" /></Rise>
+        <Rise delay={d0 + 0.12}><Field label="Password" value={a.password} onChange={(t) => set({ password: t })}
+          placeholder="Min. 6 characters" secureTextEntry textContentType="newPassword" /></Rise>
+      </>
+    );
+  }
+  function accountPermission() {
+    return (
+      <View style={s.perm}>
+        <Rise delay={0.16}><Text style={s.permT}>Your permission</Text></Rise>
+        <ListCard delay={0.2}>
+          {accountChecks(isCoach).map((line, i, all) => (
+            <CheckRow
+              key={line}
+              label={line}
+              on={a.acctChecks[i]}
+              last={i === all.length - 1}
+              onPress={() => { haptic(); set({ acctChecks: a.acctChecks.map((c, k) => (k === i ? !c : c)) }); }}
+            />
+          ))}
+        </ListCard>
+      </View>
+    );
   }
 
   // Under the home indicator: the designs keep 44pt below the button.
@@ -1818,8 +1993,41 @@ export default function OnboardingScreen({ navigation, route }) {
       <View style={s.phone}>
         <DomeBackground />
         <View style={{ flex: 1, paddingTop: top, paddingBottom: footBottom }}>
-          <Welcome onStart={() => go('role')} onSignIn={() => navigation.navigate('Login')} />
+          <Welcome onStart={() => go('role')} onSignIn={() => navigation.navigate('Login')}
+            onCode={inviteOn ? () => { set({ codeError: '' }); go('inviteCode'); } : null} />
         </View>
+      </View>
+    );
+  }
+
+  // DO-Invite-Landing (+ DO-Invite-Minor, its sheet). Every way out keeps the
+  // code on the phone first, so whichever account signs in next claims it.
+  if (step === 'inviteLanding') {
+    return (
+      <View style={s.phone}>
+        <DomeBackground />
+        <ScreenIn step={step} dir={dir}>
+          <InviteLanding
+            preview={a.invitePreview}
+            code={a.guestCode}
+            top={top}
+            bottom={footBottom}
+            onCreate={() => { set({ role: 'student', fromInvite: true, inviteMinor: false }); go('inviteRegister'); }}
+            onMinor={() => { haptic(); set({ inviteSheet: true }); }}
+            onSignIn={() => { keepInvite(); navigation.navigate('Login'); }}
+            onBack={a.inviteFrom === 'code' ? () => go('inviteCode', -1) : null}
+            sheetOpen={a.inviteSheet}
+            onCloseSheet={() => set({ inviteSheet: false })}
+            // the existing child pairing: the parent's code signs this phone in
+            onParentCode={() => { keepInvite(); set({ inviteSheet: false }); navigation.navigate('PairChild'); }}
+            // the existing minor consent path, from its first question
+            onParentLink={() => {
+              keepInvite();
+              set({ inviteSheet: false, role: 'student', fromInvite: true, inviteMinor: true, age: '' });
+              go('style');
+            }}
+          />
+        </ScreenIn>
       </View>
     );
   }
@@ -1842,6 +2050,7 @@ export default function OnboardingScreen({ navigation, route }) {
     : step === 'cardLive' ? 'Done'
     : step === 'confirm' ? 'Go to sign in'
     : step === 'cred' ? 'Build my card'
+    : step === 'inviteRegister' ? 'Create account'
     : step === 'recap' ? 'Looks right' : 'Continue';
 
   // A line of explanation under the step's content (DO-Role draws it there).
@@ -1871,6 +2080,7 @@ export default function OnboardingScreen({ navigation, route }) {
     }
     if (step === 'parentDone') return navigation.navigate('Login');
     if (step === 'account') return submit();
+    if (step === 'inviteRegister') return submitInvite();
     if (step === 'cardLive' || step === 'focusLive') return setOnboardingHold(false);
     if (step === 'confirm') return navigation.navigate('Login');
     next();
@@ -1910,6 +2120,23 @@ export default function OnboardingScreen({ navigation, route }) {
                 </View>
               )}
               <Cta label={ctaLabel} onPress={onCta} disabled={!gate} busy={busy} />
+              {step === 'inviteRegister' && (
+                <>
+                  <Text style={[s.legal0, s.legalFoot]}>
+                    By continuing you agree to our{' '}
+                    <Text style={s.legal0Link} onPress={() => Linking.openURL(TERMS_URL)} accessibilityRole="link">Terms</Text>
+                    {' '}and{' '}
+                    <Text style={s.legal0Link} onPress={() => Linking.openURL(PRIVACY_URL)} accessibilityRole="link">Privacy{'\u00A0'}Policy</Text>.
+                  </Text>
+                  <View style={s.signRow}>
+                    <Text style={s.signQ}>Already have an account?</Text>
+                    <TouchableOpacity onPress={() => { keepInvite(); navigation.navigate('Login'); }} style={s.signBtn}
+                      accessibilityRole="button" hitSlop={{ left: 6, right: 10 }}>
+                      <Text style={s.signL}>Sign in</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              )}
             </View>
           )}
         </KeyboardAvoidingView>
@@ -2371,6 +2598,20 @@ const s = StyleSheet.create({
   legal0: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: T.ink2,
     textAlign: 'center', paddingTop: 2, paddingHorizontal: 20 },
   legal0Link: { color: T.ink, textDecorationLine: 'underline' },
+  legalFoot: { paddingTop: 4 },
+
+  // a partner's invite code: the welcome's quiet link, the code screen's
+  // Paste (DO-PairChild), the register foot's Sign in, the partner step's field
+  codeLink: { height: 36, marginTop: -8, alignItems: 'center', justifyContent: 'center', alignSelf: 'center', paddingHorizontal: 8 },
+  codeLinkT: { fontFamily: Fonts.regular, fontSize: 14, color: T.ink2 },
+  pasteWrap: { alignSelf: 'center', marginTop: 18 },
+  paste: { height: 44, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
+  pasteT: { fontFamily: Fonts.regular, fontSize: 15, color: T.ink },
+  signRow: { height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  signQ: { fontFamily: Fonts.regular, fontSize: 15, color: T.ink2 },
+  signBtn: { height: 44, justifyContent: 'center' },
+  signL: { fontFamily: Fonts.medium, fontSize: 15, color: T.ink },
+  partnerCode: { marginTop: 8 },
 
   // ── screen 00 (DO-Hook) ──
   w0: { flex: 1 },

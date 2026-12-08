@@ -14,6 +14,7 @@ const GROUPS = {
   coach: () => require('./DevCoupleCoach').default,
   pending: () => require('./DevPending').default,
   sync: () => require('./DevCoachSync').default,
+  invite: () => require('./DevInvite').default,
 };
 
 export default function DevCouple(props) {
