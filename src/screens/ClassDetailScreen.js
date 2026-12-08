@@ -420,13 +420,14 @@ export default function ClassDetailScreen({ route, navigation }) {
   const isCoupleLesson = item.lesson_type === 'couple';
   const lessonTypeLabel = item.lesson_type
     ? (isCoupleLesson
-        ? 'Private, couple'
+        ? 'Private couple lesson'
         : isPrivateLesson(item.lesson_type) ? 'Private' : 'Group')
     : null;
+  // Board DL-ClassDetail: a couple lesson reads "Tue 17 Nov · Private couple lesson".
   const metaLine = [
     formatDate(item.created_at),
     lessonTypeLabel,
-    isRecorded ? 'Recorded' : 'Manual input',
+    isCoupleLesson ? null : (isRecorded ? 'Recorded' : 'Manual input'),
   ].filter(Boolean).join(' · ');
   const summary = item.class_summary || '';
   const summaryLong = summary.length > 220;
