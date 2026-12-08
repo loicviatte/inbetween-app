@@ -19,10 +19,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Fonts } from '../theme';
 import { Dome, DomeText } from '../theme/dome';
 import { DomeScreen, DomeCard, Glass, BackPill, GhostButton, Initials, CoupleTone } from '../components/dome';
-import PairAvatars, { initialsOf } from '../components/couple/home/PairAvatars';
 import { ArrowUpRight } from '../components/dome/icons';
-import { getClassInputs, getNotesLinkedToClass, getNotes, saveNote, getUser } from '../storage/storage';
-import { getMyCouple } from '../storage/coupleStorage';
+import { getClassInputs, getNotesLinkedToClass, getNotes, saveNote } from '../storage/storage';
 import { getQuestionsCoveredInClass } from '../storage/coachStorage';
 import { SkeletonBox } from '../components/Skeleton';
 import { longDate, dayLabel } from '../utils/dates';
@@ -312,8 +310,6 @@ export default function ClassDetailScreen({ route, navigation }) {
   const [pickerVisible, setPickerVisible] = useState(false);
   const [asking, setAsking] = useState(false);
   const [coveredQuestions, setCoveredQuestions] = useState([]);
-  // A couple lesson: the pair it was for ({ initials: [you, partner], partnerName }).
-  const [pair, setPair] = useState(null);
 
   // DL-Motion-Tabs: the new tab's content fades in (220 ms ease-out) as the
   // pill slides; Reduce Motion switches at once.
@@ -333,7 +329,6 @@ export default function ClassDetailScreen({ route, navigation }) {
   async function load() {
     if (preview) {
       setItem(preview.item || null);
-      setPair(preview.pair || null);
       setLinkedNotes(preview.notes || []);
       setAllNotes(preview.notes || []);
       setCoveredQuestions(preview.questions || []);
@@ -348,14 +343,6 @@ export default function ClassDetailScreen({ route, navigation }) {
     setLinkedNotes(linked);
     setAllNotes(notes);
     setCoveredQuestions(covered || []);
-    if (found?.lesson_type === 'couple') {
-      // The partner is read off the dancer's current couple — only when it is
-      // the couple this lesson was for.
-      const [me, cv] = await Promise.all([getUser().catch(() => null), getMyCouple().catch(() => null)]);
-      if (cv && (!found.couple_id || found.couple_id === cv.coupleId)) {
-        setPair({ initials: [initialsOf(me?.name), initialsOf(cv.partner?.name)], partnerName: cv.partner?.name || 'your partner' });
-      }
-    }
   }
 
   useEffect(() => { load(); }, [inputId]);
@@ -458,15 +445,6 @@ export default function ClassDetailScreen({ route, navigation }) {
               </Text>
             </View>
           )}
-          {isCoupleLesson && pair ? (
-            <PairAvatars
-              initials={pair.initials}
-              size={28}
-              label={`you and ${pair.partnerName}`}
-              labelStyle={s.pairText}
-              style={s.pairRow}
-            />
-          ) : null}
         </View>
 
         {/* ── Tabs (Summary / Focus points / Notes) ── */}
@@ -617,8 +595,6 @@ const s = StyleSheet.create({
     gap: 9,
     marginTop: 12,
   },
-  pairRow: { marginTop: 10 },
-  pairText: { fontSize: 15 },
   teacherText: {
     flexShrink: 1,
     fontFamily: Fonts.regular,
