@@ -48,7 +48,7 @@
 import { supabase } from '../supabase/client';
 import { GUEST_LIVE } from './guestPartner';
 
-export const AUDIENCE_LIVE = false;
+export const AUDIENCE_LIVE = true;
 
 function notLive() {
   const e = new Error('Choosing who a focus point is for is not switched on yet.');

@@ -159,7 +159,11 @@ export async function loadStudentAssistant() {
     if (raw.class_summary) out.push(`Summary: ${clip(raw.class_summary, 600)}`);
     try {
       const parsed = typeof raw.raw_ai_json === 'string' ? JSON.parse(raw.raw_ai_json) : raw.raw_ai_json;
-      const fps = parsed?.students?.[0]?.focus_points ?? [];
+      // A couple or group lesson has one entry per dancer: only this dancer's
+      // corrections (never the partner's, nor a guest partner's kept ones).
+      const studs = parsed?.students || [];
+      const mine = studs.find((x) => x?.student_id && x.student_id === me?.id) || (studs.length === 1 ? studs[0] : null);
+      const fps = mine?.focus_points ?? [];
       fps.forEach((fp) => out.push(`Correction: ${fp.title}: ${fp.subtitle || ''}${fp.context ? ` (${clip(fp.context, 200)})` : ''}`));
     } catch {}
     if (raw.transcript) out.push(`Transcript extract: ${clip(raw.transcript, 900)}`);

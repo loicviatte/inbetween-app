@@ -345,7 +345,7 @@ async function processClassInput(supabase: any, payload: any): Promise<void> {
   // 1. Load class input (also fetch dance to determine coach category)
   const { data: classInput, error: ciError } = await supabase
     .from('class_inputs')
-    .select('id, raw_ai_json, status, dance, lesson_type, couple_id, student_id, coach_released_at')
+    .select('id, user_id, raw_ai_json, status, dance, lesson_type, couple_id, student_id, coach_released_at')
     .eq('id', class_input_id)
     .single()
 
@@ -368,6 +368,21 @@ async function processClassInput(supabase: any, payload: any): Promise<void> {
   const classDance: string[] = classInput.dance ?? []
   const isGroupClass = classInput.lesson_type === 'public' || classInput.lesson_type === 'group'
 
+  // A couple with a GUEST partner (no account yet): the guest's own points and
+  // the couple's shared points are kept straight away — active, no coach
+  // review, no notification — out of everyone's sight until the guest joins
+  // (RLS: focus_points keys on user_id, couple points on can_see_couple_points).
+  // The coach validates only the app dancer's own points, as for any couple.
+  let coupleGuestId: string | null = null
+  if (classInput.lesson_type === 'couple' && classInput.couple_id) {
+    const { data: cpl } = await supabase
+      .from('couples')
+      .select('guest_id')
+      .eq('id', classInput.couple_id)
+      .maybeSingle()
+    coupleGuestId = cpl?.guest_id ?? null
+  }
+
   // A group class makes two focus points, the same two for everyone (2b below),
   // and nothing else. The per-student pass is skipped there entirely — not just
   // its creations, its merges too. It used to hand the students the AI happened
@@ -379,6 +394,17 @@ async function processClassInput(supabase: any, payload: any): Promise<void> {
     for (const studentJson of aiData.students ?? []) {
       const studentId: string = studentJson.student_id
       if (!studentId) continue
+
+      // "guest:<uuid>" — the couple's guest partner (see yoda-extract).
+      if (isGuestStudentId(studentId)) {
+        const guestId = studentId.slice(GUEST_PREFIX.length)
+        if (!coupleGuestId || guestId !== coupleGuestId) {
+          console.warn(`[yoda-score] Skipping ${studentId}: not this class's guest partner`)
+          continue
+        }
+        await processGuestFocusPoints(supabase, guestId, studentJson, class_input_id, classDance, now, classInput.user_id)
+        continue
+      }
 
       await processStudentFocusPoints(supabase, studentId, studentJson, class_input_id, classDance, now, isGroupClass, classOpen)
     }
@@ -393,7 +419,7 @@ async function processClassInput(supabase: any, payload: any): Promise<void> {
     const privateStudentIds = [
       ...new Set(
         [classInput.student_id, ...(aiData.students ?? []).map((s: any) => s.student_id)]
-          .filter((x: string | null): x is string => !!x),
+          .filter((x: string | null): x is string => !!x && !isGuestStudentId(x)),
       ),
     ]
     for (const studentId of privateStudentIds) {
@@ -418,7 +444,7 @@ async function processClassInput(supabase: any, payload: any): Promise<void> {
       ...new Set((rosterRows ?? []).map((r: any) => r.student_id).filter((x: string) => !!x)),
     ]
     if (studentIds.length === 0) {
-      studentIds = (aiData.students ?? []).map((s: any) => s.student_id).filter((x: string) => !!x)
+      studentIds = (aiData.students ?? []).map((s: any) => s.student_id).filter((x: string) => !!x && !isGuestStudentId(x))
     }
     // Group classes surface at most 2 shared focus points.
     for (const sfp of sharedFps.slice(0, 2)) {
@@ -516,7 +542,9 @@ async function processClassInput(supabase: any, payload: any): Promise<void> {
         source_class_input_id: class_input_id,
         // Couple FP go through coach review like solo: pending_coach until the
         // couple-coach approves (or the 18h deadline auto-publishes them).
-        status: 'pending_coach',
+        // A guest couple's are kept as they come: active, nobody reviews them
+        // and nobody sees them until the guest joins (can_see_couple_points).
+        status: coupleGuestId ? 'active' : 'pending_coach',
         // No deadline yet: the 18 hour window starts when the class opens to the
         // coach (the admin's approval, or four hours) — public.release_class_to_coach.
         coach_review_deadline: null,
@@ -530,7 +558,10 @@ async function processClassInput(supabase: any, payload: any): Promise<void> {
         console.log(`[yoda-score] Created couple focus point ${sfp.title} for couple ${classInput.couple_id}`)
       }
     }
-    if (coupleCreated > 0 && !classOpen) {
+    if (coupleCreated > 0 && coupleGuestId) {
+      // Kept for the pair until the guest joins: nothing to review, nobody told.
+      console.log(`[yoda-score] ${coupleCreated} couple focus point(s) kept for guest couple ${classInput.couple_id}`)
+    } else if (coupleCreated > 0 && !classOpen) {
       // The couple's coaches hear about it when the class opens — see
       // public.release_class_to_coach. Telling them now is what used to put a
       // coach ahead of the admin.
@@ -614,6 +645,97 @@ function fallbackDanceForCoachStyle(danceStyle: string | null | undefined): stri
 function coachIdFromRow(row: any, classDance: string[]): string | null {
   const isLatin = classDance.some(d => LATIN_DANCES_TS.includes(d))
   return isLatin ? (row?.latin_coach_id ?? null) : (row?.ballroom_coach_id ?? null)
+}
+
+// ─── A couple's guest partner (no account yet) ────────────────────────────────
+
+const GUEST_PREFIX = 'guest:'
+function isGuestStudentId(v: unknown): v is string {
+  return typeof v === 'string' && v.startsWith(GUEST_PREFIX)
+}
+
+/**
+ * The guest's own focus points from a couple lesson: kept for them straight
+ * away (user_id null, guest_id set, active), with no coach review, no merge
+ * against anyone's plan, no notification, no decisions log, no readiness or
+ * reconcile — claim_guest_invite hands them over when the guest signs up.
+ */
+async function processGuestFocusPoints(
+  supabase: any,
+  guestId: string,
+  studentJson: any,
+  classInputId: string,
+  classDance: string[],
+  now: Date,
+  classCoachId: string | null,
+): Promise<void> {
+  let defaultDance: string[] = classDance
+  if (defaultDance.length === 0 && classCoachId) {
+    const { data: coachRow } = await supabase
+      .from('users')
+      .select('dance_style')
+      .eq('id', classCoachId)
+      .maybeSingle()
+    defaultDance = fallbackDanceForCoachStyle(coachRow?.dance_style)
+  }
+
+  const rows = (studentJson.focus_points ?? []).map((fpJson: any) => {
+    const tier = (fpJson.tier ?? 'supporting') as Tier
+    return {
+      user_id: null,
+      guest_id: guestId,
+      name: fpJson.title,
+      normalized_name: normalizeFocusName(fpJson.title),
+      subtitle: fpJson.subtitle ?? null,
+      context: fpJson.context ?? null,
+      dance: (fpJson.dance && fpJson.dance.length > 0) ? fpJson.dance : defaultDance,
+      drill: fpJson.drill ?? null,
+      tier,
+      category: focusCategory(fpJson.category),
+      base_score: STARTING_SCORES[tier],
+      train_target: TRAIN_TARGET_BY_TIER[tier],
+      mention_count: fpJson.mention_count ?? 0,
+      explicit_priority: fpJson.explicit_priority ?? false,
+      first_timestamp: fpJson.timestamp ?? null,
+      last_mentioned_at: now.toISOString(),
+      class_input_id: classInputId,
+      source_class_input_id: classInputId,
+      status: 'active',
+      coach_review_deadline: null,
+      group_fp: false,
+      count: 0,
+      is_archived: false,
+      is_deleted: false,
+      is_other: false,
+    }
+  })
+  const otherRows = (studentJson.other_focus_points ?? []).map((ofp: any) => ({
+    user_id: null,
+    guest_id: guestId,
+    name: ofp.title,
+    normalized_name: normalizeFocusName(ofp.title),
+    dance: (ofp.dance && ofp.dance.length > 0) ? ofp.dance : defaultDance,
+    first_timestamp: ofp.timestamp ?? null,
+    tier: 'supporting' as Tier,
+    base_score: 5,
+    class_input_id: classInputId,
+    status: 'past',
+    is_other: true,
+    count: 0,
+    is_archived: false,
+    is_deleted: false,
+    last_mentioned_at: now.toISOString(),
+  }))
+
+  if (rows.length > 0) {
+    const { error } = await supabase.from('focus_points').insert(rows)
+    if (error) console.error(`[yoda-score] guest focus_points insert error (${guestId}):`, error.message)
+    else console.log(`[yoda-score] Kept ${rows.length} focus point(s) for guest ${guestId}`)
+  }
+  if (otherRows.length > 0) {
+    const { error } = await supabase.from('focus_points').insert(otherRows)
+    if (error) console.error(`[yoda-score] guest other_focus_points insert error (${guestId}):`, error.message)
+  }
 }
 
 async function processStudentFocusPoints(

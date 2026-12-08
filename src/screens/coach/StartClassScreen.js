@@ -1527,12 +1527,14 @@ export default function StartClassScreen({ navigation }) {
         // attributes the whole couple/group lesson to the COACH. Throw so the
         // catch resets newPipelineRef and we don't run a half-initialized class.
         if (isCouple && selectedCouple) {
+          // Only dancers with an account: a guest partner has no users row
+          // (dancerB.id null). The server finds the guest from couple_id.
+          const rows = [selectedCouple.dancerA?.id, selectedCouple.dancerB?.id]
+            .filter(Boolean)
+            .map((sid) => ({ recording_id: recordingId, student_id: sid }));
           const { error: csErr } = await supabase
             .from('class_recording_students')
-            .insert([
-              { recording_id: recordingId, student_id: selectedCouple.dancerA.id },
-              { recording_id: recordingId, student_id: selectedCouple.dancerB.id },
-            ]);
+            .insert(rows);
           if (csErr) throw csErr;
         } else if (!isPrivate && Array.isArray(students) && students.length > 0) {
           const { error: csErr } = await supabase

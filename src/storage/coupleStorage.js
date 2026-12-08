@@ -420,28 +420,49 @@ export async function getMyCouples() {
   const coachId = await getUserId();
   const { data } = await supabase
     .from('couples')
-    .select('id, user_a_id, user_b_id, does_latin, does_ballroom, latin_couple_coach_id, ballroom_couple_coach_id')
+    .select('id, user_a_id, user_b_id, guest_id, does_latin, does_ballroom, latin_couple_coach_id, ballroom_couple_coach_id')
     .is('unpaired_at', null)
     .or(`latin_couple_coach_id.eq.${coachId},ballroom_couple_coach_id.eq.${coachId}`);
   if (!data || data.length === 0) return [];
 
-  const ids = Array.from(new Set(data.flatMap(c => [c.user_a_id, c.user_b_id])));
+  const ids = Array.from(new Set(data.flatMap(c => [c.user_a_id, c.user_b_id]).filter(Boolean)));
+  const guestIds = Array.from(new Set(data.map(c => c.guest_id).filter(Boolean)));
   // consent_status / age_check: Start class keeps a couple with a dancer who
   // can't be recorded yet greyed, as it does for a private student.
-  const { data: users } = await supabase.from('users').select('id, name, avatar_url, consent_status, age_check').in('id', ids);
+  // A guest partner (no account) is read from guest_dancers — the couple's
+  // coach may (guest_dancers_select → is_guest_coach).
+  const [{ data: users }, { data: guests }] = await Promise.all([
+    ids.length
+      ? supabase.from('users').select('id, name, avatar_url, consent_status, age_check').in('id', ids)
+      : Promise.resolve({ data: [] }),
+    guestIds.length
+      ? supabase.from('guest_dancers').select('id, first_name, role').in('id', guestIds)
+      : Promise.resolve({ data: [] }),
+  ]);
   const byId = new Map((users || []).map(u => [u.id, u]));
+  const guestById = new Map((guests || []).map(g => [g.id, g]));
   const dancer = (id, u) => ({
     id, name: u?.name || 'Dancer', avatarUrl: u?.avatar_url || null,
     consent_status: u?.consent_status || 'not_required', age_check: u?.age_check || null,
   });
+  // A guest has no account: no id, no avatar, nothing to consent to in the app.
+  const guestDancer = (guestId, g) => ({
+    id: null, guestId, isGuest: true, name: g?.first_name || 'Partner', avatarUrl: null,
+    role: g?.role || null, consent_status: 'not_required', age_check: null,
+  });
 
   return data.map(c => {
-    const a = byId.get(c.user_a_id), b = byId.get(c.user_b_id);
+    const a = byId.get(c.user_a_id);
+    const g = c.guest_id ? guestById.get(c.guest_id) : null;
+    const b = c.guest_id ? null : byId.get(c.user_b_id);
+    const dancerB = c.guest_id ? guestDancer(c.guest_id, g) : dancer(c.user_b_id, b);
     return {
       coupleId: c.id,
       dancerA: dancer(c.user_a_id, a),
-      dancerB: dancer(c.user_b_id, b),
-      name: `${(a?.name || '?').split(' ')[0]} & ${(b?.name || '?').split(' ')[0]}`,
+      dancerB,
+      guestId: c.guest_id || null,
+      hasGuest: !!c.guest_id,
+      name: `${(a?.name || '?').split(' ')[0]} & ${(dancerB.isGuest ? (g?.first_name || '?') : (b?.name || '?')).split(' ')[0]}`,
       doesLatin: c.does_latin,
       doesBallroom: c.does_ballroom,
       latinCoupleCoachId: c.latin_couple_coach_id,

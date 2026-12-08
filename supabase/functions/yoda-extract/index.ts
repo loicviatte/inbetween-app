@@ -367,7 +367,7 @@ const SYSTEM_PROMPT = `You are Yoda Extract, a specialized AI that processes coa
 - lesson_type: "private", "group", "public", or "couple" ("group" and "public" are both multi-student classes and follow the same rules)
 - coach_name: string
 - coach_speaker_id: string (e.g. "A")
-- students: array of { id, name }
+- students: array of { id, name } (couple lesson: also role, "leader" or "follower")
 - existing_focus_points: array of { id, name, subtitle, tier } — focus points already in the system for each student
 - transcript: raw lesson transcript with paragraph timestamps in format [MM:SS - MM:SS] Speaker X: ...
 
@@ -389,6 +389,8 @@ NOT a focus point:
 - Group / public lesson → corrections addressed to the whole class ("you guys", "everyone", "the class"), and any genuinely class-wide teaching point, go into "shared_focus_points" (applies to every student, no student_id). HARD LIMIT: at most 2 shared_focus_points for a group/public lesson — keep only the 2 most important by the SELECTING criteria; the rest go to other_focus_points.
 - Group / public lesson → a correction that is clearly aimed at ONE individual but whose student is NOT clearly named is neither personal nor shared → put it in other_focus_points (do not surface it, do not guess a name, do not force it onto the whole class).
 - Couple lesson (the two students are dance partners): a correction about how the pair moves TOGETHER — shared timing, connection, frame as a couple, spatial awareness as a unit, lead/follow communication, one dancer making room or angle for the other → put it in "shared_focus_points" (it belongs to the couple, no student_id). A correction aimed at ONE dancer's own body ("Alex, your individual posture") → that dancer's focus_points using their student_id. When in doubt on a couple lesson, default a partnering correction to shared_focus_points.
+- Couple lesson: each student carries a role, "leader" or "follower". Use it to tell the two apart when the coach does not say a name: "when you lead her", "your lead", "the man" → the leader; "when he leads you", "your follow", "the lady" → the follower. A correction to ONE dancer's own body still goes to that dancer's focus_points.
+- A student id can look like "guest:<uuid>" (a partner who has no account yet). Treat them exactly like any other student, and copy their id as given, prefix included, into student_id.
 - Couple lesson: one partnering fix is usually taught as two halves, an instruction to each dancer in turn ("give her the space through the pivot" / "take the step more diagonal so he can pass"). Those two halves are ONE shared focus point, written from the couple's side — not two personal ones.
 - Couple lesson: 1 to 3 shared_focus_points, and at least one. A couple lesson is taught to the pair, so the single most important partnering correction belongs to them. Never pad to reach a number: a shared focus point must be a real correction the coach actually made and spent time on, chosen by the SELECTING criteria below. If the lesson genuinely contained no partnering work at all — which is rare for a couple — return an empty list rather than promoting an individual correction.
 - Generic motivational talk, admin, or vague observations → coach_knowledge only, no focus point created
@@ -1063,6 +1065,73 @@ async function rerunCoupleShared(classInputId: string): Promise<Record<string, u
   }
 }
 
+// ─── Couple roster: roles + a guest partner ──────────────────────────────────
+
+const GUEST_PREFIX = 'guest:'
+function isGuestStudentId(v: unknown): boolean {
+  return typeof v === 'string' && v.startsWith(GUEST_PREFIX)
+}
+
+/**
+ * The couple lesson's roster as the model should see it: each account dancer
+ * with their role, plus the guest partner (no account) as "guest:<uuid>".
+ * Returns null when the class has no couple to read (roster left as is).
+ */
+async function coupleRoster(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  classInputId: string,
+  students: { id: string; name: string }[],
+): Promise<{ id: string; name: string; role?: string }[] | null> {
+  const { data: ci } = await supabase
+    .from('class_inputs')
+    .select('couple_id')
+    .eq('id', classInputId)
+    .maybeSingle()
+  const coupleId = (ci as any)?.couple_id
+  if (!coupleId) return null
+  const { data: c } = await supabase
+    .from('couples')
+    .select('user_a_id, user_b_id, guest_id, leader_user_id')
+    .eq('id', coupleId)
+    .maybeSingle()
+  if (!c) return null
+  const couple = c as any
+
+  let guest: { id: string; first_name: string; role: string } | null = null
+  if (couple.guest_id) {
+    const { data: g } = await supabase
+      .from('guest_dancers')
+      .select('id, first_name, role')
+      .eq('id', couple.guest_id)
+      .maybeSingle()
+    if (g) guest = g as any
+  }
+
+  const roleOf = (userId: string): string | undefined => {
+    if (guest) {
+      // The app dancer takes the role the guest doesn't have.
+      if (userId === couple.user_a_id || userId === couple.user_b_id) {
+        return guest.role === 'leader' ? 'follower' : 'leader'
+      }
+      return undefined
+    }
+    if (!couple.leader_user_id) return undefined
+    if (userId === couple.leader_user_id) return 'leader'
+    if (userId === couple.user_a_id || userId === couple.user_b_id) return 'follower'
+    return undefined
+  }
+
+  const roster: { id: string; name: string; role?: string }[] = students.map((s) => {
+    const role = roleOf(s.id)
+    return role ? { ...s, role } : { ...s }
+  })
+  if (guest) {
+    roster.push({ id: `${GUEST_PREFIX}${guest.id}`, name: guest.first_name, role: guest.role })
+  }
+  return roster
+}
+
 // ─── Processing logic ─────────────────────────────────────────────────────────
 
 async function processRecord(record: ClassInputRecord): Promise<void> {
@@ -1200,7 +1269,23 @@ async function processRecord(record: ClassInputRecord): Promise<void> {
       }
     }
 
-    // Load existing focus points for each student (for merge detection)
+    // Couple lesson: each dancer's role (leader/follower) helps the model tell
+    // them apart ("when you lead her" → the leader). A partner without an
+    // account (couples.guest_id) joins the roster as "guest:<uuid>", so their
+    // own corrections are attributed to them; yoda-score keeps those for the
+    // guest, out of everyone's sight, until they join.
+    let rosterStudents: { id: string; name: string; role?: string }[] = students
+    if (lesson_type === 'couple') {
+      try {
+        const roster = await coupleRoster(supabase, id, students)
+        if (roster) rosterStudents = roster
+      } catch (err) {
+        console.warn(`[yoda-extract] couple roster for ${id} failed (non-fatal):`, err instanceof Error ? err.message : String(err))
+      }
+    }
+
+    // Load existing focus points for each student (for merge detection).
+    // A guest has none to merge into: their points are kept as they come.
     const existingFPsByStudent: Record<string, any[]> = {}
     for (const s of students) {
       const { data: fps } = await supabase
@@ -1213,7 +1298,7 @@ async function processRecord(record: ClassInputRecord): Promise<void> {
     }
 
     // Build user message
-    const studentsWithFPs = students.map(s => ({
+    const studentsWithFPs = rosterStudents.map(s => ({
       ...s,
       existing_focus_points: existingFPsByStudent[s.id] ?? [],
     }))
@@ -1284,7 +1369,9 @@ async function processRecord(record: ClassInputRecord): Promise<void> {
 
     // Update practice_point_1 / practice_point_2 / class_summary on class_inputs
     const aiData = parsed as any
-    const firstStudent = aiData.students?.[0]
+    // The class's summary comes from a dancer with an account, never a guest.
+    const firstStudent = (aiData.students ?? []).find((st: any) => !isGuestStudentId(st?.student_id))
+      ?? aiData.students?.[0]
     const updates: any = {}
     if (firstStudent?.focus_points?.length > 0) {
       if (firstStudent.focus_points[0]) updates.practice_point_1 = firstStudent.focus_points[0].title
@@ -1481,6 +1568,7 @@ Return ONLY a JSON array of numbers, e.g. [1, 3]. No explanation.`,
       for (const studentResult of aiData2.students ?? []) {
         const fps = studentResult.focus_points ?? []
         if (fps.length === 0) continue
+        if (isGuestStudentId(studentResult.student_id)) continue // no uuid to store against
         await generateAlternatives(supabase, id, studentResult.student_id, fps)
       }
     } catch (altErr) {

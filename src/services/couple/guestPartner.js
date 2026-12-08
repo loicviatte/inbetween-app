@@ -8,7 +8,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../supabase/client';
 
-export const GUEST_LIVE = false;
+export const GUEST_LIVE = true;
 
 function notLive() {
   const e = new Error('Guest partners are not switched on yet.');
