@@ -548,13 +548,16 @@ export default function NotificationsScreen({ navigation }) {
     const stillHasPending =
       COACH_ACTION_TYPES.has(notif.type) && !isStudentSideFocus &&
       (!linkedClassInputId || pendingClassInputIds.has(linkedClassInputId));
-    const lookUnread = unreadIds.has(notif.id) || stillHasPending || isActionable;
+    // A duplicate to decide keeps its gold "Review" until decided, but once opened
+    // it reads as read (no dot) — attendance still to answer keeps its dot.
+    const wantsDot = isActionable && !(notif.type === 'merge_request_student' && notif.read === true);
+    const lookUnread = unreadIds.has(notif.id) || stillHasPending || wantsDot;
     const cta = isActionable || lookUnread || notif.type === 'transcript_ready' || isStudentSideFocus
       ? (isCoach && meta.coachCta) || meta.cta
       : null;
     // A lesson's own news carries the coach's initial, like a message from them.
     const fromCoach = !isCoach && coachFirst && (notif.type === 'transcript_ready' || isStudentSideFocus);
-    return { meta, isActionable, lookUnread, cta, fromCoach };
+    return { meta, isActionable, wantsDot, lookUnread, cta, fromCoach };
   }
 
   // Attendance still to answer can't be swiped away; the rest can.
@@ -576,7 +579,7 @@ export default function NotificationsScreen({ navigation }) {
   }
 
   function renderRow(notif, index) {
-    const { meta, isActionable, lookUnread, cta, fromCoach } = describe(notif);
+    const { meta, isActionable, wantsDot, lookUnread, cta, fromCoach } = describe(notif);
 
     const row = (
       <Pressable
@@ -604,7 +607,7 @@ export default function NotificationsScreen({ navigation }) {
           {!!notif.body && <Text style={st.text} numberOfLines={2}>{notif.body}</Text>}
           {cta ? <Text style={st.cta}>{cta} →</Text> : null}
         </View>
-        <View style={[st.dot, !(unreadIds.has(notif.id) || isActionable) && { backgroundColor: 'transparent' }]} />
+        <View style={[st.dot, !(unreadIds.has(notif.id) || wantsDot) && { backgroundColor: 'transparent' }]} />
       </Pressable>
     );
 
@@ -613,8 +616,8 @@ export default function NotificationsScreen({ navigation }) {
 
   // A row of the dark list (DN-Notifications): round tile, title, time, dot.
   function renderDomeRow(notif, index) {
-    const { meta, isActionable, lookUnread, cta, fromCoach } = describe(notif);
-    const dot = unreadIds.has(notif.id) || isActionable;
+    const { meta, isActionable, wantsDot, lookUnread, cta, fromCoach } = describe(notif);
+    const dot = unreadIds.has(notif.id) || wantsDot;
     const time = formatTime(notif.created_at);
 
     const row = (

@@ -93,8 +93,10 @@ export default function MergeDecisionScreen({ route, navigation }) {
         const a = shape((fps || []).find((f) => f.id === mr.focus_a));
         const b = shape((fps || []).find((f) => f.id === mr.focus_b));
         // The coach the "Keep both" one goes back to: the coach of that style.
-        const dance = (b || a)?.dance;
-        const cat = dance ? (LATIN_DANCES.some((d) => dance.toLowerCase().includes(d.toLowerCase())) ? 'latin' : 'ballroom') : null;
+        // focus_points.dance is a list (["Rumba","Cha cha"]) on most rows, text on old ones.
+        const raw = (b || a)?.dance;
+        const dance = (Array.isArray(raw) ? raw.join(' ') : String(raw || '')).toLowerCase();
+        const cat = dance ? (LATIN_DANCES.some((d) => dance.includes(d.toLowerCase())) ? 'latin' : 'ballroom') : null;
         const coach = await (cat ? getMyCoachForCategory(cat) : getMyCoach()).catch(() => null);
         if (!alive) return;
         setState({
