@@ -35,6 +35,9 @@ const STATS_ROLL = { units: [300, 1100], others: [350, 900], samples: 8 };
 const LINE_T0 = 500;
 const LINE_MS = 1250;
 const AnimatedLine = Animated.createAnimatedComponent(Line);
+// The intro plays once per app launch: the dashboard remounts on every visit to
+// the Stats tab, and after the first one its numbers should simply be there.
+let statsIntroPlayed = false;
 const AnimatedPolyline = Animated.createAnimatedComponent(Polyline);
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
@@ -152,11 +155,12 @@ function TrendHero({ trend, onOpen, clock, intro }) {
   const L = seg[seg.length - 1];
   const dotT = (i) => LINE_T0 - 20 + LINE_MS * invEase(EASE_LINE, L > 0 ? seg[i] / L : 0);
   // [L+1, L+5] at offset L+3 shows nothing; at 0, the whole line.
-  const dash = L > 1 ? {
+  const dash = clock && L > 1 ? {
     strokeDasharray: [L + 1, L + 5],
     strokeDashoffset: ramp(clock, LINE_T0, LINE_MS, L + 3, 0, EASE_LINE),
   } : null;
-  const gridO = ramp(clock, 150, 400, 0, 1, EASE_OUT);
+  // No clock (at rest, or a later visit): plain props, nothing animated left to stick.
+  const gridO = clock ? ramp(clock, 150, 400, 0, 1, EASE_OUT) : 1;
 
   return (
     <View style={s.hero}>
@@ -223,13 +227,13 @@ function TrendHero({ trend, onOpen, clock, intro }) {
               <AnimatedPolyline points={pts} fill="none" stroke="url(#trendLine)" strokeWidth={2.2} strokeLinejoin="miter" strokeLinecap="round" {...dash} />
 
               {/* the picked week */}
-              <AnimatedLine x1={x(sel)} y1={PAD_T} x2={x(sel)} y2={H} stroke="rgba(255,255,255,0.45)" strokeWidth={1} strokeDasharray="2 4" opacity={ramp(clock, 1650, 400, 0, 1, EASE_OUT)} />
+              <AnimatedLine x1={x(sel)} y1={PAD_T} x2={x(sel)} y2={H} stroke="rgba(255,255,255,0.45)" strokeWidth={1} strokeDasharray="2 4" opacity={clock ? ramp(clock, 1650, 400, 0, 1, EASE_OUT) : 1} />
 
               {trend.map((t, i) => (
                 i === sel ? null : (
                   <AnimatedCircle
                     key={t.week}
-                    cx={x(i)} cy={y(t.minutes)} r={pop(clock, dotT(i), 180, 200, 1.45, 3.2)}
+                    cx={x(i)} cy={y(t.minutes)} r={clock ? pop(clock, dotT(i), 180, 200, 1.45, 3.2) : 3.2}
                     fill={DOT_FILL}
                     stroke={Dome.gold}
                     strokeOpacity={0.35 + (0.6 * i) / Math.max(1, last)}
@@ -237,7 +241,7 @@ function TrendHero({ trend, onOpen, clock, intro }) {
                   />
                 )
               ))}
-              <AnimatedCircle cx={x(sel)} cy={y(cur.minutes)} r={pop(clock, dotT(sel), 180, 200, 1.9, 5)} fill={Dome.goldSoft} stroke={DOT_FILL} strokeWidth={2} />
+              <AnimatedCircle cx={x(sel)} cy={y(cur.minutes)} r={clock ? pop(clock, dotT(sel), 180, 200, 1.9, 5) : 5} fill={Dome.goldSoft} stroke={DOT_FILL} strokeWidth={2} />
 
               {ticks.map((t) => (
                 <SvgText
@@ -324,6 +328,7 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
   const introPendingRef = useRef(true);
   const introStartRef = useRef(false);
   const introAnimRef = useRef(null);
+  const [introRunning, setIntroRunning] = useState(false);
   useEffect(() => {
     if (!introStartRef.current) return;
     introStartRef.current = false;
@@ -331,7 +336,8 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
       Animated.timing(clocks.j, { toValue: CLOCK_J_END, duration: CLOCK_J_END, easing: (t) => t, useNativeDriver: false }),
       Animated.timing(clocks.n, { toValue: CLOCK_N_END, duration: CLOCK_N_END, easing: (t) => t, useNativeDriver: true }),
     ]);
-    introAnimRef.current.start();
+    setIntroRunning(true);
+    introAnimRef.current.start(() => { clocks.j.setValue(CLOCK_J_END); setIntroRunning(false); });
   }, [data, loading, clocks]);
   useEffect(() => () => introAnimRef.current?.stop(), []);
 
@@ -395,7 +401,8 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
   let intro = false;
   if (introPendingRef.current) {
     introPendingRef.current = false;
-    if (!reduceMotion()) {
+    if (!reduceMotion() && !statsIntroPlayed) {
+      statsIntroPlayed = true;
       intro = true;
       clocks.j.setValue(0);
       clocks.n.setValue(0);
@@ -426,7 +433,7 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
 
       {/* ── this week · trend ── */}
       {trend.some((t) => t.minutes > 0) ? (
-        <TrendHero trend={trend} onOpen={() => openDetail('trend')} clock={clocks.j} intro={intro} />
+        <TrendHero trend={trend} onOpen={() => openDetail('trend')} clock={intro || introRunning ? clocks.j : null} intro={intro} />
       ) : (
         <EmptyHero onOpen={() => openDetail('trend')} />
       )}
@@ -462,7 +469,7 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
                 <View style={s.fText}>
                   <Text style={s.fName} numberOfLines={2}>{f.name}</Text>
                 </View>
-                <FocusProgress done={f.done ?? 0} target={f.target ?? 0} clock={clocks.n} base={segBase[i]} />
+                <FocusProgress done={f.done ?? 0} target={f.target ?? 0} clock={intro || introRunning ? clocks.n : null} base={segBase[i]} />
                 <Chevron />
               </TouchableOpacity>
             </React.Fragment>
@@ -496,7 +503,7 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
             <Text style={s.tNum} allowFontScaling={false}>{momentum.score ?? '–'}</Text>
             {momentum.score !== null ? ' /100' : ''}
           </Text>
-          <Meter percent={momentum.score ?? 0} style={s.tMeter} clock={clocks.n} />
+          <Meter percent={momentum.score ?? 0} style={s.tMeter} clock={intro || introRunning ? clocks.n : null} />
           <View style={s.tFoot}>
             <Text style={s.tFootMain} numberOfLines={1}>{momentum.band || 'Not enough practice yet'}</Text>
             {momentum.score !== null ? (
@@ -521,7 +528,7 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
           </Text>
           <View style={s.sq}>
             {trend.map((t, i) => (
-              <Animated.View key={t.week} style={[s.sqCell, t.minutes > 0 && s.sqOn, { transform: [{ scale: pop(clocks.n, 2150 + 60 * i, 140, 160, 1.35) }] }]} />
+              <Animated.View key={t.week} style={[s.sqCell, t.minutes > 0 && s.sqOn, (intro || introRunning) ? { transform: [{ scale: pop(clocks.n, 2150 + 60 * i, 140, 160, 1.35) }] } : null]} />
             ))}
           </View>
           <View style={s.tFoot}>
@@ -550,7 +557,7 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
                 <Text style={[s.dn, d.sessions === 0 && s.dMuted]} numberOfLines={1}>{d.name}</Text>
                 <View style={s.dt}>
                   {d.sessions > 0 && (
-                    <Animated.View style={[s.dtFill, { width: `${(d.sessions / topDance.sessions) * 100}%`, transformOrigin: 'left', transform: [{ scaleX: ramp(clocks.n, 2500 + 100 * i, 600) }] }]} />
+                    <Animated.View style={[s.dtFill, { width: `${(d.sessions / topDance.sessions) * 100}%`, ...((intro || introRunning) ? { transformOrigin: 'left', transform: [{ scaleX: ramp(clocks.n, 2500 + 100 * i, 600) }] } : null) }]} />
                   )}
                 </View>
                 <Text style={[s.dv, d.sessions === 0 && s.dMuted]}>{d.sessions}</Text>
