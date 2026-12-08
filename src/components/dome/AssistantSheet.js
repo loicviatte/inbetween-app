@@ -20,9 +20,12 @@ import { Fonts } from '../../theme';
 import { callClaudeChat } from '../../services/ai/anthropic';
 import { loadStudentAssistant, loadCoachAssistant, splitRef } from '../../services/ai/assistantContext';
 import { transcribeAudio } from '../../services/ai/transcribe';
-import { trackDiagnostic } from '../../services/analytics';
+import { supabase } from '../../services/supabase/client';
 import { startTrainingSession } from '../../utils/algorithm';
 import { getActiveSession } from '../../storage/activeSession';
+
+// A message's id: enough to key one vote per answer.
+const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 const AI_MARK = require('../../../assets/ai-mark.png');
 const EXTEND = 48; // the sheet runs this far below the screen: no bottom corners
@@ -174,7 +177,7 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
         if (focus?.name) c = withFocus(c, focus);
         if (!alive) return;
         setCtx(c);
-        setMsgs((m) => (m.length ? m : [{ role: 'assistant', content: c.greeting, greeting: true }]));
+        setMsgs((m) => (m.length ? m : [{ id: newId(), role: 'assistant', content: c.greeting, greeting: true }]));
       } catch {
         if (alive) setMsgs((m) => (m.length ? m : [{ role: 'assistant', content: 'Hi! Ask me anything about your dancing.', greeting: true }]));
       }
@@ -222,6 +225,9 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const pans = useMemo(() => ({ handle: makePan('handle'), veil: makePan('veil') }), [TOP_FULL, TOP_HALF, H]);
 
+  const focusId = focus?.couple ? null : (focus?.id || null);
+  const msgsRef = useRef(msgs);
+  msgsRef.current = msgs;
   const chatting = msgs.some((m) => m.role === 'user');
   const chips = !ctx ? [] : chatting ? ctx.followChips : ctx.chips;
 
@@ -239,7 +245,7 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
       const history = next.filter((m) => !m.greeting && !m.error).slice(-16);
       const reply = await callClaudeChat(ctx?.system || 'You are the InBetween app assistant for dancers and coaches.', history, 600);
       const { text: answer, ref } = splitRef(reply);
-      setMsgs((m) => [...m, { role: 'assistant', content: answer || '…', source: ref && ctx?.refs?.[ref] ? ctx.refs[ref] : null }]);
+      setMsgs((m) => [...m, { id: newId(), role: 'assistant', content: answer || '…', question: q, source: ref && ctx?.refs?.[ref] ? ctx.refs[ref] : null }]);
     } catch {
       setMsgs((m) => [...m, { role: 'assistant', content: 'I could not answer just now. Check your connection and try again.', error: true }]);
     } finally {
@@ -271,11 +277,38 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigation]);
 
+  // A vote is kept with what was asked and answered (assistant_feedback): the
+  // person's own assistant reads it back, the admin dashboard lists it.
+  // Same thumb again withdraws it.
   const rate = useCallback((i, r) => {
-    setMsgs((m) => m.map((x, j) => (j === i ? { ...x, rate: x.rate === r ? null : r } : x)));
+    const cur = msgsRef.current[i];
+    if (!cur) return;
+    const msg = { ...cur, rate: cur.rate === r ? null : r };
+    setMsgs((m) => m.map((x, j) => (j === i ? { ...x, rate: msg.rate } : x)));
     Haptics.selectionAsync().catch(() => {});
-    trackDiagnostic(`assistant_feedback ${role} ${r}`);
-  }, [role]);
+    if (!msg?.id) return;
+    (async () => {
+      try {
+        const { data: auth } = await supabase.auth.getUser();
+        const uid = auth?.user?.id;
+        if (!uid) return;
+        if (!msg.rate) {
+          await supabase.from('assistant_feedback').delete().eq('user_id', uid).eq('message_id', msg.id);
+          return;
+        }
+        await supabase.from('assistant_feedback').upsert({
+          user_id: uid,
+          message_id: msg.id,
+          role,
+          rating: msg.rate,
+          question: msg.question ? String(msg.question).slice(0, 2000) : null,
+          answer: String(msg.content).slice(0, 4000),
+          focus_point_id: focusId || null,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'user_id,message_id' });
+      } catch {}
+    })();
+  }, [role, focusId]);
 
   async function toggleMic() {
     if (transcribing) return;

@@ -32,6 +32,33 @@ const VOICE =
   'answer it straight away from the most recent and most relevant facts instead of asking which one. ' +
   'Never repeat your opening line: reply to what the user just wrote, even a simple hello.';
 
+// ─── Taste ─────────────────────────────────────────────────────────────
+
+// The person's own taste, from their 👍 / 👎 (assistant_feedback): their most
+// recent liked and disliked answers, read back so each one shapes their
+// assistant over time — the length, tone and kind of answer that works for them.
+async function loadTaste(userId) {
+  if (!userId) return '';
+  try {
+    const { data } = await supabase
+      .from('assistant_feedback')
+      .select('rating, question, answer, updated_at')
+      .eq('user_id', userId)
+      .order('updated_at', { ascending: false })
+      .limit(30);
+    const rows = data || [];
+    const pick = (r) => rows.filter((x) => x.rating === r).slice(0, 5)
+      .map((x) => `• Q: ${clip(x.question || '(their opening)', 160)}\n  A: ${clip(x.answer, 320)}`).join('\n');
+    const up = pick('up');
+    const down = pick('down');
+    if (!up && !down) return '';
+    return `\nHOW THIS PERSON LIKES THEIR ANSWERS (from their own 👍 / 👎 — follow it)
+${up ? `Answers they liked:\n${up}\n` : ''}${down ? `Answers they disliked:\n${down}\n` : ''}Match what they liked (length, tone, how concrete, how it is built) and avoid what they disliked. Do not mention these votes.\n`;
+  } catch {
+    return '';
+  }
+}
+
 // ─── Student ──────────────────────────────────────────────────────────────
 
 // What the dancer's own session can read directly: their name, focus points,
@@ -60,11 +87,12 @@ async function loadStudentDirect(userId) {
 
 export async function loadStudentAssistant() {
   const me = await supabase.auth.getUser().then(({ data }) => data?.user || null).catch(() => null);
-  const [server, direct, readiness, sessionsThisWeek] = await Promise.all([
+  const [server, direct, readiness, sessionsThisWeek, taste] = await Promise.all([
     getTeacherContextForAI().catch(() => null),
     loadStudentDirect(me?.id).catch(() => ({})),
     getLessonReadiness().catch(() => null),
     getTrainingSessionsThisWeek().catch(() => 0),
+    loadTaste(me?.id),
   ]);
   const pick = (k) => (Array.isArray(server?.[k]) ? (server[k].length ? server[k] : direct[k]) : (server?.[k] || direct[k]));
   const ctx = {
@@ -134,6 +162,7 @@ ${lessonLines}
 ${knowledge ? `\nHOW ${coachFirst.toUpperCase()} TEACHES\n${knowledge}\n` : ''}
 You opened the conversation with: "${greeting}"
 
+${taste}
 ${VOICE}
 ${REF_RULE}`;
 
@@ -162,12 +191,13 @@ ${REF_RULE}`;
 export async function loadCoachAssistant() {
   const { data: auth } = await supabase.auth.getUser();
   const coachId = auth?.user?.id || null;
-  const [students, questions, meRow] = await Promise.all([
+  const [students, questions, meRow, taste] = await Promise.all([
     getMyStudents().catch(() => []),
     getPendingQuestions().catch(() => []),
     coachId
       ? supabase.from('users').select('name, dance_style').eq('id', coachId).maybeSingle().then((r) => r.data).catch(() => null)
       : null,
+    loadTaste(coachId),
   ]);
 
   const firstName = first(meRow?.name);
@@ -205,6 +235,7 @@ ${studentLines}
 ${questionLines ? `\nQUESTIONS WAITING FOR AN ANSWER\n${questionLines}\n` : ''}
 You opened the conversation with: "${greeting}"
 
+${taste}
 ${VOICE}
 ${REF_RULE}`;
 
