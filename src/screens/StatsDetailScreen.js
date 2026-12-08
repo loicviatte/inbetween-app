@@ -6,9 +6,9 @@
 // The bundle arrives in route params, already fetched by the dashboard, so the
 // detail can never disagree with the card that opened it.
 import React, { useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, useWindowDimensions } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Pressable, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import Svg, { Defs, LinearGradient as SvgGradient, Stop, Line, Circle, Text as SvgText } from 'react-native-svg';
+import Svg, { Defs, LinearGradient as SvgGradient, Stop, Line, Circle, Path, Text as SvgText } from 'react-native-svg';
 import { Fonts } from '../theme';
 import { Dome, DomeType } from '../theme/dome';
 import { DomeScreen, DomeCard, BackPill } from '../components/dome';
@@ -157,7 +157,7 @@ function LessonRow({ l, first, navigation }) {
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 // ─── One week, from the inside ───────────────────────────────────────────────
-// The trend card can only say how many minutes a week holds. This says what they
+// The chart can only say how many minutes a week holds. This says what they
 // were made of — which days carried them, which focus points got the work, and
 // whether a lesson landed in the middle of it.
 function WeekCard({ week, goal, navigation, coupleId }) {
@@ -170,10 +170,7 @@ function WeekCard({ week, goal, navigation, coupleId }) {
 
   return (
     <>
-      <SecHead
-        title={isCurrent ? 'This week' : weekLabel(week.week)}
-        side={isCurrent ? weekLabel(week.week) : week.metGoal ? 'goal met' : minutes === 0 ? 'no practice' : 'below goal'}
-      />
+      <SecHead title="Minutes trained per day" />
       <DomeCard tone="warm" style={s.card} contentStyle={s.weekIn}>
         <View style={s.days}>
           {DAYS.map((name, i) => {
@@ -186,7 +183,7 @@ function WeekCard({ week, goal, navigation, coupleId }) {
                   {m > 0 ? (
                     <LinearGradient
                       colors={[Dome.goldSoft, 'rgba(240,194,74,0.08)']}
-                      style={[s.dayFill, { height: `${Math.max(14, (m / busiest) * 100)}%` }]}
+                      style={[s.dayFill, { height: Math.round(6 + (44 * m) / busiest) }]}
                     />
                   ) : (
                     <View style={[s.dayDot, ahead && s.dayDotAhead]} />
@@ -209,8 +206,8 @@ function WeekCard({ week, goal, navigation, coupleId }) {
                 <Text style={s.weekFootNum}>{minutes}</Text>
                 {` min · ${sessions} ${sessions === 1 ? 'session' : 'sessions'}`}
               </Text>
-              <Text style={[s.weekFootSide, short === 0 && s.weekFootMet]}>
-                {short === 0 ? 'goal met' : isCurrent ? `${short} min to goal` : `${short} min short`}
+              <Text style={s.weekFootSide}>
+                {short === 0 ? 'Goal met' : isCurrent ? `${short} min to goal` : `${short} min short`}
               </Text>
             </>
           )}
@@ -230,11 +227,11 @@ function WeekCard({ week, goal, navigation, coupleId }) {
                 style={s.fw}
                 activeOpacity={0.7}
                 accessibilityRole="button"
-                accessibilityLabel={`Train ${f.name} again. ${f.sessions} sessions, ${f.minutes} minutes.`}
+                accessibilityLabel={`${f.name}, ${f.sessions} ${f.sessions === 1 ? 'session' : 'sessions'}, ${f.minutes} minutes. Train again`}
                 onPress={() => openFocusSession(navigation, f.id, { coupleId })}
               >
                 <View style={s.fwText}>
-                  <Text style={s.fwName} numberOfLines={2}>{f.name}</Text>
+                  <Text style={s.fwName} numberOfLines={1}>{f.name}</Text>
                   <Text style={s.fwMeta}>
                     {f.sessions} {f.sessions === 1 ? 'session' : 'sessions'} · {f.minutes} min
                   </Text>
@@ -259,129 +256,180 @@ function WeekCard({ week, goal, navigation, coupleId }) {
 
 // ─── The trend, drawn ────────────────────────────────────────────────────────
 // One stem per week, rising from the floor to its minutes: gold when the week met
-// the goal, white when it fell short. The week shown below carries a halo.
+// the goal, white when it fell short. Each week is a tap column; the one shown
+// below sits in a lighter band with a ring round its dot.
 const CW = 314;
 const CH = 170;
 const FLOOR = 140;
 const CEIL = 23;
-function TrendChart({ trend, goal, peak, sel }) {
+const COL = 0.104;                         // a tap column, as a share of the chart's width
+function TrendChart({ trend, goal, peak, sel, onSelect }) {
   const { width } = useWindowDimensions();
   const w = width - Dome.side * 2 - 46;   // card border 1 + padding 22, each side
+  const h = (w * CH) / CW;
   const n = trend.length;
   const x = (i) => (n <= 1 ? CW / 2 : 10 + (i * (CW - 20)) / (n - 1));
   const y = (m) => FLOOR - (Math.max(0, m) / peak) * (FLOOR - CEIL);
   const gy = y(goal);
   const mid = Math.floor((n - 1) / 2);
   const labels = n ? [[0, 'start'], [mid, 'middle'], [n - 1, 'end']].filter((l, k, a) => a.findIndex((o) => o[0] === l[0]) === k) : [];
+  // A week is named by the month it ends in (28 Sep – 4 Oct reads Oct).
+  const monthOf = (iso) => { const a = new Date(iso); return MONTHS[new Date(a.getFullYear(), a.getMonth(), a.getDate() + 6).getMonth()]; };
+  const colW = w * COL;
 
   return (
-    <Svg width={w} height={(w * CH) / CW} viewBox={`0 0 ${CW} ${CH}`}>
-      {/* userSpaceOnUse: a straight line has a zero-width box, which a
-          bounding-box gradient cannot paint. */}
-      <Defs>
-        {trend.map((t, i) => (
-          <SvgGradient key={t.week} id={`td${i}`} gradientUnits="userSpaceOnUse" x1="0" y1={FLOOR} x2="0" y2={y(t.minutes)}>
-            <Stop offset="0" stopColor={t.metGoal ? Dome.gold : '#ffffff'} stopOpacity="0" />
-            <Stop offset="1" stopColor={t.metGoal ? Dome.goldSoft : '#ffffff'} stopOpacity={t.metGoal ? 1 : 0.55} />
+    <View style={{ width: w, height: h }}>
+      <Svg width={w} height={h} viewBox={`0 0 ${CW} ${CH}`}>
+        {/* userSpaceOnUse: a straight line has a zero-width box, which a
+            bounding-box gradient cannot paint. */}
+        <Defs>
+          {trend.map((t, i) => (
+            <SvgGradient key={t.week} id={`td${i}`} gradientUnits="userSpaceOnUse" x1="0" y1={FLOOR} x2="0" y2={y(t.minutes)}>
+              <Stop offset="0" stopColor={t.metGoal ? Dome.gold : '#ffffff'} stopOpacity="0" />
+              <Stop offset="1" stopColor={t.metGoal ? Dome.goldSoft : '#ffffff'} stopOpacity={t.metGoal ? 1 : 0.55} />
+            </SvgGradient>
+          ))}
+          <SvgGradient id="tdGoal" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={CW} y2="0">
+            <Stop offset="0" stopColor="#ffffff" stopOpacity="0" />
+            <Stop offset="0.2" stopColor="#ffffff" stopOpacity="0.5" />
+            <Stop offset="1" stopColor="#ffffff" stopOpacity="0.5" />
           </SvgGradient>
-        ))}
-        <SvgGradient id="tdGoal" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={CW} y2="0">
-          <Stop offset="0" stopColor="#ffffff" stopOpacity="0" />
-          <Stop offset="0.2" stopColor="#ffffff" stopOpacity="0.5" />
-          <Stop offset="1" stopColor="#ffffff" stopOpacity="0.5" />
-        </SvgGradient>
-      </Defs>
-      <Line x1="0" y1={FLOOR} x2={CW} y2={FLOOR} stroke={RAIL} strokeWidth="1" />
-      <Line x1="0" y1={gy} x2={CW} y2={gy} stroke="url(#tdGoal)" strokeWidth="1" strokeDasharray="2 5" />
-      <SvgText x="0" y={gy - 7} fill={Dome.link} fontSize="12" fontFamily={Fonts.regular}>{`goal ${goal}`}</SvgText>
-      {trend.map((t, i) => {
-        const cx = x(i);
-        const cy = y(t.minutes);
-        const on = i === sel;
-        return (
-          <React.Fragment key={t.week}>
-            {t.minutes > 0 && (
-              <Line
-                x1={cx} y1={FLOOR} x2={cx} y2={cy}
-                stroke={`url(#td${i})`}
-                strokeWidth={t.metGoal ? 3 : 2}
-                strokeLinecap="round"
-              />
-            )}
-            {t.minutes === 0 ? (
-              <Circle cx={cx} cy={FLOOR} r={on ? 4 : 2.5} fill={Dome.muted} />
-            ) : t.metGoal ? (
-              <Circle cx={cx} cy={cy} r={on ? 5 : 3.4} fill={Dome.goldSoft} stroke={DOT_BG} strokeWidth="2" />
-            ) : (
-              <Circle cx={cx} cy={cy} r={on ? 5 : 3.4} fill={DOT_BG} stroke="#ffffff" strokeWidth={on ? 2 : 1.6} />
-            )}
-            {on && <Circle cx={cx} cy={t.minutes === 0 ? FLOOR : cy} r="9" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth="1" />}
-          </React.Fragment>
-        );
-      })}
-      {labels.map(([i, a]) => (
-        <SvgText key={i} x={x(i)} y="166" textAnchor={a} fill={Dome.fg2} fontSize="12" fontFamily={Fonts.regular}>
-          {MONTHS[new Date(trend[i].week).getMonth()]}
-        </SvgText>
-      ))}
-    </Svg>
-  );
-}
-
-// The history below feeds the card above: tapping a week opens it up there, and
-// scrolls back to it, since by row eight the card is off the top of the screen.
-function TrendBody({ trend, goal, peak, navigation, scrollRef, coupleId }) {
-  const [sel, setSel] = useState(trend.length - 1);
-  const topY = useRef(0);
-  const weekY = useRef(0);
-  const rows = [...trend].reverse();
-
-  const choose = (i) => {
-    setSel(i);
-    scrollRef?.current?.scrollTo({ y: Math.max(0, topY.current + weekY.current - 8), animated: true });
-  };
-
-  return (
-    <View onLayout={(e) => { topY.current = e.nativeEvent.layout.y; }}>
-      <DomeCard
-        tone="cool"
-        style={[s.card, s.chartCard]}
-        contentStyle={s.chartIn}
-        accessibilityLabel={`Minutes trained each week over the last ${trend.length} weeks, against a goal of ${goal} minutes`}
-      >
-        <TrendChart trend={trend} goal={goal} peak={peak} sel={sel} />
-      </DomeCard>
-
-      <View onLayout={(e) => { weekY.current = e.nativeEvent.layout.y; }}>
-        <WeekCard week={trend[sel]} goal={goal} navigation={navigation} coupleId={coupleId} />
-      </View>
-
-      <Card title="Week by week" side={`goal ${goal} min`}>
-        {rows.map((t, i) => {
-          const idx = trend.length - 1 - i;
-          const on = idx === sel;
+        </Defs>
+        <Line x1="0" y1={FLOOR} x2={CW} y2={FLOOR} stroke={RAIL} strokeWidth="1" />
+        <Line x1="0" y1={gy} x2={CW} y2={gy} stroke="url(#tdGoal)" strokeWidth="1" strokeDasharray="2 5" />
+        <SvgText x="0" y={gy - 7} fill={Dome.link} fontSize="12" fontFamily={Fonts.regular}>{`goal ${goal}`}</SvgText>
+        {trend.map((t, i) => {
+          const cx = x(i);
+          const cy = y(t.minutes);
           return (
             <React.Fragment key={t.week}>
-              {i > 0 && <Sep />}
-              <TouchableOpacity
-                style={[s.wrow, on && s.wrowOn]}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityState={{ selected: on }}
-                accessibilityLabel={`${weekLabel(t.week)}. ${t.minutes} minutes. ${t.metGoal ? 'Goal met' : t.minutes === 0 ? 'Nothing logged' : `${goal - t.minutes} minutes short`}. Shows the week above.`}
-                onPress={() => choose(idx)}
-              >
-                <Text style={[s.wd, on && s.wdOn]} numberOfLines={1}>{weekLabel(t.week)}</Text>
-                <View style={s.wtrackBox}>
-                  <Track percent={(t.minutes / peak) * 100} gold={t.metGoal} />
-                </View>
-                <Text style={[s.wv, t.metGoal && s.wvMet]} numberOfLines={1}>{t.minutes} min</Text>
-              </TouchableOpacity>
+              {t.minutes > 0 && (
+                <Line
+                  x1={cx} y1={FLOOR} x2={cx} y2={cy}
+                  stroke={`url(#td${i})`}
+                  strokeWidth={t.metGoal ? 3 : 2}
+                  strokeLinecap="round"
+                />
+              )}
+              {t.minutes === 0 ? (
+                <Circle cx={cx} cy={FLOOR} r="2.5" fill={Dome.muted} />
+              ) : t.metGoal ? (
+                <Circle cx={cx} cy={cy} r="3.6" fill={Dome.goldSoft} stroke={DOT_BG} strokeWidth="2" />
+              ) : (
+                <Circle cx={cx} cy={cy} r="3.6" fill={DOT_BG} stroke="#ffffff" strokeWidth="1.6" />
+              )}
             </React.Fragment>
           );
         })}
-      </Card>
+        {labels.map(([i, a]) => (
+          <SvgText key={i} x={x(i)} y="166" textAnchor={a} fill={Dome.fg2} fontSize="12" fontFamily={Fonts.regular}>
+            {monthOf(trend[i].week)}
+          </SvgText>
+        ))}
+      </Svg>
+      {trend.map((t, i) => {
+        const on = i === sel;
+        const cy = t.minutes > 0 ? y(t.minutes) : FLOOR;
+        return (
+          <Pressable
+            key={t.week}
+            style={[s.tcol, { left: (x(i) / CW) * w - colW / 2, width: colW }]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: on }}
+            accessibilityLabel={`${weekLabel(t.week)}: ${t.minutes} minutes. Show this week`}
+            onPress={() => onSelect(i)}
+          >
+            {on && <View style={s.tband} />}
+            {on && <View style={[s.tring, { top: (cy / CH) * h - 9, left: colW / 2 - 9 }]} />}
+          </Pressable>
+        );
+      })}
     </View>
+  );
+}
+
+// The whole Trend page: the week picked on the chart heads the page and opens
+// up below it, day by day.
+function TrendPage({ d, peak, navigation, coupleId }) {
+  const { trend, streakWeeks, trendWeeks, weeksTrained, weeklyGoal: goal = 60, weeksAtGoal = 0, totalMinutes } = d;
+  const [sel, setSel] = useState(trend.length - 1);
+  const week = trend[sel];
+  const changeGoal = () => navigation.navigate('MainTabs', { screen: 'PROFILE', params: { tab: 'settings', open: 'goal' } });
+  const say = weeksTrained === 0
+    ? 'No practice logged in this window yet.'
+    : `You trained in ${weeksTrained} of the last ${trendWeeks} weeks.`;
+
+  return (
+    <>
+      {!!week && (
+        <View style={s.selHead}>
+          <SecHead
+            title={week.isCurrent ? 'This week' : weekLabel(week.week)}
+            side={week.isCurrent ? weekLabel(week.week) : ''}
+          />
+        </View>
+      )}
+
+      <View style={[s.hero, { paddingBottom: 6 }]}>
+        <View
+          style={s.heroLeft}
+          accessible
+          accessibilityLabel={`${weeksAtGoal} of ${trendWeeks} weeks at your goal. ${say} Goal ${goal} min a week · ${totalMinutes} min trained`}
+        >
+          <View style={s.lede}>
+            <Text style={s.heroNum} allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{String(weeksAtGoal)}</Text>
+            <Text style={s.heroUnit}>{`/ ${trendWeeks}`}</Text>
+          </View>
+          <Text style={s.heroWord}>weeks at goal</Text>
+        </View>
+        <View style={s.heroSide}>
+          <View style={s.heroGoal}>
+            <View style={s.heroStat}>
+              <Text style={s.heroStatNum}>{String(goal)}</Text>
+              <Text style={s.heroStatLab}>min goal</Text>
+            </View>
+            <TouchableOpacity
+              style={s.pencilHit}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Change your weekly goal"
+              onPress={changeGoal}
+            >
+              <View style={s.pencil}>
+                <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke={Dome.link} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />
+                </Svg>
+              </View>
+            </TouchableOpacity>
+          </View>
+          <View style={s.heroSideRule} />
+          <View style={s.heroStat} accessible accessibilityLabel={`Trained ${streakWeeks} ${streakWeeks === 1 ? 'week' : 'weeks'} in a row`}>
+            <Text style={s.heroStatNum}>{String(streakWeeks)}</Text>
+            <Text style={s.heroStatLab}>{streakWeeks === 1 ? 'week in a row' : 'weeks in a row'}</Text>
+          </View>
+        </View>
+      </View>
+
+      <SecHead title="Minutes trained per week" />
+      <DomeCard
+        tone="cool"
+        style={s.card}
+        contentStyle={s.chartIn}
+        accessibilityLabel={`Minutes trained each week over the last ${trend.length} weeks, against a goal of ${goal} minutes`}
+      >
+        <TrendChart trend={trend} goal={goal} peak={peak} sel={sel} onSelect={setSel} />
+      </DomeCard>
+
+      <WeekCard week={week} goal={goal} navigation={navigation} coupleId={coupleId} />
+
+      <About
+        q="What is the trend?"
+        paras={[
+          'The trend shows the minutes you trained each week over the last 10 weeks, set against your weekly goal. Tap a week on the chart to see its days and what you trained. A week counts as at goal once the minutes you trained reach it.',
+          'Change your goal with the pencil next to it. Every week is then measured against the new one.',
+        ]}
+      />
+    </>
   );
 }
 
@@ -467,26 +515,10 @@ function build(kind, d, navigation, scrollRef, coupleId) {
     }
 
     case 'trend':
+      // The page draws itself: its hero sits under the week picked on the chart.
       return {
         title: 'Trend',
-        n: String(weeksAtGoal), unit: `/ ${trendWeeks}`, word: 'weeks at goal',
-        stats: [[String(weeklyGoal), 'min goal'], [String(streakWeeks), streakWeeks === 1 ? 'week in a row' : 'weeks in a row']],
-        noMeter: true,
-        heroBottom: 6,
-        hideSay: true,
-        percent: Math.round((weeksAtGoal / Math.max(1, trendWeeks)) * 100),
-        note: `Goal ${weeklyGoal} min a week · ${totalMinutes} min trained`,
-        about: {
-          q: 'What is the trend?',
-          paras: [
-            'The trend shows the minutes you trained each week over the last 10 weeks, set against your weekly goal. A week counts as at goal once the minutes you trained reach it.',
-            'Your weekly goal lives in Settings. Change it there and every week is measured against the new one.',
-          ],
-        },
-        say: weeksTrained === 0
-          ? 'No practice logged in this window yet.'
-          : `You trained in ${weeksTrained} of the last ${trendWeeks} weeks.`,
-        body: <TrendBody trend={trend} goal={weeklyGoal} peak={peak} navigation={navigation} scrollRef={scrollRef} coupleId={coupleId} />,
+        page: <TrendPage d={d} peak={peak} navigation={navigation} coupleId={coupleId} />,
       };
 
     case 'momentum':
@@ -685,8 +717,9 @@ export default function StatsDetailScreen({ route, navigation }) {
       </View>
 
       <ScrollView ref={scrollRef} contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
-        {/* As drawn, the note (and Trend's sentence) live in the hero's spoken
-            label rather than on screen: the screen opens on the number. */}
+        {v.page || (<>
+        {/* As drawn, the note lives in the hero's spoken label rather than on
+            screen: the screen opens on the number. */}
         <View
           style={[s.hero, v.heroBottom ? { paddingBottom: v.heroBottom } : null]}
           accessible
@@ -717,6 +750,7 @@ export default function StatsDetailScreen({ route, navigation }) {
         {!!v.say && !v.hideSay && <Text style={s.say}>{v.say}</Text>}
         {v.body}
         {v.about ? <About q={v.about.q} paras={v.about.paras} /> : null}
+        </>)}
       </ScrollView>
     </DomeScreen>
   );
@@ -741,6 +775,9 @@ const s = StyleSheet.create({
   heroWord: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2, marginTop: 4, marginLeft: 5 },
   heroSide: { gap: 10, marginBottom: -1 }, // 2pt in the markup; RN sets Outfit's baseline 3pt higher in a 30pt line
   heroSideRule: { height: 1, backgroundColor: 'rgba(255,255,255,0.16)' },
+  // Text on its baseline, the pencil centred beside it (a baseline row lets a
+  // View child drift on re-render).
+  heroGoal: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
   heroStat: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'flex-end', gap: 8 },
   heroStatNum: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: Dome.fg1 },
   heroStatLab: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
@@ -764,8 +801,15 @@ const s = StyleSheet.create({
     width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.10)',
     alignItems: 'center', justifyContent: 'center', flexShrink: 0,
   },
-  chartCard: { marginTop: 26 },
   chartIn: { paddingTop: 23, paddingHorizontal: 23, paddingBottom: 15 },
+  tcol: { position: 'absolute', top: 0, bottom: 0 },
+  tband: { position: 'absolute', top: -6, bottom: 20, left: 0, right: 0, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.07)' },
+  tring: { position: 'absolute', width: 18, height: 18, borderRadius: 9, borderWidth: 1, borderColor: 'rgba(255,255,255,0.7)' },
+  // The selected week's row heads the page and tucks 18pt under the hero.
+  selHead: { marginBottom: -18 },
+  // A 28pt ring in a 44pt target that gives its excess back to the row.
+  pencilHit: { width: 44, height: 44, marginVertical: -12, marginLeft: -8, marginRight: -12, alignItems: 'center', justifyContent: 'center' },
+  pencil: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)', alignItems: 'center', justifyContent: 'center' },
 
   read: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, paddingHorizontal: 22, paddingTop: 14, paddingBottom: 14 },
   readB: { fontFamily: Fonts.medium, color: Dome.fg1 },
@@ -800,14 +844,7 @@ const s = StyleSheet.create({
   pipTxt: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
   pipTxtOpen: { color: Dome.link },
 
-  // ── week by week / by dance ──
-  wrow: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 50, paddingLeft: 22, paddingRight: 20 },
-  wrowOn: { backgroundColor: 'rgba(255,255,255,0.05)' },
-  wd: { width: 116, fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
-  wdOn: { fontFamily: Fonts.medium, color: Dome.fg1 },
-  wtrackBox: { flex: 1 },
-  wv: { width: 54, textAlign: 'right', fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2, fontVariant: ['tabular-nums'] },
-  wvMet: { color: Dome.fg1 },
+  // ── by dance ──
   track: { height: 2, borderRadius: 1, backgroundColor: RAIL, overflow: 'hidden' },
   trackFill: { height: '100%', borderRadius: 1 },
 
@@ -835,7 +872,6 @@ const s = StyleSheet.create({
   weekFootTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
   weekFootNum: { fontFamily: Fonts.medium, fontSize: 22, color: Dome.fg1 },
   weekFootSide: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
-  weekFootMet: { fontFamily: Fonts.medium, color: Dome.goldSoft },
   secNote: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 10, marginHorizontal: 8 },
   fw: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 44, paddingVertical: 13, paddingLeft: 22, paddingRight: 16 },
   fwText: { flex: 1, minWidth: 0 },

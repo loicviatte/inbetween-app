@@ -912,6 +912,7 @@ export default function StatsScreen({ navigation, route }) {
     navigation.setParams({ open: undefined, category: undefined });
     const t = setTimeout(() => {
       if (open === 'studio') openStudioModal();
+      if (open === 'goal') openGoalModal();
       if (open === 'coach') {
         setCoachModal({ category: user?.dance_style === 'Latin & Ballroom' ? (cat === 'ballroom' ? 'ballroom' : 'latin') : null });
       }
