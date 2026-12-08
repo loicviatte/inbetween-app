@@ -15,11 +15,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
-import { DomeCard, Glass } from './index';
+import { DomeCard, Glass, GoldButton } from './index';
 import { Dome } from '../../theme/dome';
 import { Fonts } from '../../theme';
 import { callClaudeChat } from '../../services/ai/anthropic';
-import { loadStudentAssistant, loadCoachAssistant, splitRef } from '../../services/ai/assistantContext';
+import { loadStudentAssistant, loadCoachAssistant, splitRef, splitReply } from '../../services/ai/assistantContext';
+import { replyToQuestion } from '../../storage/coachStorage';
 import { transcribeAudio } from '../../services/ai/transcribe';
 import { supabase } from '../../services/supabase/client';
 import { startTrainingSession } from '../../utils/algorithm';
@@ -62,10 +63,57 @@ const SendIcon = () => <Ico size={20} color={Dome.onGold}><Path d="M12 19V5M6 11
 const StopIcon = () => <Svg width={14} height={14} viewBox="0 0 14 14"><Rect x="1" y="1" width="12" height="12" rx="3" fill={Dome.onGold} /></Svg>;
 
 // One assistant answer: its text, the source it used, copy · good · bad.
-function Answer({ msg, big, onSource, onCopy, onRate }) {
+// A reply the assistant drafted for a student's question. Nothing is sent
+// until the coach taps Send; the text can be edited first.
+export function DraftReply({ draft, onSend, onDiscard }) {
+  const [text, setText] = useState(draft.text);
+  const first = (draft.studentName || 'your student').split(' ')[0];
+  if (draft.state === 'sent') {
+    return (
+      <View style={st.draftDone}>
+        <Text style={st.draftDoneT}>Sent to {first} ✓</Text>
+      </View>
+    );
+  }
+  if (draft.state === 'discarded') return null;
+  const busy = draft.state === 'sending';
+  return (
+    <DomeCard tone="cool" radius={22} contentStyle={st.draftIn}>
+      <View style={st.draftHead}>
+        <Text style={st.draftLabel}>Reply to {first}</Text>
+        {!busy ? <Text style={st.draftHint}>Tap the text to edit</Text> : null}
+      </View>
+      {draft.question ? <Text style={st.draftQ} numberOfLines={2}>“{draft.question}”</Text> : null}
+      <TextInput
+        style={st.draftText}
+        value={text}
+        onChangeText={setText}
+        multiline
+        editable={!busy}
+        accessibilityLabel={`Reply to ${first}, editable`}
+      />
+      <View style={st.draftRow}>
+        <TouchableOpacity onPress={onDiscard} disabled={busy} style={st.draftNo} accessibilityRole="button">
+          <Text style={st.draftNoT}>Not now</Text>
+        </TouchableOpacity>
+        <GoldButton
+          label={busy ? 'Sending…' : `Send to ${first}`}
+          onPress={() => onSend(text.trim())}
+          disabled={busy || !text.trim()}
+          height={44}
+          full
+          style={{ flex: 1 }}
+        />
+      </View>
+    </DomeCard>
+  );
+}
+
+function Answer({ msg, big, onSource, onCopy, onRate, onDraftSend, onDraftDiscard }) {
   return (
     <View style={{ gap: 12 }}>
       <Text style={big ? st.aBig : st.a}>{msg.content}</Text>
+      {msg.draft ? <DraftReply draft={msg.draft} onSend={onDraftSend} onDiscard={onDraftDiscard} /> : null}
       {msg.source ? (
         <TouchableOpacity style={st.source} onPress={() => onSource(msg.source)} activeOpacity={0.75} accessibilityRole="link">
           <DocIcon />
@@ -156,7 +204,7 @@ export function ThinkingLabel({ style }) {
 
 // The conversation. Memoized: typing in the field re-renders the sheet on every
 // key, and a long conversation used to re-render with it.
-const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate }) {
+const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate, onDraft }) {
   return (
     <>
       {!msgs.length ? <ActivityIndicator color={Dome.gold} style={{ alignSelf: 'flex-start', marginTop: 4 }} /> : null}
@@ -170,6 +218,8 @@ const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate }
           onSource={onSource}
           onCopy={() => { Clipboard.setStringAsync(m.content).catch(() => {}); Haptics.selectionAsync().catch(() => {}); }}
           onRate={(r) => onRate(i, r)}
+          onDraftSend={(text) => onDraft(i, 'send', text)}
+          onDraftDiscard={() => onDraft(i, 'discard')}
         />
       )))}
       {sending ? <ThinkingLabel style={st.typing} /> : null}
@@ -292,10 +342,18 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
     setSending(true);
     try {
       // The opening line lives in the system prompt: the API wants a user turn first.
-      const history = next.filter((m) => !m.greeting && !m.error).slice(-16);
+      // A drafted reply goes back in the history (with its state), so "make it
+      // shorter" or "send a different one" works on it.
+      const history = next.filter((m) => !m.greeting && !m.error).slice(-16).map((m) => (m.draft
+        ? { role: m.role, content: `${m.content}\n[[REPLY ${m.draft.ref}]]${m.draft.text}[[/REPLY]]${m.draft.state === 'sent' ? '\n(The coach sent this reply.)' : m.draft.state === 'discarded' ? '\n(The coach did not send this reply.)' : ''}` }
+        : { role: m.role, content: m.content }));
       const reply = await callClaudeChat(ctx?.system || 'You are the InBetween app assistant for dancers and coaches.', history, 600);
-      const { text: answer, ref } = splitRef(reply);
-      setMsgs((m) => [...m, { id: newId(), role: 'assistant', content: answer || '…', question: q, source: ref && ctx?.refs?.[ref] ? ctx.refs[ref] : null }]);
+      // A coach's drafted reply to a student's question comes as [[REPLY Qn]]…[[/REPLY]].
+      const { text: withoutDraft, reply: drafted } = splitReply(reply);
+      const { text: answer, ref } = splitRef(withoutDraft);
+      const target = drafted && ctx?.questions?.[drafted.ref];
+      const draft = target ? { ref: drafted.ref, questionId: target.id, studentName: target.studentName, question: target.message, text: drafted.text, state: 'draft' } : null;
+      setMsgs((m) => [...m, { id: newId(), role: 'assistant', content: answer || '…', question: q, source: ref && ctx?.refs?.[ref] ? ctx.refs[ref] : null, draft }]);
     } catch {
       setMsgs((m) => [...m, { role: 'assistant', content: 'I could not answer just now. Check your connection and try again.', error: true }]);
     } finally {
@@ -326,6 +384,32 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
     else if (src.kind === 'student') navigation.navigate('StudentDetail', { studentId: src.id, studentName: src.name });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigation]);
+
+  // The coach's Send on a drafted reply: answers the student's question (they
+  // get the usual "answered your question" notification). The only write the
+  // assistant makes, and only on that tap.
+  const onDraft = useCallback(async (i, what, text) => {
+    const cur = msgsRef.current[i];
+    if (!cur?.draft) return;
+    const setDraft = (patch) => setMsgs((m) => m.map((x, k) => (k === i ? { ...x, draft: { ...x.draft, ...patch } } : x)));
+    if (what === 'discard') { setDraft({ state: 'discarded' }); return; }
+    setDraft({ state: 'sending', text });
+    try {
+      await replyToQuestion(cur.draft.questionId, text);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setDraft({ state: 'sent', text });
+      // Answered: it leaves the questions the assistant can still reply to.
+      setCtx((c) => {
+        if (!c?.questions) return c;
+        const qs = { ...c.questions };
+        delete qs[cur.draft.ref];
+        return { ...c, questions: qs };
+      });
+    } catch {
+      setDraft({ state: 'draft' });
+      Alert.alert('Could not send', 'Check your connection and try again.');
+    }
+  }, []);
 
   // A vote is kept with what was asked and answered (assistant_feedback): the
   // person's own assistant reads it back, the admin dashboard lists it.
@@ -423,7 +507,7 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
               keyboardShouldPersistTaps="handled"
               onContentSizeChange={() => chatting && scrollRef.current?.scrollToEnd({ animated: true })}
             >
-              <Messages msgs={msgs} sending={sending} big={!chatting} onSource={onSource} onRate={rate} />
+              <Messages msgs={msgs} sending={sending} big={!chatting} onSource={onSource} onRate={rate} onDraft={onDraft} />
             </ScrollView>
             {/* Half open: the messages are a grab area — a drag moves the sheet, a tap opens it. */}
             {!full ? <View style={StyleSheet.absoluteFill} {...pans.handle.panHandlers} /> : null}
@@ -494,6 +578,17 @@ const st = StyleSheet.create({
   list: { paddingTop: 22, paddingHorizontal: 22, paddingBottom: 14, gap: 18 },
   aBig: { fontFamily: Fonts.regular, fontSize: 19, lineHeight: 28, color: Dome.fg1 },
   a: { fontFamily: Fonts.regular, fontSize: 17, lineHeight: 25, color: Dome.fg1 },
+  draftIn: { padding: 16, gap: 10 },
+  draftLabel: { fontFamily: Fonts.medium, fontSize: 13, color: Dome.fg2, letterSpacing: 0.2 },
+  draftHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
+  draftHint: { fontFamily: Fonts.regular, fontSize: 12.5, color: Dome.fg3 || 'rgba(255,255,255,0.45)' },
+  draftQ: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: Dome.fg2 },
+  draftText: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: Dome.fg1, padding: 12, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', minHeight: 70, textAlignVertical: 'top' },
+  draftRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2 },
+  draftNo: { height: 44, paddingHorizontal: 14, justifyContent: 'center' },
+  draftNoT: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.fg2 },
+  draftDone: { alignSelf: 'flex-start', height: 32, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(240,194,74,0.5)', justifyContent: 'center' },
+  draftDoneT: { fontFamily: Fonts.medium, fontSize: 13, color: Dome.gold },
   qWrap: { alignSelf: 'flex-end', maxWidth: '78%', paddingVertical: 12, paddingHorizontal: 16, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderBottomLeftRadius: 22, borderBottomRightRadius: 6, backgroundColor: '#FFFFFF' },
   q: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 22, color: '#000000' },
   source: { alignSelf: 'flex-start', height: 32, paddingLeft: 10, paddingRight: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', flexDirection: 'row', alignItems: 'center', gap: 7, maxWidth: '100%' },

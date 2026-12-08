@@ -25,6 +25,17 @@ const REF_RULE =
   'When your answer relies on one specific lesson or student listed above, end it with its tag ' +
   'on its own, exactly like [[L2]] or [[S3]], once, and never mention the tag otherwise.';
 
+// The coach can answer a waiting question from the chat. The model only
+// DRAFTS: the app shows the draft with a Send button, and nothing reaches the
+// student until the coach taps it.
+const REPLY_RULE =
+  'The coach can answer a waiting question here. When the coach tells you what to answer, or asks you to ' +
+  'draft an answer to one of the questions above, write the reply as the coach would say it to that student ' +
+  '(first person, warm, short, in the language of the question) and put it, exactly once, at the very end of your ' +
+  'message between [[REPLY Q1]] and [[/REPLY]] using that question\'s tag. Before the block, ask in one short ' +
+  'sentence whether they want you to send it to the student, by first name. Never say it was sent: the coach ' +
+  'sends it with a button. Only draft a reply for a question listed above, and only when the coach wants to answer it.';
+
 const VOICE =
   'Answer in the language the user writes in. Keep answers short: two to four sentences, plain text, ' +
   'no lists, no markdown, no emojis. Be warm and concrete. Never invent facts that are not in the context; ' +
@@ -216,7 +227,8 @@ export async function loadCoachAssistant() {
     if (s.pendingQuestions) bits.push(`${s.pendingQuestions} question${s.pendingQuestions > 1 ? 's' : ''} waiting`);
     return bits.join(', ');
   }).join('\n') || 'No students yet.';
-  const questionLines = (questions || []).map((q) => `• ${q.studentName}: "${clip(q.message, 240)}"`).join('\n');
+  const qList = (questions || []).map((q, i) => ({ ...q, ref: `Q${i + 1}` }));
+  const questionLines = qList.map((q) => `[${q.ref}] ${q.studentName}: "${clip(q.message, 240)}"`).join('\n');
 
   const parts = [];
   if (fpCount) parts.push(`${word(fpCount)} focus point${fpCount > 1 ? 's' : ''} to validate${toValidate.length === 1 ? ` for ${first(toValidate[0].name)}` : ''}`);
@@ -237,7 +249,8 @@ You opened the conversation with: "${greeting}"
 
 ${taste}
 ${VOICE}
-${REF_RULE}`;
+${REF_RULE}
+${qList.length ? REPLY_RULE : ''}`;
 
   const chips = [];
   if (toValidate.length) chips.push({ label: toValidate.length === 1 ? `Validate ${first(toValidate[0].name)}’s focus point${fpCount > 1 ? 's' : ''}` : 'Validate focus points', action: 'validate' });
@@ -254,6 +267,8 @@ ${REF_RULE}`;
     chips,
     followChips,
     refs: Object.fromEntries(list.map((s) => [s.ref, { kind: 'student', id: s.id, name: s.name, label: `${s.name}` }])),
+    // Questions the coach can answer from the chat: [[REPLY Q1]] … [[/REPLY]].
+    questions: Object.fromEntries(qList.map((q) => [q.ref, { id: q.id, studentName: q.studentName, message: q.message }])),
     userId: coachId,
   };
 }
@@ -267,6 +282,15 @@ function shortDay(iso) {
 }
 
 // Pull the trailing [[L2]] / [[S3]] tag out of an answer.
+// Pulls a drafted reply out of the model's answer:
+//   { text, reply: { ref: 'Q1', text } | null }
+export function splitReply(text) {
+  const m = /\[\[\s*REPLY\s+(Q\d+)\s*\]\]([\s\S]*?)\[\[\s*\/\s*REPLY\s*\]\]/i.exec(text || '');
+  if (!m) return { text: text || '', reply: null };
+  const draft = m[2].replace(/\*\*(.+?)\*\*/g, '$1').trim();
+  return { text: (text || '').replace(m[0], '').trim(), reply: draft ? { ref: m[1].toUpperCase(), text: draft } : null };
+}
+
 export function splitRef(text) {
   const m = /\[\[\s*([LS]\d+)\s*\]\]/.exec(text || '');
   const clean = (text || '')

@@ -7,7 +7,7 @@ import CoachCardModal from '../components/CoachCardModal';
 import StyleTitle, { StyleMenu } from '../components/StyleTitle';
 import RootErrorBoundary from '../components/RootErrorBoundary';
 import { Text } from 'react-native';
-import { ThinkingLabel } from '../components/dome/AssistantSheet';
+import { ThinkingLabel, DraftReply } from '../components/dome/AssistantSheet';
 import { Fonts } from '../theme';
 
 function Thrower() { throw new Error('preview'); }
@@ -21,6 +21,20 @@ export default function DevPieces({ route }) {
         <DomeBackground />
         <Text style={{ fontFamily: Fonts.regular, fontSize: 17, lineHeight: 25, color: '#fff', marginBottom: 18 }}>Remind me what Marius said</Text>
         <ThinkingLabel style={{ fontFamily: Fonts.regular, fontSize: 15, color: '#b5b5b5' }} />
+      </View>
+    );
+  }
+  if (show === 'draft' || show === 'draft-sent') {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#05070b', paddingTop: top + 60, paddingHorizontal: 16 }}>
+        <DomeBackground />
+        <Text style={{ fontFamily: Fonts.regular, fontSize: 17, lineHeight: 25, color: '#fff', alignSelf: 'flex-end', marginBottom: 18 }}>Tell Nina to keep the bounce in her knees</Text>
+        <Text style={{ fontFamily: Fonts.regular, fontSize: 17, lineHeight: 25, color: '#fff', marginBottom: 12 }}>Here is a reply for Nina. Want me to send it to her?</Text>
+        <DraftReply
+          draft={{ ref: 'Q1', studentName: 'Nina Farrow', question: 'Should the bounce be the same on the slow counts?', text: 'Yes, keep it on every count, slow ones too. It comes from the knees, so on the slow counts let them release a little longer instead of stopping.', state: show === 'draft-sent' ? 'sent' : 'draft' }}
+          onSend={() => {}}
+          onDiscard={() => {}}
+        />
       </View>
     );
   }
