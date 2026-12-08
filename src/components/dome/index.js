@@ -25,22 +25,33 @@ import { Fonts } from '../../theme';
 // CSS 165deg, as expo-linear-gradient points.
 const G165 = { start: { x: 0.37, y: 0 }, end: { x: 0.63, y: 1 } };
 
+// ─── Couple mode ──────────────────────────────────────────────────────────────
+// Couple screens (boards DP-Couple-*): the ground's blue haze and the cool
+// cards' blue light turn violet. Wrap a screen in <CoupleTone> to switch it on;
+// DomeBackground and DomeCard read it. Off everywhere else.
+const CoupleToneContext = React.createContext(false);
+export function CoupleTone({ on = true, children }) {
+  return <CoupleToneContext.Provider value={!!on}>{children}</CoupleToneContext.Provider>;
+}
+export function useCoupleTone() { return React.useContext(CoupleToneContext); }
+
 // ─── Background ───────────────────────────────────────────────────────────────
 // Two radial lights over near-black, drawn once at screen size. `height` lets a
 // long page keep the lights at the top rather than stretched over its length.
 // Memoized (here and the faces below): these are SVG drawn on the main thread,
 // and a parent re-render (a 1 s timer, typing, a swipe) used to redraw them all.
-export const DomeBackground = React.memo(function DomeBackground({ style, height }) {
+export const DomeBackground = React.memo(function DomeBackground({ style, height, couple }) {
   const { width, height: winH } = useWindowDimensions();
   const h = height || winH;
+  const violet = useCoupleTone() || !!couple;
   return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: Dome.bg }, style]}>
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: violet ? '#06060c' : Dome.bg }, style]}>
       <Svg width={width} height={h} viewBox="0 0 100 100" preserveAspectRatio="none">
         <Defs>
           <RadialGradient id="domeBlue" gradientUnits="userSpaceOnUse" cx="8" cy="24" rx="150" ry="62" fx="8" fy="24">
-            <Stop offset="0" stopColor="#263c62" stopOpacity="1" />
-            <Stop offset="0.4" stopColor="#17243b" stopOpacity="1" />
-            <Stop offset="0.78" stopColor="#17243b" stopOpacity="0" />
+            <Stop offset="0" stopColor={violet ? '#3b3478' : '#263c62'} stopOpacity="1" />
+            <Stop offset="0.4" stopColor={violet ? '#201c47' : '#17243b'} stopOpacity="1" />
+            <Stop offset="0.78" stopColor={violet ? '#201c47' : '#17243b'} stopOpacity="0" />
           </RadialGradient>
           <RadialGradient id="domeGold" gradientUnits="userSpaceOnUse" cx="108" cy="2" rx="95" ry="48" fx="108" fy="2">
             <Stop offset="0" stopColor="#f0c24a" stopOpacity="0.5" />
@@ -183,7 +194,26 @@ export function Glass({ style, children, radius = 22, shadow = true, ...rest }) 
 // tone "warm": a gold glow from the bottom-right (focus points, the hero card).
 // The card's look (gradient, light, rim), apart from its content so a content
 // update doesn't redraw it.
-const CardFace = React.memo(function CardFace({ tone, radius }) {
+const CardFace = React.memo(function CardFace({ tone, radius, violet }) {
+  // Couple mode: the cool card's blue light turns violet (au-cool on DP-Couple-*).
+  if (violet && tone !== 'warm') {
+    return (
+      <View style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden' }]} pointerEvents="none">
+        <LinearGradient colors={['#242432', '#171722', '#101018']} locations={[0, 0.55, 1]} {...G165} style={StyleSheet.absoluteFill} />
+        <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
+          <Defs>
+            <RadialGradient id="cardViolet" gradientUnits="userSpaceOnUse" cx="0" cy="0" rx="120" ry="120" fx="0" fy="0">
+              <Stop offset="0" stopColor="#7064be" stopOpacity="0.42" />
+              <Stop offset="0.42" stopColor="#463c82" stopOpacity="0.14" />
+              <Stop offset="0.7" stopColor="#463c82" stopOpacity="0" />
+            </RadialGradient>
+          </Defs>
+          <Rect x="0" y="0" width="100" height="100" fill="url(#cardViolet)" />
+        </Svg>
+        <Rim radius={radius} bottom />
+      </View>
+    );
+  }
   return (
   <View style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden' }]} pointerEvents="none">
     <LinearGradient
@@ -221,9 +251,12 @@ const CardFace = React.memo(function CardFace({ tone, radius }) {
 });
 
 export function DomeCard({ tone = 'cool', style, contentStyle, children, radius = Dome.radiusCard, onPress, accessibilityLabel, accessibilityRole, disabled, onLayout }) {
+  // tone "couple": a violet card anywhere; a cool card turns violet in couple mode.
+  const coupleMode = useCoupleTone();
+  const violet = tone === 'couple' || (tone === 'cool' && coupleMode);
   const body = (
     <>
-      <CardFace tone={tone} radius={radius} />
+      <CardFace tone={tone === 'couple' ? 'cool' : tone} radius={radius} violet={violet} />
       <View style={contentStyle}>{children}</View>
     </>
   );

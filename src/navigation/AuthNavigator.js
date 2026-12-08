@@ -26,6 +26,7 @@ export default function AuthNavigator() {
       <AuthStack.Screen name="Onboarding" component={OnboardingEntry} />
       {__DEV__ ? <AuthStack.Screen name="DevDoneFlow" getComponent={() => require('../dev/DevDoneFlow').default} /> : null}
       {__DEV__ ? <AuthStack.Screen name="DevPieces" getComponent={() => require('../dev/DevPieces').default} /> : null}
+      {__DEV__ ? <AuthStack.Screen name="DevCouple" getComponent={() => require('../dev/DevCouple').default} /> : null}
       <AuthStack.Screen
         name="Login"
         getComponent={() => require('../screens/LoginScreen').default}
