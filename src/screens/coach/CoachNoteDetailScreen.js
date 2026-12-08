@@ -441,6 +441,9 @@ export default function CoachNoteDetailScreen({ route, navigation }) {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={0}
       >
+        {/* Inner frame: the KAV pads its bottom, and the foot is positioned in
+            this view so it rides above the keyboard. */}
+        <View style={{ flex: 1 }}>
         <ScrollView
           style={{ flex: 1 }}
           contentContainerStyle={[styles.scrollContent, { paddingBottom: footBottom + 56 + 38 }]}
@@ -604,6 +607,7 @@ export default function CoachNoteDetailScreen({ route, navigation }) {
               </Text>
             </Glass>
           </TouchableOpacity>
+        </View>
         </View>
       </KeyboardAvoidingView>
 

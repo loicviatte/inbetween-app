@@ -471,7 +471,6 @@ export default function CoachClassesScreen({ navigation }) {
   const dayClasses = day == null ? monthClasses : monthClasses.filter((c) => new Date(c.created_at).getDate() === day);
   const lead = (new Date(month.y, month.m, 1).getDay() + 6) % 7;
   const daysIn = new Date(month.y, month.m + 1, 0).getDate();
-  const isThisMonth = month.y === now.getFullYear() && month.m === now.getMonth();
   const cells = [...Array(lead).fill(null), ...Array.from({ length: daysIn }, (_, i) => i + 1)];
   while (cells.length % 7) cells.push(null);
   const goToday = () => {
@@ -567,7 +566,8 @@ export default function CoachClassesScreen({ navigation }) {
               if (n == null) return <View key={`e${i}`} style={cl.slot} />;
               const count = byDay[n] || 0;
               const on = day === n;
-              const today = isThisMonth && n === now.getDate();
+              // Days gone by read grey (their dots too); today and after, white with gold dots.
+              const past = new Date(month.y, month.m, n) < new Date(now.getFullYear(), now.getMonth(), now.getDate());
               return (
                 <View key={n} style={cl.slot}>
                   <TouchableOpacity
@@ -579,10 +579,10 @@ export default function CoachClassesScreen({ navigation }) {
                     accessibilityState={{ selected: on, disabled: !count }}
                     accessibilityLabel={`${n} ${MONTHS[month.m]}, ${plural(count, 'lesson')}`}
                   >
-                    <Text style={[cl.num, count > 0 && cl.numHas, today && !on && cl.numToday, on && cl.numOn]} allowFontScaling={false}>{n}</Text>
+                    <Text style={[cl.num, !past && cl.numHas, on && cl.numOn]} allowFontScaling={false}>{n}</Text>
                     <View style={cl.dots}>
                       {Array.from({ length: Math.min(count, 3) }).map((_, k) => (
-                        <View key={k} style={[cl.dot, on && { backgroundColor: '#000000' }]} />
+                        <View key={k} style={[cl.dot, past && { backgroundColor: Dome.muted }, on && { backgroundColor: '#000000' }]} />
                       ))}
                     </View>
                   </TouchableOpacity>
@@ -806,7 +806,6 @@ const cl = StyleSheet.create({
   cellOn: { backgroundColor: '#FFFFFF' },
   num: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 20, color: Dome.fg2, fontVariant: ['tabular-nums'] },
   numHas: { color: Dome.fg1 },
-  numToday: { fontFamily: Fonts.semiBold, color: Dome.gold },
   numOn: { fontFamily: Fonts.semiBold, color: '#000000' },
   dots: { flexDirection: 'row', gap: 3, height: 4 },
   dot: { width: 4, height: 4, borderRadius: 2, backgroundColor: Dome.gold },
