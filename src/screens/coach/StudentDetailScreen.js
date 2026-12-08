@@ -143,9 +143,14 @@ export function DetailTop({ onBack, title, sub, canSwitch, category, onSelect, i
 
 // The arc (DC-StudentDetail): a faint 250pt-radius line across the page, the
 // gold share of it lit with a glow, and the number under it.
-const ARC = { x0: 16, y: 101.5, r: 250 };
+// Drawn for a 390pt screen; every measure scales with the width so wider phones
+// keep the dome's top (and its glow) inside the box.
+const ARC0 = { x0: 16, y: 101.5, r: 250, h: 150 };
 export function ReadyArc({ percent, label = 'ready for next private' }) {
   const { width } = useWindowDimensions();
+  const k = width / 390;
+  const ARC = { x0: ARC0.x0 * k, y: ARC0.y * k, r: ARC0.r * k };
+  const H = ARC0.h * k;
   const x1 = width - ARC.x0;
   const half = (x1 - ARC.x0) / 2;
   const cx = ARC.x0 + half;
@@ -160,9 +165,9 @@ export function ReadyArc({ percent, label = 'ready for next private' }) {
   const lit = `M ${ARC.x0} ${ARC.y} A ${ARC.r} ${ARC.r} 0 0 1 ${ex.toFixed(2)} ${ey.toFixed(2)}`;
   const gx2 = ex; // the gold gradient runs to where the lit arc ends
   return (
-    <View style={[d.arcBox, { width }]} accessible accessibilityRole="image"
+    <View style={[d.arcBox, { width, height: H }]} accessible accessibilityRole="image"
       accessibilityLabel={percent == null ? 'No readiness yet' : `Ready for next private ${percent} percent`}>
-      <Svg width={width} height={150}>
+      <Svg width={width} height={H} style={{ overflow: 'visible' }}>
         <Defs>
           <SvgLinear id="arcLine" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={width} y2="0">
             <Stop offset="0" stopColor="#ffffff" stopOpacity="0" />
@@ -187,7 +192,7 @@ export function ReadyArc({ percent, label = 'ready for next private' }) {
           </>
         ) : null}
       </Svg>
-      <View style={d.arcText} pointerEvents="none">
+      <View style={[d.arcText, { top: 60 * k }]} pointerEvents="none">
         <View style={d.bigWrap}>
           <Text style={d.big} allowFontScaling={false}>{percent == null ? '—' : percent}</Text>
           {percent != null ? <Text style={d.bigPct}>%</Text> : null}

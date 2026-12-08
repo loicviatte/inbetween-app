@@ -3724,7 +3724,9 @@ const DAlert = ({ children }) => <Text style={ds.alert}>{children}</Text>;
 // The readiness dome: a 1px white arc, the gold share of it, the number under it.
 function DGauge({ percent, label, width }) {
   const W = width;
-  const x0 = 16; const x1 = W - 16; const y = 101.5; const r = 250;
+  // Drawn for a 390pt screen; scaled so wider phones keep the dome's top in view.
+  const k = W / 390;
+  const x0 = 16 * k; const x1 = W - 16 * k; const y = 101.5 * k; const r = 250 * k; const H = 150 * k;
   const half = (x1 - x0) / 2;
   const theta = 2 * Math.asin(Math.min(1, half / r));
   const len = r * theta;
@@ -3732,8 +3734,8 @@ function DGauge({ percent, label, width }) {
   const pct = percent == null ? 0 : Math.max(0, Math.min(100, percent));
   const dash = [(pct / 100) * len, len + 10];
   return (
-    <View style={{ width: W, height: 150, marginTop: 2 }} accessibilityRole="image" accessibilityLabel={`${label} ${percent ?? 'no'} percent`}>
-      <Svg width={W} height={150} viewBox={`0 0 ${W} 150`} style={StyleSheet.absoluteFill}>
+    <View style={{ width: W, height: H, marginTop: 2 }} accessibilityRole="image" accessibilityLabel={`${label} ${percent ?? 'no'} percent`}>
+      <Svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={[StyleSheet.absoluteFill, { overflow: 'visible' }]}>
         <Defs>
           <SvgLinearGradient id="chG" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={W} y2="0">
             <Stop offset="0" stopColor="#ffffff" stopOpacity="0" />
@@ -3756,7 +3758,7 @@ function DGauge({ percent, label, width }) {
           </>
         )}
       </Svg>
-      <View style={ds.gaugeIn}>
+      <View style={[ds.gaugeIn, { top: 60 * k }]}>
         <View style={ds.gaugeNumWrap}>
           <Text style={percent == null ? ds.gaugeDash : ds.gaugeNum}>{percent == null ? '–' : percent}</Text>
           {percent != null && (
