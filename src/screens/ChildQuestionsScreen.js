@@ -11,14 +11,15 @@ import { useFocusEffect } from '@react-navigation/native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Fonts } from '../theme';
 import { Dome, DomeType, DomeText } from '../theme/dome';
-import { DomeBackground, DomeCard, Glass, GoldButton, GhostButton, SectionHead, useDomeTop } from '../components/dome';
+import { DomeBackground, DomeCard, Glass, SectionHead, useDomeTop } from '../components/dome';
 import { ArrowUpRight } from '../components/dome/icons';
 import { getChildQuestions, getUser, getQuestionFocus } from '../storage/storage';
 import { openFocusSession } from '../utils/openFocusSession';
 import { markQuestionsSeen } from '../storage/questionsSeen';
 import { useIsParentAccount } from '../components/TabHeader';
 import { dateLabel, dayLabel } from '../utils/dates';
-import BottomSheet from '../components/BottomSheet';
+import { LinearGradient } from 'expo-linear-gradient';
+import { AssistantButton, AssistantSheet } from '../components/dome/AssistantSheet';
 import { Pulse, Bone } from '../components/GroupSwitchSkeleton';
 
 const BONE = { backgroundColor: 'rgba(255,255,255,0.08)' };
@@ -103,47 +104,106 @@ function TouchableBack({ label, onPress }) {
   );
 }
 
-function Thread({ q, asker }) {
+// One question and what became of it (artboard DX-Answer): who asked and when,
+// the question as the title, the coach's answer in a warm card, then "Was that
+// clear?" — Yes, or a follow-up question about the same focus point.
+// Params: question, asker ('You' or the child's name), readOnly (a parent).
+export function QuestionAnswerScreen({ navigation, route }) {
+  const { question: q, asker = 'You', readOnly = false } = route?.params || {};
+  const top = useDomeTop();
+  const [asking, setAsking] = useState(false);
+  const [focus, setFocus] = useState(null);
+  useEffect(() => {
+    if (!q || readOnly) return undefined;
+    let alive = true;
+    getQuestionFocus(q).then((f) => { if (alive) setFocus(f); }).catch(() => {});
+    return () => { alive = false; };
+  }, [q, readOnly]);
   if (!q) return null;
-  const { text, focus } = splitFocus(q.message);
+
+  const { text, focus: focusName } = splitFocus(q.message);
   const outcome = outcomeOf(q);
   const coach = firstName(q.coach?.name) || 'The coach';
   const lessonDay = q.lesson?.created_at ? dateLabel(q.lesson.created_at) : null;
-  const askedMeta = [`${asker === 'You' ? 'You asked' : `${asker} asked`} · ${dayLabel(q.created_at)}`, focus].filter(Boolean).join(' · ');
-  return (
-    <View style={s.thread}>
-      <Text style={s.sheetEyebrow}>Question to {coach}</Text>
-      <Text style={s.sheetMeta}>{askedMeta}</Text>
-      <Text style={s.sheetTitle}>{text}</Text>
+  const meta = [`${asker === 'You' ? 'You asked' : `${asker} asked`} · ${dayLabel(q.created_at)}`, focusName].filter(Boolean).join(' · ');
 
-      {outcome === 'written' && (
-        <DomeCard tone="warm" style={s.answerCard} contentStyle={s.answerIn}>
-          <View style={s.answerWho}>
-            <CoachAvatar name={q.coach?.name || coach} />
-            <Text style={s.answerWhoT} numberOfLines={1}>{coach}{q.replied_at ? ` · ${dayLabel(q.replied_at)}` : ''}</Text>
-          </View>
-          <Text style={s.answerT}>{q.reply}</Text>
-        </DomeCard>
-      )}
-      {outcome === 'lesson' && (
-        <View style={s.note}>
-          <Ionicons name="school-outline" size={16} color={Dome.gold} />
-          <Text style={s.noteT}>
-            {coach} answered it in person, in {lessonDay ? `the lesson of ${lessonDay}` : 'a lesson'}.
+  return (
+    <View style={s.page}>
+      <DomeBackground />
+      <ScrollView contentContainerStyle={{ paddingTop: top, paddingBottom: 130 }} showsVerticalScrollIndicator={false}>
+        <View style={s.top}>
+          <TouchableBack label="Questions" onPress={() => navigation.goBack()} />
+        </View>
+        <View style={s.aHead}>
+          <Text
+            style={s.aMeta}
+            onPress={focus ? () => openFocusSession(navigation, focus.focusPointId, { coupleId: focus.coupleId || undefined }) : undefined}
+            accessibilityRole={focus ? 'link' : 'text'}
+          >
+            {meta}
           </Text>
+          <Text style={s.aTitle}>{text}</Text>
         </View>
-      )}
-      {outcome === 'closed' && (
-        <View style={s.note}>
-          <Ionicons name="close-circle-outline" size={16} color={Dome.fg2} />
-          <Text style={s.noteT}>{coach} closed it without a written answer.</Text>
-        </View>
-      )}
-      {outcome === 'waiting' && (
-        <View style={s.note}>
-          <Ionicons name="time-outline" size={16} color={Dome.fg2} />
-          <Text style={s.noteT}>Waiting for {coach} to answer.</Text>
-        </View>
+
+        {outcome === 'written' && (
+          <DomeCard tone="warm" radius={28} style={s.aCard} contentStyle={s.answerIn}>
+            <View style={s.answerWho}>
+              <CoachAvatar name={q.coach?.name || coach} />
+              <Text style={s.answerWhoT} numberOfLines={1}>{coach}{q.replied_at ? ` · ${dayLabel(q.replied_at)}` : ''}</Text>
+            </View>
+            <Text style={s.answerT}>{q.reply}</Text>
+          </DomeCard>
+        )}
+        {outcome === 'lesson' && (
+          <View style={[s.note, s.aNote]}>
+            <Ionicons name="school-outline" size={16} color={Dome.gold} />
+            <Text style={s.noteT}>{coach} answered it in person, in {lessonDay ? `the lesson of ${lessonDay}` : 'a lesson'}.</Text>
+          </View>
+        )}
+        {outcome === 'closed' && (
+          <View style={[s.note, s.aNote]}>
+            <Ionicons name="close-circle-outline" size={16} color={Dome.fg2} />
+            <Text style={s.noteT}>{coach} closed it without a written answer.</Text>
+          </View>
+        )}
+        {outcome === 'waiting' && (
+          <View style={[s.note, s.aNote]}>
+            <Ionicons name="time-outline" size={16} color={Dome.fg2} />
+            <Text style={s.noteT}>Waiting for {coach} to answer.</Text>
+          </View>
+        )}
+
+        {!readOnly && (outcome === 'written' || outcome === 'lesson') && (
+          <>
+            <View style={s.clearHead}><Text style={s.clearT}>Was that clear?</Text></View>
+            <View style={s.clearRow}>
+              <Pressable style={({ pressed }) => [s.yes, pressed && { opacity: 0.85 }]} onPress={() => navigation.goBack()} accessibilityRole="button">
+                <Text style={s.yesT}>Yes</Text>
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [{ flex: 1.6 }, pressed && { opacity: 0.85 }]}
+                onPress={() => navigation.navigate('AskCoach', {
+                  focusPointId: focus?.focusPointId || null,
+                  focusName: focusName || null,
+                  couple: !!focus?.coupleId,
+                  followUpOf: q.id,
+                })}
+                accessibilityRole="button"
+              >
+                <Glass radius={26} style={s.follow}><Text style={s.followT}>Ask a follow-up</Text></Glass>
+              </Pressable>
+            </View>
+          </>
+        )}
+      </ScrollView>
+
+      {/* The page fades out under the assistant button. */}
+      <LinearGradient pointerEvents="none" colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.9)', '#05070b']} locations={[0, 0.66, 1]} style={s.fade} />
+      {!readOnly && (
+        <>
+          <AssistantButton style={s.ai} onPress={() => setAsking(true)} />
+          <AssistantSheet visible={asking} role="student" navigation={navigation} onClose={() => setAsking(false)} />
+        </>
       )}
     </View>
   );
@@ -159,7 +219,6 @@ export default function ChildQuestionsScreen({ navigation, route }) {
   const [questions, setQuestions] = useState(null); // null while loading
   const [failed, setFailed] = useState(false);
   const [child, setChild] = useState('');
-  const [open, setOpen] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
@@ -177,31 +236,17 @@ export default function ChildQuestionsScreen({ navigation, route }) {
   // Opening the screen reads the answers: the badge on Train's button clears.
   useFocusEffect(useCallback(() => { load(); markQuestionsSeen(); }, [load]));
 
-  // The focus point the open question was asked from, for the dancer to go
-  // back to it (a parent only reads). Null until found, or when it's gone.
-  const [openFocus, setOpenFocus] = useState(null);
-  useEffect(() => {
-    setOpenFocus(null);
-    if (!open || isParent) return undefined;
-    let alive = true;
-    getQuestionFocus(open).then((f) => { if (alive) setOpenFocus(f); }).catch(() => {});
-    return () => { alive = false; };
-  }, [open, isParent]);
-
-  function goToFocus() {
-    const f = openFocus;
-    setOpen(null);
-    // The sheet is a modal: let it finish closing before the next screen pushes.
-    if (f) setTimeout(() => openFocusSession(navigation, f.focusPointId, { coupleId: f.coupleId || undefined }), 300);
-  }
-
   // Opened from a coach's reply: straight onto that question, once.
   useEffect(() => {
     if (!openId || !questions) return;
     const q = questions.find((x) => x.id === openId);
-    if (q) setOpen(q);
+    if (q) openQuestion(q);
     navigation.setParams({ openId: undefined });
   }, [openId, questions, navigation]);
+
+  function openQuestion(q) {
+    navigation.navigate('QuestionAnswer', { question: q, asker: isParent ? (child || 'Your child') : 'You', readOnly: isParent });
+  }
 
   async function refresh() {
     setRefreshing(true);
@@ -291,7 +336,7 @@ export default function ChildQuestionsScreen({ navigation, route }) {
                   <>
                     <SectionHead title="Waiting for an answer" count={waiting.length} style={s.sectionHead} />
                     <DomeCard tone="cool" style={s.card} contentStyle={s.cardIn}>
-                      {waiting.map((q, i) => <Row key={q.id} q={q} first={i === 0} onPress={() => setOpen(q)} />)}
+                      {waiting.map((q, i) => <Row key={q.id} q={q} first={i === 0} onPress={() => openQuestion(q)} />)}
                     </DomeCard>
                   </>
                 )}
@@ -299,7 +344,7 @@ export default function ChildQuestionsScreen({ navigation, route }) {
                   <>
                     <SectionHead title="Answered" count={done.length} style={s.sectionHead} />
                     <DomeCard tone="cool" style={s.card} contentStyle={s.cardIn}>
-                      {done.map((q, i) => <Row key={q.id} q={q} first={i === 0} onPress={() => setOpen(q)} />)}
+                      {done.map((q, i) => <Row key={q.id} q={q} first={i === 0} onPress={() => openQuestion(q)} />)}
                     </DomeCard>
                   </>
                 )}
@@ -312,27 +357,6 @@ export default function ChildQuestionsScreen({ navigation, route }) {
         )}
       </SafeAreaView>
 
-      <BottomSheet dome visible={!!open} onClose={() => setOpen(null)} sheetStyle={s.sheet} overlayColor="rgba(0,0,0,0.6)">
-        <View style={s.handle} />
-        <Thread q={open} asker={isParent ? (child || 'Your child') : 'You'} />
-        {!!openFocus && (
-          <GoldButton
-            label="Open the focus point"
-            icon="locate-outline"
-            onPress={goToFocus}
-            full
-            height={52}
-            style={s.toFocus}
-          />
-        )}
-        <GhostButton
-          label="Close"
-          onPress={() => setOpen(null)}
-          full
-          height={52}
-          style={[s.close, !!openFocus && s.closeAfterFocus]}
-        />
-      </BottomSheet>
     </View>
   );
 }
@@ -387,23 +411,6 @@ const s = StyleSheet.create({
   emptyT: { ...DomeText.h2, textAlign: 'center' },
   emptyB: { ...DomeText.bodySecondary, textAlign: 'center' },
 
-  sheet: {
-    backgroundColor: Dome.glassBottom,
-    borderTopLeftRadius: Dome.radiusCard,
-    borderTopRightRadius: Dome.radiusCard,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderColor: Dome.border,
-    paddingHorizontal: Dome.side,
-    paddingTop: 10,
-    paddingBottom: 34,
-  },
-  handle: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.22)', marginBottom: 18 },
-  thread: { gap: 0 },
-  sheetEyebrow: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.link, paddingHorizontal: 6 },
-  sheetMeta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2, paddingHorizontal: 6 },
-  sheetTitle: { fontFamily: Fonts.medium, fontSize: 24, lineHeight: 30, letterSpacing: -0.2, color: Dome.fg1, marginTop: 8, paddingHorizontal: 6 },
-  answerCard: { marginTop: 24 },
   answerIn: { paddingTop: 19, paddingBottom: 19, paddingLeft: 23, paddingRight: 21 }, // + the 1pt rim
   avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: Dome.avatar, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
   avatarT: { fontFamily: Fonts.medium, fontSize: 11, color: Dome.fg1 },
@@ -423,7 +430,20 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
   },
   noteT: { flex: 1, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg1 },
-  toFocus: { marginTop: 24 },
-  closeAfterFocus: { marginTop: 10 },
-  close: { marginTop: 24 },
+
+  // DX-Answer
+  aHead: { paddingTop: 26, paddingHorizontal: 22 },
+  aMeta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  aTitle: { marginTop: 8, fontFamily: Fonts.medium, fontSize: 24, lineHeight: 30, letterSpacing: -0.2, color: Dome.fg1 },
+  aCard: { marginTop: 24, marginHorizontal: 16 },
+  aNote: { marginHorizontal: 16 },
+  clearHead: { paddingTop: 26, paddingBottom: 10, paddingHorizontal: 22 },
+  clearT: { fontFamily: Fonts.medium, fontSize: 17, color: Dome.fg1 },
+  clearRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16 },
+  yes: { flex: 1, height: 52, borderRadius: 26, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  yesT: { fontFamily: Fonts.semiBold, fontSize: 16, color: '#000000' },
+  follow: { height: 52, alignItems: 'center', justifyContent: 'center' },
+  followT: { fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg1 },
+  fade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 130 },
+  ai: { position: 'absolute', right: 16, bottom: 26 },
 });

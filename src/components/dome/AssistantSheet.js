@@ -61,7 +61,7 @@ const StopIcon = () => <Svg width={14} height={14} viewBox="0 0 14 14"><Rect x="
 function Answer({ msg, big, onSource, onCopy, onRate }) {
   return (
     <View style={{ gap: 12 }}>
-      <Text style={big ? st.aBig : st.a} selectable>{msg.content}</Text>
+      <Text style={big ? st.aBig : st.a}>{msg.content}</Text>
       {msg.source ? (
         <TouchableOpacity style={st.source} onPress={() => onSource(msg.source)} activeOpacity={0.75} accessibilityRole="link">
           <DocIcon />
@@ -77,8 +77,32 @@ function Answer({ msg, big, onSource, onCopy, onRate }) {
   );
 }
 
+// Opened from a focus session: about that focus point first.
+function withFocus(c, fp) {
+  const first = (c.greeting.match(/^Hey ([^,]+),/) || [])[1] || 'there';
+  const lines = [
+    `Name: ${fp.name}`,
+    fp.subtitle ? `In short: ${fp.subtitle}` : null,
+    fp.context ? `From the lesson: ${fp.context}` : null,
+    fp.coach_note ? `Coach note: ${fp.coach_note}` : null,
+    fp.drill ? `Drill: ${fp.drill}` : null,
+  ].filter(Boolean).join('\n');
+  const greeting = `Hey ${first}, you're on ${fp.name}. Ask me anything about it: why it matters, how to drill it, what to feel for.`;
+  return {
+    ...c,
+    greeting,
+    system: `${c.system}\n\nTHE DANCER IS IN A FOCUS SESSION ON THIS FOCUS POINT RIGHT NOW. Questions are about it unless they say otherwise.\n${lines}\n\nYour opening line in this session was: "${greeting}"`,
+    chips: [
+      { label: 'Why this focus point?', action: 'ask' },
+      { label: 'How should I drill it?', action: 'ask' },
+      { label: 'What should I feel?', action: 'ask' },
+    ],
+    followChips: [{ label: 'Ask my coach', action: 'questions' }],
+  };
+}
+
 // ─── The sheet ───────────────────────────────────────────────────────────
-export function AssistantSheet({ visible, role, onClose, navigation }) {
+export function AssistantSheet({ visible, role, onClose, navigation, focus = null }) {
   const { height: H } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const TOP_FULL = Math.max(insets.top, 47) + 15; // 62 on a 390×844
@@ -119,7 +143,8 @@ export function AssistantSheet({ visible, role, onClose, navigation }) {
     let alive = true;
     (async () => {
       try {
-        const c = role === 'coach' ? await loadCoachAssistant() : await loadStudentAssistant();
+        let c = role === 'coach' ? await loadCoachAssistant() : await loadStudentAssistant();
+        if (focus?.name) c = withFocus(c, focus);
         if (!alive) return;
         setCtx(c);
         setMsgs((m) => (m.length ? m : [{ role: 'assistant', content: c.greeting, greeting: true }]));
@@ -129,7 +154,7 @@ export function AssistantSheet({ visible, role, onClose, navigation }) {
     })();
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, role]);
+  }, [visible, role, focus?.id]);
 
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', (e) => setKb(e.endCoordinates.height));
@@ -137,24 +162,37 @@ export function AssistantSheet({ visible, role, onClose, navigation }) {
     return () => { show.remove(); hide.remove(); };
   }, []);
 
-  // Drag the handle/header: up to full, down to half, further down closes.
-  const pan = useMemo(() => PanResponder.create({
+  // Drags move the sheet: up to full, down to half, further down closes.
+  //   handle — the grip and title: a drag moves it, a tap toggles half/full;
+  //   veil   — the dimmed screen: a drag moves it too, only a tap closes
+  //            (a swipe that starts above the sheet used to count as a tap).
+  // While half open the messages are covered by a handle area too.
+  const fullRef = useRef(false);
+  useEffect(() => { fullRef.current = full; }, [full]);
+  const makePan = (kind) => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 4,
+    onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: () => { y.stopAnimation(); start.current = pos.current; },
     onPanResponderMove: (_, g) => { y.setValue(Math.max(TOP_FULL - 20, start.current + g.dy)); },
-    onPanResponderRelease: (_, g) => {
-      const at = Math.max(TOP_FULL - 20, start.current + g.dy);
-      if (Math.abs(g.dy) < 6 && Math.abs(g.vy) < 0.2) { // a tap on the handle toggles
-        snap(at <= TOP_FULL + 10 ? TOP_HALF : TOP_FULL);
-        return;
-      }
-      if (g.vy > 1.1 || at > TOP_HALF + 90) { close(); return; }
-      if (g.vy < -0.5 || at < (TOP_FULL + TOP_HALF) / 2) snap(TOP_FULL);
-      else { Keyboard.dismiss(); snap(TOP_HALF); }
-    },
+    onPanResponderRelease: (_, g) => settleRef.current(kind, g),
+    onPanResponderTerminate: (_, g) => settleRef.current(kind, g),
+  });
+  function settle(kind, g) {
+    const at = Math.max(TOP_FULL - 20, start.current + g.dy);
+    if (Math.abs(g.dy) < 6 && Math.abs(g.vy) < 0.3) { // a tap
+      if (kind === 'veil') close();
+      else snap(at <= TOP_FULL + 10 ? TOP_HALF : TOP_FULL);
+      return;
+    }
+    if (g.vy > 1.1 || at > TOP_HALF + 90) { close(); return; }
+    if (g.vy < -0.3 || at < (TOP_FULL + TOP_HALF) / 2) snap(TOP_FULL);
+    else { Keyboard.dismiss(); snap(TOP_HALF); }
+  }
+  const settleRef = useRef(settle);
+  settleRef.current = settle;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [TOP_FULL, TOP_HALF, H]);
+  const pans = useMemo(() => ({ handle: makePan('handle'), veil: makePan('veil') }), [TOP_FULL, TOP_HALF, H]);
 
   const chatting = msgs.some((m) => m.role === 'user');
   const chips = !ctx ? [] : chatting ? ctx.followChips : ctx.chips;
@@ -184,7 +222,11 @@ export function AssistantSheet({ visible, role, onClose, navigation }) {
   async function onChip(c) {
     if (c.action === 'ask') { send(c.label); return; }
     if (c.action === 'close') { close(); return; }
-    if (c.action === 'questions') { close(); navigation.navigate('ChildQuestions'); return; }
+    if (c.action === 'questions') {
+      close();
+      navigation.navigate('AskCoach', { focusPointId: focus?.id || null, focusName: focus?.name || null, couple: !!focus?.couple });
+      return;
+    }
     if (c.action === 'validate') { close(); navigation.navigate('ActionNeeded'); return; }
     if (c.action === 'drill' && c.focusPointId) {
       if (getActiveSession()) { close(); return; }
@@ -238,13 +280,18 @@ export function AssistantSheet({ visible, role, onClose, navigation }) {
 
   return (
     <Modal visible={visible} transparent animationType="none" statusBarTranslucent onRequestClose={close}>
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#030509', opacity: veil }]}>
-        <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={close} accessibilityLabel="Close the assistant" />
-      </Animated.View>
+      <Animated.View
+        style={[StyleSheet.absoluteFill, { backgroundColor: '#030509', opacity: veil }]}
+        {...pans.veil.panHandlers}
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel="Close the assistant"
+        onAccessibilityTap={close}
+      />
 
       <Animated.View style={[st.sheetWrap, { top: y, bottom: -EXTEND }]} accessibilityViewIsModal>
         <DomeCard radius={34} style={st.sheet} contentStyle={{ flex: 1, paddingBottom: EXTEND }}>
-          <View {...pan.panHandlers}>
+          <View {...pans.handle.panHandlers}>
             <View style={st.handleRow} accessibilityRole="adjustable" accessibilityLabel={full ? 'Slide down to shrink the assistant' : 'Slide up to open the assistant full screen'}>
               <View style={st.handle} />
             </View>
@@ -254,29 +301,34 @@ export function AssistantSheet({ visible, role, onClose, navigation }) {
             </View>
           </View>
 
-          <ScrollView
-            ref={scrollRef}
-            style={{ flex: 1 }}
-            contentContainerStyle={st.list}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            onContentSizeChange={() => chatting && scrollRef.current?.scrollToEnd({ animated: true })}
-          >
-            {!msgs.length ? <ActivityIndicator color={Dome.gold} style={{ alignSelf: 'flex-start', marginTop: 4 }} /> : null}
-            {msgs.map((m, i) => (m.role === 'user' ? (
-              <View key={i} style={st.qWrap}><Text style={st.q} selectable>{m.content}</Text></View>
-            ) : (
-              <Answer
-                key={i}
-                msg={m}
-                big={!chatting}
-                onSource={onSource}
-                onCopy={() => { Clipboard.setStringAsync(m.content).catch(() => {}); Haptics.selectionAsync().catch(() => {}); }}
-                onRate={(r) => rate(i, r)}
-              />
-            )))}
-            {sending ? <Text style={st.typing}>Thinking…</Text> : null}
-          </ScrollView>
+          <View style={{ flex: 1 }}>
+            <ScrollView
+              ref={scrollRef}
+              style={{ flex: 1 }}
+              scrollEnabled={full}
+              contentContainerStyle={st.list}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              onContentSizeChange={() => chatting && scrollRef.current?.scrollToEnd({ animated: true })}
+            >
+              {!msgs.length ? <ActivityIndicator color={Dome.gold} style={{ alignSelf: 'flex-start', marginTop: 4 }} /> : null}
+              {msgs.map((m, i) => (m.role === 'user' ? (
+                <View key={i} style={st.qWrap}><Text style={st.q}>{m.content}</Text></View>
+              ) : (
+                <Answer
+                  key={i}
+                  msg={m}
+                  big={!chatting}
+                  onSource={onSource}
+                  onCopy={() => { Clipboard.setStringAsync(m.content).catch(() => {}); Haptics.selectionAsync().catch(() => {}); }}
+                  onRate={(r) => rate(i, r)}
+                />
+              )))}
+              {sending ? <Text style={st.typing}>Thinking…</Text> : null}
+            </ScrollView>
+            {/* Half open: the messages are a grab area — a drag moves the sheet, a tap opens it. */}
+            {!full ? <View style={StyleSheet.absoluteFill} {...pans.handle.panHandlers} /> : null}
+          </View>
 
           {full && chips.length ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={st.chips} keyboardShouldPersistTaps="handled">

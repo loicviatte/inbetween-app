@@ -119,6 +119,16 @@ export default function StudentAppNavigator() {
           getComponent={() => require('../screens/ChildQuestionsScreen').default}
           options={{ animation: 'slide_from_right' }}
         />
+        <Stack.Screen
+          name="QuestionAnswer"
+          getComponent={() => require('../screens/ChildQuestionsScreen').QuestionAnswerScreen}
+          options={{ animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="AskCoach"
+          getComponent={() => require('../screens/AskCoachScreen').default}
+          options={{ animation: 'slide_from_bottom' }}
+        />
         {__DEV__ ? (
           <Stack.Screen name="DevGallery" getComponent={() => require('../dev/DevGallery').default} />
         ) : null}

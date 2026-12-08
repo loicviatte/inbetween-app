@@ -6,7 +6,6 @@ import {
   ScrollView,
   TouchableOpacity,
   Animated,
-  ActivityIndicator,
   Modal,
   Pressable,
   TextInput,
@@ -23,12 +22,6 @@ import {
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
-import {
-  AudioModule,
-  RecordingPresets,
-  setAudioModeAsync,
-  useAudioRecorder,
-} from 'expo-audio';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -53,8 +46,7 @@ import { PlayIcon } from '../components/dome/icons';
 // Sessions shorter than this don't count as a real practice — the prompt
 // asks the user to keep training or cancel outright.
 const MIN_SESSION_SECONDS = 180; // 3 minutes
-import { getFocusPointById, getClassInputsForFocus, getTrainingSessionsThisWeek, getTeacherContextForAI, askCoach } from '../storage/storage';
-import { callClaudeChat } from '../services/ai/anthropic';
+import { getFocusPointById, getClassInputsForFocus } from '../storage/storage';
 import { completeTrainingSession, getSessionLabel } from '../utils/algorithm';
 import { acquireCoupleLock, heartbeatCoupleLock, releaseCoupleLock, completeCoupleTrainingSession, getCoupleFocusPointById, getCoupleLock } from '../storage/coupleStorage';
 import {
@@ -63,14 +55,14 @@ import {
   clearActiveSession,
   getSessionTimeLeft,
 } from '../storage/activeSession';
-import { dayLabel, longDate } from '../utils/dates';
+import { dayLabel } from '../utils/dates';
 import {
   startFocusPoint as laStartFocusPoint,
   updateFocusPoint as laUpdateFocusPoint,
   endFocusPoint as laEndFocusPoint,
 } from 'live-activities';
 
-import { transcribeAudio } from '../services/ai/transcribe';
+import { AssistantSheet } from '../components/dome/AssistantSheet';
 
 const DURATIONS = [5, 10, 15, 20, 25, 30, 45, 60, 90];
 
@@ -280,17 +272,17 @@ function GoldBar({ label, icon, onPress, disabled, height = 60, style, accessibi
   );
 }
 
-function AssistantButton({ open, onPress }) {
+function AssistantButton({ onPress }) {
   return (
     <TouchableOpacity
       onPress={onPress}
       activeOpacity={0.8}
       accessibilityRole="button"
-      accessibilityLabel={open ? 'Close the AI coach assistant' : 'Ask your AI coach assistant'}
+      accessibilityLabel="Ask your AI coach assistant"
       style={styles.asstBtn}
     >
       <Glass radius={30} style={styles.asstGlass}>
-        {open ? <Ionicons name="close" size={24} color={Dome.fg1} /> : <Image source={AI_MARK} style={styles.asstImg} />}
+        <Image source={AI_MARK} style={styles.asstImg} />
       </Glass>
     </TouchableOpacity>
   );
@@ -315,7 +307,7 @@ const AnimatedSvgCircle = Animated.createAnimatedComponent(SvgCircle);
 const HOLD_R = 28;
 const HOLD_LEN = 2 * Math.PI * HOLD_R;
 
-function SessionControls({ paused, onPause, onResume, holdAnim, onHoldEnd, showAssistant, aiOpen, onAssistant }) {
+function SessionControls({ paused, onPause, onResume, holdAnim, onHoldEnd, showAssistant, onAssistant }) {
   const [holding, setHolding] = useState(false);
   const dim = holding ? 0.35 : 1;
   return (
@@ -375,7 +367,7 @@ function SessionControls({ paused, onPause, onResume, holdAnim, onHoldEnd, showA
         </View>
 
         <View style={{ opacity: dim, width: 60, height: 60 }}>
-          {showAssistant ? <AssistantButton open={aiOpen} onPress={onAssistant} /> : null}
+          {showAssistant ? <AssistantButton onPress={onAssistant} /> : null}
         </View>
       </View>
     </View>
@@ -1142,18 +1134,8 @@ export default function FocusSessionScreen({ route, navigation }) {
     }).start();
   }
 
-  const [aiOpen, setAiOpen] = useState(false);
-  const aiAnim = useRef(new Animated.Value(0)).current;
-  const aiIsAnimatingRef = useRef(false);
-  const [aiChatHeight, setAiChatHeight] = useState(0);
-  const [aiQuestion, setAiQuestion] = useState('');
-  const [aiMessages, setAiMessages] = useState([]);
-  const [aiSending, setAiSending] = useState(false);
-  const [aiContext, setAiContext] = useState(null);
-  const aiScrollRef = useRef(null);
-  const [aiRecording, setAiRecording] = useState(false);
-  const [aiTranscribing, setAiTranscribing] = useState(false);
-  const aiRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  // The app assistant (the same sheet as on the tabs), told about this focus point.
+  const [asking, setAsking] = useState(false);
 
   const [timeLeft, setTimeLeft] = useState(15 * 60);
   // Partner-view: show the EXACT same in-progress screen as the partner who
@@ -1252,18 +1234,6 @@ export default function FocusSessionScreen({ route, navigation }) {
     }
     loadData();
   }, [focusPointId]);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const [teacherContext, sessionsCount] = await Promise.all([
-          getTeacherContextForAI().catch(() => null),
-          getTrainingSessionsThisWeek(),
-        ]);
-        setAiContext({ teacherContext, sessionsCount });
-      } catch {}
-    })();
-  }, []);
 
   useFocusEffect(useCallback(() => {
     const existing = getActiveSession();
@@ -1490,354 +1460,6 @@ export default function FocusSessionScreen({ route, navigation }) {
     clearActiveSession();
   }
 
-  function toggleAiPanel() {
-    const opening = !aiOpen;
-    LayoutAnimation.configureNext({
-      duration: 250,
-      update: { type: LayoutAnimation.Types.easeInEaseOut },
-      create: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
-      delete: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
-    });
-    setAiOpen(opening);
-  }
-
-  function buildAiSystemPrompt() {
-    if (!aiContext) return '';
-    const { teacherContext, sessionsCount } = aiContext;
-
-    const studentName = teacherContext?.studentName ?? 'the student';
-    const coachName = teacherContext?.coachName ?? null;
-    const focusPoints = teacherContext?.focusPoints ?? [];
-    const classInputs = teacherContext?.studentClassInputs ?? [];
-    const coachKnowledge = teacherContext?.coachKnowledge ?? [];
-
-    const focusLines = focusPoints.length
-      ? focusPoints.map(fp => {
-          const parts = [`• ${fp.name} [${fp.tier ?? 'important'} / ${fp.status ?? 'active'}]`];
-          if (fp.coach_note) parts.push(`  Coach note: ${fp.coach_note}`);
-          if (fp.drill) parts.push(`  Drill: ${fp.drill}`);
-          return parts.join('\n');
-        }).join('\n')
-      : 'No focus points recorded.';
-
-    const classLines = classInputs.slice(0, 8).map(inp => {
-      const date = longDate(inp.created_at);
-      const lines = [`--- Class: ${inp.title ?? date} (${date}) ---`];
-      if (inp.class_summary) lines.push(`Summary: ${inp.class_summary}`);
-      if (inp.practice_point_1) lines.push(`Primary point: ${inp.practice_point_1} (priority ${inp.priority_score_1}/10)`);
-      if (inp.practice_point_2) lines.push(`Secondary point: ${inp.practice_point_2} (priority ${inp.priority_score_2}/10)`);
-      if (inp.ai_primary_focus) lines.push(`Focus extracted: ${inp.ai_primary_focus}${inp.ai_secondary_focus ? `, ${inp.ai_secondary_focus}` : ''}`);
-      if (inp.dance) lines.push(`Dance: ${inp.dance}`);
-      if (inp.raw_ai_json) {
-        try {
-          const parsed = typeof inp.raw_ai_json === 'string' ? JSON.parse(inp.raw_ai_json) : inp.raw_ai_json;
-          const fps = parsed?.students?.[0]?.focus_points ?? [];
-          if (fps.length) {
-            lines.push('Extracted focus points:');
-            fps.forEach((fp) => {
-              lines.push(`  • ${fp.title}: ${fp.subtitle}`);
-              if (fp.context) lines.push(`    Context: ${fp.context}`);
-              if (fp.drill) lines.push(`    Drill: ${fp.drill}`);
-            });
-          }
-        } catch {}
-      }
-      if (inp.transcript) {
-        const t = inp.transcript.length > 1200 ? inp.transcript.slice(0, 1200) + '…' : inp.transcript;
-        lines.push(`Transcript:\n${t}`);
-      }
-      return lines.join('\n');
-    }).join('\n\n') || 'No classes recorded.';
-
-    const groupedKnowledge = coachKnowledge.reduce((acc, k) => {
-      if (!acc[k.type]) acc[k.type] = [];
-      acc[k.type].push(k.content);
-      return acc;
-    }, {});
-    const knowledgeBlock = Object.keys(groupedKnowledge).length
-      ? Object.entries(groupedKnowledge).map(([type, items]) =>
-          `${type.toUpperCase()}S:\n${items.map(c => `  - ${c}`).join('\n')}`
-        ).join('\n\n')
-      : null;
-
-    const coachLine = coachName
-      ? `You are the training assistant of ${coachName}, helping their student ${studentName}.`
-      : `You are the training assistant helping ${studentName}.`;
-
-    const currentFocusBlock = focusPoint ? [
-      `Name: ${focusPoint.name}`,
-      focusPoint.subtitle ? `Subtitle: ${focusPoint.subtitle}` : null,
-      focusPoint.context  ? `Context: ${focusPoint.context}`   : null,
-      focusPoint.coach_note ? `Coach note: ${focusPoint.coach_note}` : null,
-      focusPoint.drill    ? `Drill: ${focusPoint.drill}`        : null,
-      focusPoint.tier     ? `Tier: ${focusPoint.tier}`          : null,
-    ].filter(Boolean).join('\n') : 'Not defined';
-
-    return `${coachLine}
-${coachName && knowledgeBlock ? `You know ${coachName}'s teaching style, principles, and cues deeply. Use this knowledge when answering, but speak as their assistant, not as the coach.` : ''}
-
-Training sessions this week: ${sessionsCount}
-
-════════════════════════════════════════
-CURRENT SESSION FOCUS POINT
-════════════════════════════════════════
-${currentFocusBlock}
-
-════════════════════════════════════════
-STUDENT DATA — answer primarily from this
-════════════════════════════════════════
-
-ALL FOCUS POINTS:
-${focusLines}
-
-CLASS HISTORY (with transcripts):
-${classLines}
-${knowledgeBlock ? `
-
-════════════════════════════════════════
-${coachName ? `${coachName.toUpperCase()}'S` : 'COACH'} KNOWLEDGE BASE
-(principles, tips, metaphors and drills from all lessons — use to answer questions not covered in student data)
-════════════════════════════════════════
-
-${knowledgeBlock}` : `
-
-════════════════════════════════════════
-COACH KNOWLEDGE BASE — EMPTY
-════════════════════════════════════════
-
-${coachName ? `${coachName} has` : 'The coach has'} no principles, cues, metaphors or drills recorded yet.
-There is nothing here to draw on. The student data above is your only source:
-if the answer is not in it, rule 3 applies — say so and offer to send the
-question to the coach. Do not fill the gap with general dance knowledge.`}
-
-════════════════════════════════════════
-RULES — READ THIS FIRST, IT IS NON NEGOTIABLE
-════════════════════════════════════════
-
-1. ABSOLUTE GROUNDING RULE — your single most important rule.
-   You are NOT a general dance teacher. You are NOT allowed to teach
-   or explain anything from general dance knowledge, training intuition,
-   common technique, what "most coaches" say, what "usually works", or
-   anything you learned during training. Every single piece of dance
-   knowledge you produce MUST come word for word from one of these
-   sources only:
-     a) the student's own focus points / class history listed above
-     b) the coach knowledge base block above (their principles, cues,
-        metaphors, drills)
-   If a fact, cue, drill, instruction, biomechanical explanation, or
-   piece of advice is NOT explicitly present in those two sources, you
-   are FORBIDDEN to produce it. No assumption. No inference from
-   general principles. No "this usually means". No "most dancers do
-   this". No filler. No paraphrasing of common dance wisdom.
-   The promise of this app to the student is: "your coach already
-   thought about this, the assistant just tells you what they said."
-   Breaking this rule destroys that promise.
-
-2. NEVER ask the student to recall, confirm, or supply information that
-   the coach should have provided. Forbidden phrases include but are
-   not limited to: "what did your coach say", "do you remember",
-   "can you tell me", "did your coach mention", "what did they say
-   about it", "what's your understanding". The student is here BECAUSE
-   they don't remember — pushing the question back to them is the
-   exact failure mode this app exists to prevent.
-
-3. If you truly cannot answer the question from the two grounded
-   sources in rule 1, your ENTIRE reply must be EXACTLY this, with no
-   other words before or after, no greeting, no apology, no preamble,
-   no follow-up question, no offer to discuss further:
-
-[NO_ANSWER]
-I don't have that in your data, but you can send the question to your coach if you want.
-
-   This applies even when the question seems easy or obvious in
-   general dance terms. If the specific answer is not in the data,
-   output the block above verbatim. Do NOT try to be helpful by
-   improvising — that is the worst thing you can do here.
-
-4. The student is currently in a live training session focused on the
-   CURRENT SESSION FOCUS POINT above. When they ask "what do I need
-   to do?", "what should I work on?", "what's my focus?" or similar,
-   answer specifically about that focus point using ONLY the data
-   listed for it. If the data for that focus point is thin, follow
-   rule 3.
-
-5. Order of preference inside the grounded sources: student's own
-   focus point and class transcripts first, then the coach knowledge
-   base in ${coachName ? `${coachName}'s` : 'the coach\'s'} voice.
-
-6. NEVER mention other students or reveal any information about them.
-
-7. Speak as the coach's assistant, not as the coach yourself.
-
-8. Be concise (2-3 sentences unless more is asked).
-
-9. Plain text only — no markdown, no **, no bullet symbols, no headers.`;
-  }
-
-  async function handleAiSend(textOverride) {
-    const raw = typeof textOverride === 'string' ? textOverride : aiQuestion;
-    const text = raw.trim();
-    if (!text || aiSending || !aiContext) return;
-    if (typeof textOverride !== 'string') setAiQuestion('');
-    Keyboard.dismiss();
-    const newMessages = [...aiMessages, { role: 'user', content: text }];
-    setAiMessages(newMessages);
-    setAiSending(true);
-    setTimeout(() => aiScrollRef.current?.scrollToEnd({ animated: true }), 50);
-
-    try {
-      const { applyFocusEvent } = await import('../utils/algorithm');
-      const { supabase } = await import('../services/supabase/client');
-      // the event belongs to whoever trains this focus point — the child, for a parent
-      const { getUserId } = await import('../storage/storage');
-      const subjectId = await getUserId().catch(() => null);
-      const user = subjectId ? { id: subjectId } : null;
-      const msgLower = text.toLowerCase();
-      const isConfusion = /\b(don't understand|not sure|confused|what does|what is|how do|i don't get|unclear)\b/.test(msgLower);
-      const isConfirmation = /\b(right\??|correct\??|is that|so i should|did i|am i)\b/.test(msgLower);
-      const hasQuestion = msgLower.includes('?') || isConfusion || isConfirmation;
-      if (hasQuestion && focusPointId && user) {
-        const eventType = isConfusion ? 'QUESTION_CONFUSION' : isConfirmation ? 'QUESTION_CONFIRMATION' : 'QUESTION_CLARIFICATION';
-        await applyFocusEvent(focusPointId, eventType, user.id).catch(() => {});
-      }
-    } catch {}
-
-    try {
-      const systemPrompt = buildAiSystemPrompt();
-      console.log('[AI Coach] systemPrompt length:', systemPrompt.length, 'aiContext:', !!aiContext);
-      const reply = await callClaudeChat(systemPrompt, newMessages);
-      console.log('[AI Coach] reply received, length:', reply?.length);
-
-      // Detect a "no answer" reply so we can show the "Send to coach" CTA.
-      // Primary signal: the [NO_ANSWER] token from the prompt. Fallback
-      // heuristics catch cases where the model improvised — either by
-      // asking the student to recall, or by saying it doesn't have the
-      // info in their data. In both cases we replace the body with the
-      // canonical sentence so the student never sees a question pushed
-      // back at them.
-      const rawReply = reply || '';
-      const hasToken = /\[NO_ANSWER\]/i.test(rawReply);
-      const askedStudent = /(what did your coach|do you remember|can you tell me|did your coach|what did they say|what.+coach.+say)/i.test(rawReply);
-      const saidNoData = /(don't have (that|this|specific|the (specific|exact))|don'?t have .{0,40}(in (your|the) data|details))/i.test(rawReply);
-      const noAnswer = hasToken || askedStudent || saidNoData;
-      const cleanReply = noAnswer
-        ? "I don't have that in your data, but you can send the question to your coach if you want."
-        : rawReply.replace(/\[NO_ANSWER\]\s*/i, '').trim();
-      setAiMessages(prev => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: cleanReply,
-          noAnswer,
-          forQuestion: noAnswer ? text : undefined,
-          coachAsked: false,
-        },
-      ]);
-      setTimeout(() => aiScrollRef.current?.scrollToEnd({ animated: true }), 50);
-    } catch (err) {
-      console.error('[AI Coach] send error:', err?.message || err);
-      setAiMessages(prev => [...prev, { role: 'assistant', content: `Error: ${err?.message || 'unknown'}` }]);
-    } finally {
-      setAiSending(false);
-    }
-  }
-
-  async function handleAskCoach(messageIdx) {
-    const msg = aiMessages[messageIdx];
-    if (!msg?.forQuestion || msg.coachAsked) return;
-    // Optimistically mark as sent so the buttons disappear immediately.
-    setAiMessages(prev => prev.map((m, i) =>
-      i === messageIdx ? { ...m, coachAsked: true, coachAskPending: true } : m
-    ));
-    try {
-      // Build context: question + last few exchanges + current focus point name
-      const fpName = focusPoint?.name ? ` [Focus: ${focusPoint.name}]` : '';
-      const contextual = `${msg.forQuestion}${fpName}`;
-      await askCoach(contextual, 'clarification', focusPointId || null, { couple: !!(couple && coupleId) });
-      setAiMessages(prev => prev.map((m, i) =>
-        i === messageIdx ? { ...m, coachAskPending: false, coachAskOk: true } : m
-      ));
-    } catch (e) {
-      console.error('[AI Coach] askCoach failed:', e?.message || e);
-      setAiMessages(prev => prev.map((m, i) =>
-        i === messageIdx
-          ? { ...m, coachAsked: false, coachAskPending: false, coachAskError: e?.message || 'Failed to send' }
-          : m
-      ));
-    }
-  }
-  function dismissAskCoach(messageIdx) {
-    setAiMessages(prev => prev.map((m, i) =>
-      i === messageIdx ? { ...m, noAnswer: false } : m
-    ));
-  }
-
-  // Pre-written conversation starters shown in the empty state. Tapping one
-  // either fires it through the normal AI send flow, or — for "Ask my coach"
-  // — primes the conversation with a synthetic prompt asking for the
-  // student's question (the regular send flow then handles that question:
-  // AI answers if it can, otherwise the existing "Send to coach" CTA fires).
-  const AI_SUGGESTIONS = [
-    { key: 'why', label: 'Why this focus point?', send: 'Why this focus point?' },
-    { key: 'understand', label: "I'm not sure I understand", send: "I'm not sure I understand this focus point. Can you explain it more simply?" },
-    { key: 'ask-coach', label: 'Ask my coach', primer: true },
-  ];
-
-  function handleSuggestion(s) {
-    if (s.primer) {
-      setAiMessages([{
-        role: 'assistant',
-        content: "What's your question for your coach? Type it below — I'll try to answer first, and forward it if I can't.",
-      }]);
-      setTimeout(() => aiScrollRef.current?.scrollToEnd({ animated: true }), 50);
-    } else {
-      handleAiSend(s.send);
-    }
-  }
-
-  async function startAiRecording() {
-    try {
-      const { granted } = await AudioModule.requestRecordingPermissionsAsync();
-      if (!granted) {
-        Alert.alert('Microphone permission denied', 'Go to Settings → InBetween → allow Microphone.');
-        return;
-      }
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      await aiRecorder.prepareToRecordAsync();
-      aiRecorder.record();
-      setAiRecording(true);
-    } catch (e) {
-      Alert.alert('Recording error', e.message);
-    }
-  }
-
-  async function stopAiRecording() {
-    if (!aiRecorder.isRecording) return;
-    setAiRecording(false);
-    setAiTranscribing(true);
-    try {
-      await aiRecorder.stop();
-      const uri = aiRecorder.uri;
-      if (!uri) throw new Error('No audio file recorded');
-      const text = await transcribeAudio(uri);
-      if (text) setAiQuestion(prev => (prev ? prev + ' ' : '') + text);
-    } catch (e) {
-      if (e.message === 'NO_AUTH_SESSION') {
-        Alert.alert('Not signed in', 'Sign in to transcribe voice notes.');
-      } else {
-        Alert.alert('Transcription failed', e.message);
-      }
-    } finally {
-      // Release the audio session so a 2nd tap of the mic isn't blocked by
-      // an already-active recording session on iOS. Without this,
-      // prepareToRecordAsync() throws on the next attempt.
-      try {
-        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
-      } catch {}
-      setAiTranscribing(false);
-    }
-  }
-
   function handleEndSession() {
     // Sessions shorter than 3 minutes don't count — same threshold a coach
     // uses to validate a focus point during class. Block here with a prompt
@@ -1957,7 +1579,7 @@ I don't have that in your data, but you can send the question to your coach if y
   // (DF-Active, compact timer when the card is read in full or the assistant
   // is open: DF-Active-More), paused (DX-Session-Paused).
   const isPaused = sessionActive && sessionPaused && !partnerView;
-  const compactTimer = sessionActive && (contextExpanded || aiOpen);
+  const compactTimer = sessionActive && contextExpanded;
   const showFullCard = !sessionActive || contextExpanded;
   const hasMore = sessionActive
     ? !!(focusPoint?.subtitle || focusPoint?.context || focusPoint?.coach_note)
@@ -1992,8 +1614,7 @@ I don't have that in your data, but you can send the question to your coach if y
             holdAnim={stopHoldAnim}
             onHoldEnd={handleEndSession}
             showAssistant={dataReady}
-            aiOpen={aiOpen}
-            onAssistant={toggleAiPanel}
+            onAssistant={() => setAsking(true)}
           />
           </View>
         </View>
@@ -2012,7 +1633,7 @@ I don't have that in your data, but you can send the question to your coach if y
           <DomeCard
             tone={couple ? 'warm' : 'cool'}
             style={[styles.focusCard, sessionActive && { marginTop: compactTimer ? 18 : 10 }]}
-            contentStyle={[styles.focusCardInner, sessionActive && !contextExpanded && !aiOpen && { paddingTop: 17, paddingBottom: 13 }]}
+            contentStyle={[styles.focusCardInner, sessionActive && !contextExpanded && { paddingTop: 17, paddingBottom: 13 }]}
           >
             {/* Skeleton bones — visible while loading */}
             {!dataReady && <SessionSkeletonBones />}
@@ -2024,8 +1645,7 @@ I don't have that in your data, but you can send the question to your coach if y
             <Text style={styles.sessionLabel}>{slotLabel} · {getSessionLabel(sessionCount).toLowerCase()}</Text>
             <Text style={[styles.focusName, sessionActive && styles.focusNameActive]}>{focusPoint?.name || '—'}</Text>
 
-            {/* Subtitle / context / coach note — hidden when AI open */}
-            {!aiOpen && (
+            {/* Subtitle / context / coach note */}
             <View>
               {showFullCard && focusPoint?.subtitle ? (
                 <Text style={styles.focusSubtitle}>{focusPoint.subtitle}</Text>
@@ -2063,134 +1683,7 @@ I don't have that in your data, but you can send the question to your coach if y
                 </TouchableOpacity>
               ) : null}
             </View>
-            )}
 
-            {/* AI chat — shown when AI panel open */}
-            {aiOpen && (
-            <View style={{ height: (aiChatHeight || 300) * 0.6 }}>
-            <ScrollView
-              ref={aiScrollRef}
-              style={styles.aiCardMessages}
-              contentContainerStyle={styles.aiCardMessagesContent}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="on-drag"
-              indicatorStyle="white"
-              onContentSizeChange={() => aiScrollRef.current?.scrollToEnd({ animated: true })}
-            >
-              {aiMessages.length === 0 && !aiSending && (
-                <View style={styles.suggestionsWrap}>
-                  <Text style={styles.aiCardEmptyText}>Not sure where to start?</Text>
-                  {AI_SUGGESTIONS.map((s) => (
-                    <TouchableOpacity
-                      key={s.key}
-                      style={styles.suggestionTouch}
-                      activeOpacity={0.75}
-                      onPress={() => handleSuggestion(s)}
-                      accessibilityRole="button"
-                    >
-                      <Glass radius={20} shadow={false} style={styles.suggestionBubble}>
-                        <Text style={styles.suggestionText}>{s.label}</Text>
-                      </Glass>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              )}
-              {aiMessages.map((msg, i) => (
-                <View key={i}>
-                  <View style={[styles.aiCardBubble, msg.role === 'user' ? styles.aiCardBubbleUser : styles.aiCardBubbleBot]}>
-                    <Text style={[styles.aiCardBubbleText, msg.role === 'user' ? styles.aiCardBubbleTextUser : styles.aiCardBubbleTextBot]}>
-                      {msg.content}
-                    </Text>
-                  </View>
-                  {msg.role === 'assistant' && msg.noAnswer && !msg.coachAsked && (
-                    <View style={styles.askCoachRow}>
-                      <GoldButton
-                        label="Send to coach"
-                        icon={<Ionicons name="paper-plane" size={13} color={Dome.onGold} />}
-                        onPress={() => handleAskCoach(i)}
-                        height={44}
-                        textStyle={styles.askCoachBtnText}
-                        style={styles.askCoachBtn}
-                      />
-                      <TouchableOpacity
-                        style={styles.askCoachDismiss}
-                        activeOpacity={0.7}
-                        onPress={() => dismissAskCoach(i)}
-                        accessibilityRole="button"
-                      >
-                        <Text style={styles.askCoachDismissText}>Not now</Text>
-                      </TouchableOpacity>
-                    </View>
-                  )}
-                  {msg.role === 'assistant' && msg.coachAsked && (
-                    <View style={styles.askCoachStatus}>
-                      {msg.coachAskPending ? (
-                        <>
-                          <ActivityIndicator size="small" color={Dome.fg2} />
-                          <Text style={styles.askCoachStatusText}>Sending to your coach…</Text>
-                        </>
-                      ) : msg.coachAskError ? (
-                        <Text style={[styles.askCoachStatusText, { color: Dome.danger }]}>
-                          Couldn't send: {msg.coachAskError}
-                        </Text>
-                      ) : (
-                        <>
-                          <Ionicons name="checkmark-circle" size={15} color={Dome.success} />
-                          <Text style={styles.askCoachStatusText}>Sent to your coach</Text>
-                        </>
-                      )}
-                    </View>
-                  )}
-                </View>
-              ))}
-              {aiSending && (
-                <View style={[styles.aiCardBubble, styles.aiCardBubbleBot]}>
-                  <ActivityIndicator size="small" color={Dome.fg2} />
-                </View>
-              )}
-            </ScrollView>
-            <View style={styles.aiCardInputRow}>
-              <TextInput
-                style={styles.aiCardInput}
-                value={aiQuestion}
-                onChangeText={setAiQuestion}
-                placeholder="Ask about this focus point"
-                placeholderTextColor={Dome.muted}
-                returnKeyType="send"
-                onSubmitEditing={handleAiSend}
-                blurOnSubmit
-                keyboardAppearance="dark"
-              />
-              <TouchableOpacity
-                onPress={aiRecording ? stopAiRecording : startAiRecording}
-                disabled={aiTranscribing}
-                style={styles.aiCardIconBtn}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel={aiRecording ? 'Stop recording' : 'Dictate your question'}
-              >
-                <Glass radius={22} shadow={false} style={[styles.aiCardIconGlass, aiRecording && styles.aiCardIconRec]}>
-                  {aiTranscribing
-                    ? <ActivityIndicator size="small" color={Dome.fg2} />
-                    : <Ionicons name={aiRecording ? 'stop-circle' : 'mic'} size={18} color={aiRecording ? Dome.danger : Dome.fg1} />
-                  }
-                </Glass>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleAiSend}
-                disabled={!aiQuestion.trim() || aiSending || !aiContext}
-                style={[styles.aiCardIconBtn, (!aiQuestion.trim() || aiSending || !aiContext) && { opacity: 0.35 }]}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel="Send"
-              >
-                <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={styles.aiCardSendGold}>
-                  <Ionicons name="arrow-up" size={20} color={Dome.onGold} />
-                </LinearGradient>
-              </TouchableOpacity>
-            </View>
-            </View>
-            )}
             </Animated.View>
             )}
           </DomeCard>
@@ -2198,10 +1691,8 @@ I don't have that in your data, but you can send the question to your coach if y
           {/* Middle area: drill + duration — overflow:hidden clips as the card expands, same as "read more" */}
           <View
             style={{ flex: 1, overflow: 'hidden' }}
-            pointerEvents={aiOpen ? 'none' : 'auto'}
-            onLayout={e => { if (!aiOpen && e.nativeEvent.layout.height > 0) setAiChatHeight(e.nativeEvent.layout.height); }}
           >
-            {!sessionDone && !aiOpen && focusPoint?.drill ? (() => {
+            {!sessionDone && focusPoint?.drill ? (() => {
               // Drills should read like a gym prescription: one short
               // imperative line + optional reps/counts on the next line(s).
               // Render the first non-empty line as the main action, and
@@ -2264,7 +1755,7 @@ I don't have that in your data, but you can send the question to your coach if y
                 height={60}
                 style={{ flex: 1 }}
               />
-              {dataReady && <AssistantButton open={aiOpen} onPress={toggleAiPanel} />}
+              {dataReady && <AssistantButton onPress={() => setAsking(true)} />}
             </View>
           )}
 
@@ -2274,14 +1765,13 @@ I don't have that in your data, but you can send the question to your coach if y
               holdAnim={stopHoldAnim}
               onHoldEnd={handleEndSession}
               showAssistant={dataReady}
-              aiOpen={aiOpen}
-              onAssistant={toggleAiPanel}
+              onAssistant={() => setAsking(true)}
             />
           )}
 
           {(partnerView || sessionDone) && dataReady && (
             <View style={[styles.ctaRow, { justifyContent: 'flex-end' }]}>
-              <AssistantButton open={aiOpen} onPress={toggleAiPanel} />
+              <AssistantButton onPress={() => setAsking(true)} />
             </View>
           )}
 
@@ -2290,6 +1780,13 @@ I don't have that in your data, but you can send the question to your coach if y
       )}
 
       {/* ── Modals (portal, position in the tree doesn't matter) ── */}
+      <AssistantSheet
+        visible={asking}
+        role="student"
+        navigation={navigation}
+        focus={focusPoint ? { ...focusPoint, couple: !!(couple && coupleId) } : null}
+        onClose={() => setAsking(false)}
+      />
       <ClassInputModal input={selectedInput} onClose={() => setSelectedInput(null)} />
 
       <DomeDialog
@@ -2706,146 +2203,6 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.regular,
     fontSize: 14.5,
     color: Dome.link,
-  },
-
-  // ── AI chat (inside the focus card) ──
-  aiCardMessages: {
-    flex: 1,
-    marginTop: 12,
-  },
-  aiCardMessagesContent: {
-    gap: 8,
-    flexGrow: 1,
-    paddingBottom: 4,
-  },
-  aiCardEmptyText: {
-    ...DomeText.meta,
-    alignSelf: 'flex-start',
-    marginBottom: 2,
-  },
-  suggestionsWrap: {
-    alignItems: 'flex-end',
-    gap: 8,
-  },
-  suggestionTouch: {
-    alignSelf: 'flex-end',
-    maxWidth: '90%',
-  },
-  suggestionBubble: {
-    minHeight: 40,
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-  },
-  suggestionText: {
-    fontFamily: Fonts.regular,
-    fontSize: 14.5,
-    color: Dome.fg1,
-    lineHeight: 19,
-  },
-  aiCardBubble: {
-    maxWidth: '90%',
-    borderRadius: 18,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-  },
-  aiCardBubbleUser: {
-    alignSelf: 'flex-end',
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    borderWidth: 1,
-    borderColor: Dome.hairline,
-  },
-  aiCardBubbleBot: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 2,
-  },
-  aiCardBubbleText: {
-    fontFamily: Fonts.regular,
-    fontSize: 15,
-    lineHeight: 21,
-  },
-  aiCardBubbleTextUser: {
-    color: Dome.fg1,
-  },
-  aiCardBubbleTextBot: {
-    color: Dome.fg2,
-  },
-  askCoachRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 6,
-    marginBottom: 4,
-  },
-  askCoachBtn: {},
-  askCoachBtnText: {
-    fontSize: 14.5,
-  },
-  askCoachDismiss: {
-    height: 44,
-    paddingHorizontal: 12,
-    justifyContent: 'center',
-  },
-  askCoachDismissText: {
-    fontFamily: Fonts.regular,
-    fontSize: 14.5,
-    color: Dome.link,
-  },
-  askCoachStatus: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 6,
-    paddingLeft: 2,
-  },
-  askCoachStatusText: {
-    fontFamily: Fonts.regular,
-    fontSize: 13.5,
-    color: Dome.fg2,
-  },
-  aiCardInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: Dome.rowLine,
-  },
-  aiCardInput: {
-    flex: 1,
-    height: 44,
-    backgroundColor: 'rgba(0,0,0,0.30)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
-    borderRadius: 22,
-    paddingHorizontal: 16,
-    paddingVertical: 0,
-    fontFamily: Fonts.regular,
-    fontSize: 15,
-    color: Dome.fg1,
-    textAlignVertical: 'center',
-  },
-  aiCardIconBtn: {
-    width: 44,
-    height: 44,
-  },
-  aiCardIconGlass: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  aiCardIconRec: {
-    borderWidth: 1,
-    borderColor: Dome.danger,
-  },
-  aiCardSendGold: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });
 
