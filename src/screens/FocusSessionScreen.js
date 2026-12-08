@@ -1053,7 +1053,7 @@ function DurationPicker({ value, onChange }) {
         scrollEventThrottle={16}
         onScroll={Animated.event(
           [{ nativeEvent: { contentOffset: { x: scrollX } } }],
-          { useNativeDriver: false }
+          { useNativeDriver: true } // opacities only: computed natively, not per frame on JS
         )}
         contentContainerStyle={{ paddingHorizontal: side }}
         style={dp.scroller}
@@ -1213,8 +1213,10 @@ export default function FocusSessionScreen({ route, navigation }) {
           ? await getCoupleFocusPointById(focusPointId).catch(() => null)
           : await getFocusPointById(focusPointId).catch(() => null);
       if (fp) {
-        // Smooth height transition from skeleton → real content
-        LayoutAnimation.configureNext({
+        // Smooth height transition from skeleton → real content — only when it
+        // was fetched: with the row in the params this runs on mount, and would
+        // animate every layout of the commit mid push-transition.
+        if (!focusPointData) LayoutAnimation.configureNext({
           duration: 300,
           update: { type: LayoutAnimation.Types.easeInEaseOut },
           create: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },

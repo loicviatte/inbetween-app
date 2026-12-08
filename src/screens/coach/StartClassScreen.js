@@ -350,6 +350,7 @@ export default function StartClassScreen({ navigation }) {
   const [inputLevel, setInputLevel] = useState(-160); // dBFS, -160 = silence
   const previewRecordingRef = useRef(null);
   const inputRefreshIntervalRef = useRef(null);
+  const ring2TimerRef = useRef(null);
   const SOUND_GOOD_DBFS = -40;
   // Searching pulse for "no BT mic" empty state. Two staggered rings that
   // expand outward and fade — never travel back inward.
@@ -1137,7 +1138,8 @@ export default function StartClassScreen({ navigation }) {
       searchRing1.setValue(0);
       searchRing2.setValue(0);
       ringLoop(searchRing1).start();
-      setTimeout(() => { ringLoop(searchRing2).start(); }, 900);
+      // Kept, so closing the modal inside 900 ms doesn't leave a loop running.
+      ring2TimerRef.current = setTimeout(() => { ringLoop(searchRing2).start(); }, 900);
     }
   }
 
@@ -1147,6 +1149,7 @@ export default function StartClassScreen({ navigation }) {
       clearInterval(inputRefreshIntervalRef.current);
       inputRefreshIntervalRef.current = null;
     }
+    clearTimeout(ring2TimerRef.current);
     searchRing1.stopAnimation();
     searchRing2.stopAnimation();
     aboveSinceRef.current = null;

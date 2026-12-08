@@ -154,7 +154,9 @@ export function useKeyboardShown() {
 // ─── Glass ────────────────────────────────────────────────────────────────────
 export function Glass({ style, children, radius = 22, shadow = true, ...rest }) {
   return (
-    <View style={[{ borderRadius: radius }, shadow && sh.glass, style]} {...rest}>
+    // An opaque base under the gradient: with nothing solid to trace, iOS drew
+    // the shadow offscreen from the pixels on every frame the view moved.
+    <View style={[{ borderRadius: radius }, shadow && sh.glass, shadow && { backgroundColor: Dome.glassBottom }, style]} {...rest}>
       <LinearGradient
         colors={[Dome.glassTop, Dome.glassBottom]}
         {...G165}
@@ -286,7 +288,7 @@ export function GoldButton({ label, icon, onPress, disabled, style, height = 48,
       activeOpacity={0.85}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel || label}
-      style={[{ height, borderRadius: height / 2 }, full && { alignSelf: 'stretch' }, sh.gold, disabled && { opacity: 0.45 }, style]}
+      style={[{ height, borderRadius: height / 2, backgroundColor: Dome.gold }, full && { alignSelf: 'stretch' }, sh.gold, disabled && { opacity: 0.45 }, style]}
     >
       <LinearGradient
         colors={[Dome.goldTop, Dome.gold]}

@@ -290,6 +290,23 @@ function PeopleIcon() {
 
 // ── Screen ───────────────────────────────────────────────────────────────────
 
+// The live lesson's chrono. It ticks on its own: the tick used to live in the
+// screen and re-render all of Home (charts, the roster) every second.
+function LiveChrono({ startedAt, style }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!startedAt) return undefined;
+    const id = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [startedAt]);
+  if (!startedAt) return null;
+  const total = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+  const h = Math.floor(total / 3600);
+  const mm = String(Math.floor((total % 3600) / 60)).padStart(2, '0');
+  const ss = String(total % 60).padStart(2, '0');
+  return <Text style={style}>{h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`}</Text>;
+}
+
 export default function DashboardScreen({ navigation }) {
   // Everything below is for the header's group (Latin / Ballroom).
   const { user, students: allStudents, styleStudents: students, styleFilter, styleCategory, actionCounts, requests, refresh, initialLoading: loading } = useCoachData();
@@ -335,7 +352,6 @@ export default function DashboardScreen({ navigation }) {
 
   // The running class turns Start class into a "Class in progress" pill.
   const [activeClass, setActiveClass] = useState(getActiveCoachClass());
-  const [chronoTick, setChronoTick] = useState(0);
 
   // Local-recording mode: release the audio-route monitor before a class starts.
   const [authUser, setAuthUser] = useState(null);
@@ -398,22 +414,6 @@ export default function DashboardScreen({ navigation }) {
       } catch {}
     })();
   }, []);
-  useEffect(() => {
-    if (!activeClass) return;
-    const id = setInterval(() => setChronoTick((t) => t + 1), 1000);
-    return () => clearInterval(id);
-  }, [activeClass]);
-  const chronoLabel = useMemo(() => {
-    if (!activeClass) return '';
-    const total = Math.floor((Date.now() - activeClass.startedAt) / 1000);
-    const h = Math.floor(total / 3600);
-    const m = Math.floor((total % 3600) / 60);
-    const sec = total % 60;
-    const mm = String(m).padStart(2, '0');
-    const ss = String(sec).padStart(2, '0');
-    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeClass, chronoTick]);
 
   // ── Readiness ────────────────────────────────────────────────────────────
   // One batch for the roster. null = no private lesson yet (nothing to be
@@ -545,11 +545,11 @@ export default function DashboardScreen({ navigation }) {
   // coach through what a lesson needs: a studio, then the mic, then a student.
   const cta = activeClass ? (
     <TouchableOpacity onPress={() => navigation.navigate('StartClass')} activeOpacity={0.88} style={st.cta}
-      accessibilityRole="button" accessibilityLabel={`Lesson in progress, ${chronoLabel}`}>
+      accessibilityRole="button" accessibilityLabel="Lesson in progress">
       <Glass radius={29} style={st.ctaFill}>
         <View style={st.liveDot} />
         <Text style={[st.ctaT, { color: Dome.fg1 }]}>Lesson in progress</Text>
-        <Text style={st.liveTimer}>{chronoLabel}</Text>
+        <LiveChrono startedAt={activeClass?.startedAt} style={st.liveTimer} />
       </Glass>
     </TouchableOpacity>
   ) : bones || (!!user && taught === null) ? (

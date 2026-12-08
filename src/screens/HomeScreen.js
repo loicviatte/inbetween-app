@@ -534,8 +534,6 @@ export default function HomeScreen({ navigation }) {
   // Solo | Couple tab. Solo comes first and is the default; a running session
   // or a side with nothing to train moves it (effects below).
   const [mode, setMode] = useState('solo');
-  const [soloIdx, setSoloIdx] = useState(0);
-  const [coupleIdx, setCoupleIdx] = useState(0);
   const [coupleLock, setCoupleLock] = useState(null);
   const [myUserId, setMyUserId] = useState(null);
   const [lockRemaining, setLockRemaining] = useState(0);
@@ -1215,7 +1213,12 @@ export default function HomeScreen({ navigation }) {
   useEffect(() => {
     const cid = couple?.coupleId;
     if (!cid) return;
-    const refetchLock = () => getCoupleLock(cid).then(setCoupleLock).catch(() => {});
+    // Only a real change re-renders: the 4s poll used to hand back a new object
+    // each time, so the Train tab re-rendered every 4s, even behind a session.
+    const lockKey = (l) => (l ? `${l.lockedByUserId}|${l.coupleFocusPointId}|${l.startedAt}|${l.durationMinutes}|${l.focusPointName || ''}` : '');
+    const refetchLock = () => getCoupleLock(cid)
+      .then((next) => setCoupleLock((prev) => (lockKey(prev) === lockKey(next) ? prev : next)))
+      .catch(() => {});
     const ch = supabase
       .channel(`home-couple-${cid}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'couple_focus_locks', filter: `couple_id=eq.${cid}` },
@@ -1369,8 +1372,6 @@ export default function HomeScreen({ navigation }) {
   // The next card always peeks (W - 60); a single card takes the full width.
   const cardWidth = items.length > 1 ? windowWidth - 60 : windowWidth - Dome.side * 2;
   const interval = cardWidth + CARD_GAP;
-  const carouselIdx = Math.min(isCouple ? coupleIdx : soloIdx, Math.max(0, items.length - 1));
-  const setCarouselIdx = isCouple ? setCoupleIdx : setSoloIdx;
   const liveIdx = liveId ? items.findIndex((f) => f.id === liveId) : -1;
   const carouselKey = `${shownMode}:${category || 'all'}:${items.map((f) => f.id).join(',')}`;
 
@@ -1381,11 +1382,9 @@ export default function HomeScreen({ navigation }) {
     const remounted = prevCarouselKeyRef.current !== carouselKey;
     prevCarouselKeyRef.current = carouselKey;
     if (liveIdx >= 0) {
-      setCarouselIdx(liveIdx);
       carouselIdxRef.current = liveIdx;
       requestAnimationFrame(() => carouselRef.current?.scrollTo({ x: liveIdx * interval, animated: false }));
     } else if (remounted) {
-      setCarouselIdx(0);
       carouselIdxRef.current = 0;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1564,10 +1563,9 @@ export default function HomeScreen({ navigation }) {
                   scrollEventThrottle={16}
                   onScroll={(e) => {
                     const k = Math.max(0, Math.min(items.length - 1, Math.round(e.nativeEvent.contentOffset.x / interval)));
-                    if (k !== carouselIdxRef.current) {
-                      carouselIdxRef.current = k;
-                      setCarouselIdx(k);
-                    }
+                    // A ref, not state: nothing on screen reads it, and a state
+                    // update re-rendered the whole Train tab mid-swipe.
+                    if (k !== carouselIdxRef.current) carouselIdxRef.current = k;
                   }}
                 >
                   {items.map((f, i) => {

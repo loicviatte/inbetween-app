@@ -3,10 +3,10 @@
 // that rises to half height (the opening line), slides up to full height (the
 // suggestions), and becomes the chat. It knows the person: their focus points,
 // readiness and lessons (dancers), their students and what needs them (coaches).
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, TextInput, ScrollView, TouchableOpacity, Modal, Animated, PanResponder,
-  StyleSheet, Image, Keyboard, Platform, Alert, ActivityIndicator, useWindowDimensions,
+  StyleSheet, Image, Keyboard, Platform, Alert, ActivityIndicator, useWindowDimensions, InteractionManager,
 } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -101,6 +101,29 @@ function withFocus(c, fp) {
   };
 }
 
+// The conversation. Memoized: typing in the field re-renders the sheet on every
+// key, and a long conversation used to re-render with it.
+const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate }) {
+  return (
+    <>
+      {!msgs.length ? <ActivityIndicator color={Dome.gold} style={{ alignSelf: 'flex-start', marginTop: 4 }} /> : null}
+      {msgs.map((m, i) => (m.role === 'user' ? (
+        <View key={i} style={st.qWrap}><Text style={st.q}>{m.content}</Text></View>
+      ) : (
+        <Answer
+          key={i}
+          msg={m}
+          big={big}
+          onSource={onSource}
+          onCopy={() => { Clipboard.setStringAsync(m.content).catch(() => {}); Haptics.selectionAsync().catch(() => {}); }}
+          onRate={(r) => onRate(i, r)}
+        />
+      )))}
+      {sending ? <Text style={st.typing}>Thinking…</Text> : null}
+    </>
+  );
+});
+
 // ─── The sheet ───────────────────────────────────────────────────────────
 export function AssistantSheet({ visible, role, onClose, navigation, focus = null }) {
   const { height: H } = useWindowDimensions();
@@ -143,7 +166,9 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
     setFull(false);
     snap(TOP_HALF);
     let alive = true;
-    (async () => {
+    // Load once the sheet has risen: building the context (network + a long
+    // prompt) on the JS thread mid-spring made the opening stutter.
+    const task = InteractionManager.runAfterInteractions(async () => {
       try {
         let c = role === 'coach' ? await loadCoachAssistant() : await loadStudentAssistant();
         if (focus?.name) c = withFocus(c, focus);
@@ -153,8 +178,8 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
       } catch {
         if (alive) setMsgs((m) => (m.length ? m : [{ role: 'assistant', content: 'Hi! Ask me anything about your dancing.', greeting: true }]));
       }
-    })();
-    return () => { alive = false; };
+    });
+    return () => { alive = false; task.cancel?.(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, role, focus?.id]);
 
@@ -239,17 +264,18 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
     }
   }
 
-  function onSource(src) {
+  const onSource = useCallback((src) => {
     close();
     if (src.kind === 'lesson') navigation.navigate('ClassDetail', { inputId: src.id });
     else if (src.kind === 'student') navigation.navigate('StudentDetail', { studentId: src.id, studentName: src.name });
-  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigation]);
 
-  function rate(i, r) {
+  const rate = useCallback((i, r) => {
     setMsgs((m) => m.map((x, j) => (j === i ? { ...x, rate: x.rate === r ? null : r } : x)));
     Haptics.selectionAsync().catch(() => {});
     trackDiagnostic(`assistant_feedback ${role} ${r}`);
-  }
+  }, [role]);
 
   async function toggleMic() {
     if (transcribing) return;
@@ -314,20 +340,7 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
               keyboardShouldPersistTaps="handled"
               onContentSizeChange={() => chatting && scrollRef.current?.scrollToEnd({ animated: true })}
             >
-              {!msgs.length ? <ActivityIndicator color={Dome.gold} style={{ alignSelf: 'flex-start', marginTop: 4 }} /> : null}
-              {msgs.map((m, i) => (m.role === 'user' ? (
-                <View key={i} style={st.qWrap}><Text style={st.q}>{m.content}</Text></View>
-              ) : (
-                <Answer
-                  key={i}
-                  msg={m}
-                  big={!chatting}
-                  onSource={onSource}
-                  onCopy={() => { Clipboard.setStringAsync(m.content).catch(() => {}); Haptics.selectionAsync().catch(() => {}); }}
-                  onRate={(r) => rate(i, r)}
-                />
-              )))}
-              {sending ? <Text style={st.typing}>Thinking…</Text> : null}
+              <Messages msgs={msgs} sending={sending} big={!chatting} onSource={onSource} onRate={rate} />
             </ScrollView>
             {/* Half open: the messages are a grab area — a drag moves the sheet, a tap opens it. */}
             {!full ? <View style={StyleSheet.absoluteFill} {...pans.handle.panHandlers} /> : null}
