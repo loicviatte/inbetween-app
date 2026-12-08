@@ -5,11 +5,12 @@
 // readiness and lessons (dancers), their students and what needs them (coaches).
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, TextInput, ScrollView, TouchableOpacity, Modal, Animated, PanResponder,
+  View, Text, TextInput, ScrollView, TouchableOpacity, Modal, Animated, PanResponder, Easing,
   StyleSheet, Image, Keyboard, Platform, Alert, ActivityIndicator, useWindowDimensions, InteractionManager,
 } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
+import MaskedView from '@react-native-masked-view/masked-view';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
@@ -104,6 +105,39 @@ function withFocus(c, fp) {
   };
 }
 
+// "Thinking…" with a light sweeping through the letters, on a loop (like the
+// brand loader's glint): the text is the mask, a white band slides under it.
+export function ShimmerText({ children, style }) {
+  const [w, setW] = useState(0);
+  const x = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!w) return undefined;
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(x, { toValue: 1, duration: 1300, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+      Animated.delay(250),
+      Animated.timing(x, { toValue: 0, duration: 0, useNativeDriver: true }),
+    ]));
+    loop.start();
+    return () => loop.stop();
+  }, [w, x]);
+  const BAND = 56;
+  const translateX = x.interpolate({ inputRange: [0, 1], outputRange: [-BAND, w + BAND] });
+  return (
+    <View accessible accessibilityLabel={String(children)}>
+      {/* Measures the text once; the visible copy is the mask below. */}
+      <Text style={[style, { position: 'absolute', opacity: 0 }]} onLayout={(e) => setW(e.nativeEvent.layout.width)}>{children}</Text>
+      <MaskedView maskElement={<Text style={style}>{children}</Text>}>
+        <View style={{ width: w || undefined, backgroundColor: Dome.fg2 }}>
+          <Text style={[style, { opacity: 0 }]}>{children}</Text>
+          <Animated.View style={{ position: 'absolute', top: 0, bottom: 0, width: BAND, transform: [{ translateX }] }}>
+            <LinearGradient colors={['rgba(255,255,255,0)', '#FFFFFF', 'rgba(255,255,255,0)']} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={StyleSheet.absoluteFill} />
+          </Animated.View>
+        </View>
+      </MaskedView>
+    </View>
+  );
+}
+
 // The conversation. Memoized: typing in the field re-renders the sheet on every
 // key, and a long conversation used to re-render with it.
 const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate }) {
@@ -122,7 +156,7 @@ const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate }
           onRate={(r) => onRate(i, r)}
         />
       )))}
-      {sending ? <Text style={st.typing}>Thinking…</Text> : null}
+      {sending ? <ShimmerText style={st.typing}>Thinking…</ShimmerText> : null}
     </>
   );
 });
