@@ -34,7 +34,7 @@ import * as Haptics from 'expo-haptics';
 import { supabase } from '../services/supabase/client';
 import { Fonts } from '../theme';
 import { Dome, DomeType } from '../theme/dome';
-import { DomeBackground, DomeCard, Glass, GlassIconButton, GoldButton, useDomeTop } from '../components/dome';
+import { DomeBackground, DomeCard, Glass, GlassIconButton, GoldButton, useDomeTop, useKeyboardShown } from '../components/dome';
 import { ChevronLeft } from '../components/dome/icons';
 import { filterStudios, hasExactMatch } from '../utils/studioMatch';
 import { isValidEmail, passwordStrength } from '../utils/authValidation';
@@ -416,6 +416,9 @@ export default function RegisterScreen({ navigation, route }) {
 
 
   const domeTop = useDomeTop();
+
+
+  const kbShown = useKeyboardShown();
 
   // DEV: design review of the age check, which has no logged-out route.
   if (__DEV__ && route?.params?.devAgeCheck) {
@@ -884,7 +887,7 @@ export default function RegisterScreen({ navigation, route }) {
         style={[styles.kv, { paddingTop: domeTop }]}
       >
         {/* KeyboardAvoidingView owns its paddingBottom: the 44pt sits inside. */}
-        <View style={styles.col}>
+        <View style={[styles.col, kbShown && { paddingBottom: 12 }]}>
         <ScrollView
           style={styles.scroll}
           contentContainerStyle={styles.scrollIn}

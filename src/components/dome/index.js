@@ -13,7 +13,7 @@
 //   Initials        a small round avatar with initials
 //   DomeScreen      background + safe area, the frame of every redesigned screen
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, useWindowDimensions } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, useWindowDimensions, Keyboard, Platform } from 'react-native';
 import Svg, { Defs, RadialGradient, LinearGradient as SvgLinear, Stop, Rect } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -135,6 +135,20 @@ export function TopSheen({ radius, opacity = 0.16, inset = 0, bottom = false }) 
       ) : null}
     </View>
   );
+}
+
+// Whether the keyboard is up. A footer pinned above the keyboard drops its
+// home-indicator padding while it is (the keyboard already covers that area).
+export function useKeyboardShown() {
+  const [shown, setShown] = React.useState(false);
+  React.useEffect(() => {
+    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const a = Keyboard.addListener(showEvt, () => setShown(true));
+    const b = Keyboard.addListener(hideEvt, () => setShown(false));
+    return () => { a.remove(); b.remove(); };
+  }, []);
+  return shown;
 }
 
 // ─── Glass ────────────────────────────────────────────────────────────────────

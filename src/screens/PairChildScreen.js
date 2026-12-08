@@ -10,7 +10,7 @@ import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
 import { Fonts } from '../theme';
 import { Dome } from '../theme/dome';
-import { DomeBackground, Glass, GlassIconButton, GoldButton, useDomeTop } from '../components/dome';
+import { DomeBackground, Glass, GlassIconButton, GoldButton, useDomeTop, useKeyboardShown } from '../components/dome';
 import { ChevronLeft } from '../components/dome/icons';
 import { signInWithPairingCode } from '../services/childPairing';
 import { registerPushToken } from '../services/notifications';
@@ -21,6 +21,7 @@ const clean = (t) => t.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, LEN);
 
 export default function PairChildScreen({ navigation }) {
   const top = useDomeTop();
+  const kbShown = useKeyboardShown();
   const [code, setCode] = useState('');
   const [focused, setFocused] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -133,7 +134,7 @@ export default function PairChildScreen({ navigation }) {
           {!!error && <Text style={styles.error}>{error}</Text>}
         </ScrollView>
 
-        <View style={styles.foot}>
+        <View style={[styles.foot, kbShown && { paddingBottom: 12 }]}>
           <GoldButton
             label={busy ? 'Signing in' : 'Sign in'}
             icon={busy ? <ActivityIndicator color={Dome.onGold} /> : null}

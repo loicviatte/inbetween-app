@@ -21,7 +21,7 @@ import { supabase } from '../services/supabase/client';
 import { registerPushToken } from '../services/notifications';
 import { Fonts } from '../theme';
 import { Dome } from '../theme/dome';
-import { DomeBackground, Glass, GlassIconButton, GoldButton, useDomeTop } from '../components/dome';
+import { DomeBackground, Glass, GlassIconButton, GoldButton, useDomeTop, useKeyboardShown } from '../components/dome';
 import { ChevronLeft } from '../components/dome/icons';
 import { isValidEmail } from '../utils/authValidation';
 import PasswordField from '../components/PasswordField';
@@ -30,6 +30,7 @@ const RESEND_AFTER = 60; // seconds before "Resend" opens again
 
 export default function LoginScreen({ navigation, route }) {
   const top = useDomeTop();
+  const kbShown = useKeyboardShown();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -228,7 +229,7 @@ export default function LoginScreen({ navigation, route }) {
           )}
         </ScrollView>
 
-        <View style={s.foot}>
+        <View style={[s.foot, kbShown && { paddingBottom: 12 }]}>
           {!!error && <Text style={s.error}>{error}</Text>}
           {!!info && mode !== 'sent' && <Text style={s.info}>{info}</Text>}
 
