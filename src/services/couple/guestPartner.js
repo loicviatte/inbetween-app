@@ -5,6 +5,7 @@
 // GUEST_LIVE stays false until that migration is applied in prod: the screens
 // are built against this module and switch to the real calls in one place.
 // (While false, the calls throw a clear error instead of hitting missing RPCs.)
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../supabase/client';
 
 export const GUEST_LIVE = false;
@@ -52,7 +53,7 @@ export async function addGuestPartner(firstName, role) {
 // The guest signs up and enters the code their partner shared.
 export async function claimGuestInvite(code) {
   if (!GUEST_LIVE) throw notLive();
-  const { data, error } = await supabase.rpc('claim_guest_invite', { p_code: code });
+  const { data, error } = await supabase.rpc('claim_guest_invite', { p_code: normalizeInviteCode(code) });
   if (error) throw error;
   return data; // { couple_id, first_name }
 }
@@ -79,4 +80,58 @@ export async function keptCouplePointsCount(coupleId) {
   const { data, error } = await supabase.rpc('kept_couple_points_count', { p_couple: coupleId });
   if (error) return 0;
   return data || 0;
+}
+
+// ─── Signing up with an invite code (boards DO-Invite-*) ─────────────────────
+
+const PENDING_KEY = 'pendingGuestInvite';
+
+// Codes look like THEO-4K7Q2X; people type them loosely.
+export function normalizeInviteCode(raw) {
+  return String(raw || '').toUpperCase().replace(/\s+/g, '');
+}
+
+// What the invite screen shows before an account exists: first names and
+// counts only. null when the code is unknown, used, or its couple ended.
+//   { guest_first_name, inviter_first_name, coach_first_name,
+//     lessons_together, couple_points, own_points }
+export async function getInvitePreview(code) {
+  if (!GUEST_LIVE) throw notLive();
+  const { data, error } = await supabase.rpc('invite_preview', { p_code: normalizeInviteCode(code) });
+  if (error) throw error;
+  return data || null;
+}
+
+// The code waits on this phone while the account is made (and, for a minor,
+// while a parent approves), then is claimed once signed in.
+export async function savePendingInvite(code) {
+  await AsyncStorage.setItem(PENDING_KEY, JSON.stringify({ code: normalizeInviteCode(code), at: Date.now() }));
+}
+export async function getPendingInvite() {
+  try {
+    const raw = await AsyncStorage.getItem(PENDING_KEY);
+    const v = raw ? JSON.parse(raw) : null;
+    // A forgotten code expires after 30 days.
+    if (!v || Date.now() - (v.at || 0) > 30 * 24 * 3600 * 1000) return null;
+    return v.code;
+  } catch { return null; }
+}
+export async function clearPendingInvite() {
+  await AsyncStorage.removeItem(PENDING_KEY);
+}
+
+// Called once signed in: claims a waiting code, if any. Returns the claim
+// result ({ couple_id, first_name }) or null. A refused code is dropped.
+export async function claimPendingInvite() {
+  if (!GUEST_LIVE) return null;
+  const code = await getPendingInvite();
+  if (!code) return null;
+  try {
+    const res = await claimGuestInvite(code);
+    await clearPendingInvite();
+    return res;
+  } catch (e) {
+    if (e?.code === 'P0001' || e?.code === 'P0002') await clearPendingInvite();
+    throw e;
+  }
 }

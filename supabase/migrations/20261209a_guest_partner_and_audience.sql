@@ -199,6 +199,40 @@ end; $$;
 
 -- ─── 7. RPCs ─────────────────────────────────────────────────────────────────
 
+-- An invite code: the guest's first name (letters only, up to 6) and 6 random
+-- characters, e.g. THEO-4K7Q2X. ~1 billion combinations per name, so codes
+-- can't be guessed (the invite preview shows names to someone with no account).
+create or replace function public.new_guest_invite_code(p_first text)
+returns text
+language plpgsql volatile
+set search_path = public, pg_temp
+as $$
+declare
+  v_alphabet text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  v_name text := left(regexp_replace(upper(unaccent_safe(coalesce(p_first, ''))), '[^A-Z]', '', 'g'), 6);
+  v_code text;
+begin
+  if v_name = '' then v_name := 'DANCE'; end if;
+  loop
+    v_code := v_name || '-' || (select string_agg(substr(v_alphabet, 1 + floor(random() * length(v_alphabet))::int, 1), '')
+                                  from generate_series(1, 6));
+    exit when not exists (select 1 from guest_dancers where invite_code = v_code);
+  end loop;
+  return v_code;
+end; $$;
+
+-- Accents off when the unaccent extension is there (Chloé → CHLOE), as-is otherwise.
+create or replace function public.unaccent_safe(p text)
+returns text
+language plpgsql stable
+set search_path = public, extensions, pg_temp
+as $$
+begin
+  return unaccent(p);
+exception when others then
+  return p;
+end; $$;
+
 -- The dancer adds their partner as a guest. The couple takes the dancer's own
 -- coaches, so the coach finds it in "Couple" at Start class.
 create or replace function public.add_guest_partner(p_first_name text, p_role text)
@@ -212,7 +246,6 @@ declare
   v_code text;
   v_guest uuid;
   v_couple uuid;
-  v_alphabet text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 begin
   if v_me is null then raise exception 'not signed in' using errcode = '42501'; end if;
   if p_role not in ('leader', 'follower') then raise exception 'role must be leader or follower'; end if;
@@ -221,12 +254,7 @@ begin
     raise exception 'You already have a partner.' using errcode = 'P0001';
   end if;
 
-  loop
-    v_code := (select string_agg(substr(v_alphabet, 1 + floor(random() * length(v_alphabet))::int, 1), '')
-                 from generate_series(1, 6));
-    exit when not exists (select 1 from guest_dancers where invite_code = v_code)
-          and not exists (select 1 from users where invite_code = v_code);
-  end loop;
+  v_code := new_guest_invite_code(p_first_name);
 
   insert into guest_dancers (first_name, role, created_by, invite_code)
   values (btrim(p_first_name), p_role, v_me, v_code)
@@ -256,10 +284,13 @@ declare
   c couples;
 begin
   if v_me is null then raise exception 'not signed in' using errcode = '42501'; end if;
-  select * into g from guest_dancers where invite_code = upper(btrim(p_code)) for update;
+  select * into g from guest_dancers where invite_code = upper(regexp_replace(p_code, '\s', '', 'g')) for update;
   if not found then raise exception 'This code does not exist.' using errcode = 'P0002'; end if;
   if g.claimed_by is not null then raise exception 'This code was already used.' using errcode = 'P0001'; end if;
   if g.created_by = v_me then raise exception 'This is your own invite.' using errcode = 'P0001'; end if;
+  if exists (select 1 from couples x where x.unpaired_at is null and v_me in (x.user_a_id, x.user_b_id)) then
+    raise exception 'You already have a dance partner.' using errcode = 'P0001';
+  end if;
 
   select * into c from couples where guest_id = g.id order by created_at desc limit 1 for update;
 
@@ -280,6 +311,13 @@ begin
       latin_coach_id    = coalesce(u.latin_coach_id, c.latin_couple_coach_id),
       ballroom_coach_id = coalesce(u.ballroom_coach_id, c.ballroom_couple_coach_id)
      where u.id = v_me;
+    -- The partner who invited them hears it.
+    if c.user_a_id is not null then
+      insert into notifications (user_id, type, title, body, data)
+      values (c.user_a_id, 'couple_paired', g.first_name || ' joined',
+              'You are linked. Your couple focus points are unlocked.',
+              jsonb_build_object('couple_id', c.id));
+    end if;
   end if;
 
   return jsonb_build_object('couple_id', c.id, 'first_name', g.first_name);
@@ -446,7 +484,6 @@ declare
   v_code text;
   v_guest uuid;
   v_couple uuid;
-  v_alphabet text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 begin
   if v_me is null then raise exception 'not signed in' using errcode = '42501'; end if;
   if p_role not in ('leader', 'follower') then raise exception 'role must be leader or follower'; end if;
@@ -459,12 +496,7 @@ begin
     raise exception 'This student already has a partner.' using errcode = 'P0001';
   end if;
 
-  loop
-    v_code := (select string_agg(substr(v_alphabet, 1 + floor(random() * length(v_alphabet))::int, 1), '')
-                 from generate_series(1, 6));
-    exit when not exists (select 1 from guest_dancers where invite_code = v_code)
-          and not exists (select 1 from users where invite_code = v_code);
-  end loop;
+  v_code := new_guest_invite_code(p_first_name);
 
   insert into guest_dancers (first_name, role, created_by, invite_code)
   values (btrim(p_first_name), p_role, p_student, v_code)
@@ -482,6 +514,61 @@ begin
   update users set couple_id = v_couple where id = p_student;
   return jsonb_build_object('guest_id', v_guest, 'couple_id', v_couple, 'invite_code', v_code);
 end; $$;
+
+-- What the invite screen shows before an account exists (board DO-Invite-Landing):
+-- first names and counts, nothing else. Callable without an account, so it is
+-- rate-limited per address: 20 looks an hour.
+create table if not exists public.invite_preview_attempts (
+  ip text not null,
+  at timestamptz not null default now()
+);
+create index if not exists invite_preview_attempts_ip_at on public.invite_preview_attempts (ip, at);
+alter table public.invite_preview_attempts enable row level security;
+
+create or replace function public.invite_preview(p_code text)
+returns jsonb
+language plpgsql volatile security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_ip text := coalesce(
+    split_part(coalesce(current_setting('request.headers', true)::json ->> 'x-forwarded-for', ''), ',', 1),
+    'unknown');
+  g guest_dancers;
+  c couples;
+  v_inviter text;
+  v_coach text;
+begin
+  delete from invite_preview_attempts where at < now() - interval '1 day';
+  if (select count(*) from invite_preview_attempts where ip = v_ip and at > now() - interval '1 hour') >= 20 then
+    raise exception 'Too many tries. Try again later.' using errcode = 'P0001';
+  end if;
+  insert into invite_preview_attempts (ip) values (v_ip);
+
+  select * into g from guest_dancers
+   where invite_code = upper(regexp_replace(p_code, '\s', '', 'g')) and claimed_by is null;
+  if not found then return null; end if;
+  select * into c from couples where guest_id = g.id and unpaired_at is null order by created_at desc limit 1;
+  if not found then return null; end if;
+
+  select split_part(name, ' ', 1) into v_inviter from users where id = c.user_a_id;
+  select split_part(name, ' ', 1) into v_coach from users
+   where id = coalesce(c.latin_couple_coach_id, c.ballroom_couple_coach_id);
+
+  return jsonb_build_object(
+    'guest_first_name', g.first_name,
+    'inviter_first_name', v_inviter,
+    'coach_first_name', v_coach,
+    'lessons_together', (select count(*) from class_inputs ci
+                          where ci.couple_id = c.id and ci.lesson_type = 'couple' and coalesce(ci.is_deleted, false) = false),
+    'couple_points', (select count(*) from couple_focus_points f
+                       where f.couple_id = c.id and f.is_deleted = false and f.is_other = false and f.status = 'active'),
+    'own_points', (select count(*) from focus_points f
+                    where f.guest_id = g.id and coalesce(f.is_deleted, false) = false and f.is_other = false and f.status = 'active')
+  );
+end; $$;
+revoke all on function public.invite_preview(text) from public;
+grant execute on function public.invite_preview(text) to anon, authenticated;
 
 revoke all on function public.student_undo_redirect(uuid) from public, anon;
 revoke all on function public.coach_create_guest_couple(uuid, text, text) from public, anon;
