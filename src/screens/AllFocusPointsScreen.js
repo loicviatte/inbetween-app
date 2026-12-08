@@ -42,7 +42,9 @@ import { SkeletonBox } from '../components/Skeleton';
 import { StyleMenu, MENU_W } from '../components/StyleTitle';
 import { dayLabel } from '../utils/dates';
 import { categoryFromDances } from '../utils/danceCategory';
-import { getPartnerState, keptCouplePointsCount } from '../services/couple/guestPartner';
+import { getPartnerState, keptCouplePointsCount, undoRedirectFocus } from '../services/couple/guestPartner';
+import { takeRedirectToast, redirectToastText } from '../services/couple/redirectToast';
+import RedirectToast from '../components/couple/session/RedirectToast';
 import CoupleTeaserCard from '../components/couple/CoupleTeaserCard';
 import InviteGuestSheet from '../components/couple/InviteGuestSheet';
 
@@ -160,7 +162,8 @@ function sameProps(a, b, ignore, arrays) {
   });
 }
 
-const FocusCard = React.memo(function FocusCard({ item, kind, live, busy, disabled, onPractice }) {
+// meta: the line above the name, when the caller words it itself.
+const FocusCard = React.memo(function FocusCard({ item, kind, live, busy, disabled, onPractice, meta }) {
   const tier = TIER[item.tier] || NO_TIER;
   const { target, done, complete } = progressOf(item);
   const ghost = complete && !live;
@@ -169,10 +172,14 @@ const FocusCard = React.memo(function FocusCard({ item, kind, live, busy, disabl
 
   return (
     <DomeCard tone={ghost ? 'cool' : 'warm'} style={c.card} contentStyle={c.inner}>
-      <Text style={c.meta} numberOfLines={1}>
-        <Text style={{ color: tier.color }}>{tier.label}</Text>
-        {` · ${sourceOf(item, kind)}`}
-      </Text>
+      {meta ? (
+        <Text style={c.meta} numberOfLines={1}>{meta}</Text>
+      ) : (
+        <Text style={c.meta} numberOfLines={1}>
+          <Text style={{ color: tier.color }}>{tier.label}</Text>
+          {` · ${sourceOf(item, kind)}`}
+        </Text>
+      )}
       <Text style={c.name} numberOfLines={2}>{item.name}</Text>
       {!!item.subtitle && (
         <Text style={c.cue} numberOfLines={2}>{item.subtitle}</Text>
@@ -297,6 +304,32 @@ export default function AllFocusPointsScreen({ navigation, route }) {
   // the Couple side shows only how many wait, and the way to invite them.
   const [guest, setGuest] = useState(null); // { firstName, role, inviteCode, kept } | null
   const [inviteOpen, setInviteOpen] = useState(false);
+  // DP-NotForMe-Done: back from a session whose "?" sent the point away — it
+  // leaves the list at once (before the reload lands) and a toast offers Undo.
+  const [redirected, setRedirected] = useState(null); // { focusPointId, name, choice, … } | null
+  const [toastOn, setToastOn] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  useFocusEffect(useCallback(() => {
+    const r = takeRedirectToast();
+    if (r) { setRedirected(r); setToastOn(true); }
+  }, []));
+
+  async function handleUndo() {
+    if (!redirected || undoing) return;
+    setUndoing(true);
+    try {
+      await undoRedirectFocus(redirected.focusPointId);
+      setRedirected(null);
+      setToastOn(false);
+      setReload((n) => n + 1); // the point comes back
+    } catch {
+      // Leave the toast up: the dancer can try again.
+    } finally {
+      setUndoing(false);
+    }
+  }
 
   useFocusEffect(useCallback(() => {
     let alive = true;
@@ -377,7 +410,7 @@ export default function AllFocusPointsScreen({ navigation, route }) {
     });
 
     return () => { active = false; };
-  }, [filter]));
+  }, [filter, reload]));
 
   // ── Derived ──
   // Train knows whether the dancer's styles and their couple's add up to both.
@@ -387,7 +420,9 @@ export default function AllFocusPointsScreen({ navigation, route }) {
   if (couple || guestTeaser) tabs.push({ key: 'couple', label: 'Couple' });
   tabs.push({ key: 'group', label: 'Group' });
   const activeTab = (tab === 'couple' && !couple && !guestTeaser) ? 'solo' : tab;
-  const list = activeTab === 'solo' ? solo : activeTab === 'couple' ? couplePts : group;
+  const goneId = redirected?.focusPointId || null;
+  const sideList = activeTab === 'solo' ? solo : activeTab === 'couple' ? couplePts : group;
+  const list = goneId ? sideList.filter((x) => x.id !== goneId) : sideList;
   // Couple focus points have no retired list here: that side shows its active set.
   const pastList = activeTab === 'solo' ? past : activeTab === 'group' ? pastGroup : [];
   const styleLabel = STYLE_OPTIONS.find((o) => o.key === filter)?.label || 'All styles';
@@ -575,6 +610,14 @@ export default function AllFocusPointsScreen({ navigation, route }) {
         firstName={guest?.firstName}
         role={guest?.role}
         inviteCode={guest?.inviteCode}
+      />
+
+      <RedirectToast
+        visible={toastOn && !!redirected}
+        text={redirected ? redirectToastText(redirected) : ''}
+        onUndo={handleUndo}
+        undoing={undoing}
+        onHide={() => setToastOn(false)}
       />
 
       <StyleMenu

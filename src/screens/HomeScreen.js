@@ -57,6 +57,8 @@ import {
   getSessionTimeLeft,
 } from '../storage/activeSession';
 import HomeSkeleton from '../components/HomeSkeleton';
+import PendingLessonTile from '../components/lessons/PendingLessonTile';
+import { isLessonPreparing } from '../components/lessons/lessonReadiness';
 import { getAllStudentMetrics } from '../utils/studentMetrics';
 import { getStudentDashboard } from '../storage/dashboardStorage';
 import { countUnseenAnswers } from '../storage/questionsSeen';
@@ -805,11 +807,16 @@ export default function HomeScreen({ navigation, preview }) {
   // same list ClassDetail opens from, so the summary opens instantly.
   async function loadLessons(coupleId) {
     const list = await getClassInputs();
+    // A newer lesson whose focus points aren't ready yet takes the tile over
+    // ("Focus points coming soon", board DM-Home-Pending): `_preparing`.
+    // A lesson stuck in the pipeline for over a week doesn't hold the tile.
     const reviewed = (c) => c.status === 'scored' && !c.admin_rejected_at;
-    const solo = list.find((c) => reviewed(c) && !c.couple_id) || null;
-    const coupleLesson = coupleId ? (list.find((c) => reviewed(c) && c.couple_id === coupleId) || null) : null;
+    const preparing = (c) => isLessonPreparing(c) && Date.now() - new Date(c.created_at).getTime() < 7 * 86400000;
+    const latest = (c) => !c.admin_rejected_at && (preparing(c) || reviewed(c));
+    const solo = list.find((c) => latest(c) && !c.couple_id) || null;
+    const coupleLesson = coupleId ? (list.find((c) => latest(c) && c.couple_id === coupleId) || null) : null;
     let coupleCorrections = 0;
-    if (coupleLesson) {
+    if (coupleLesson && !preparing(coupleLesson)) {
       const { count } = await supabase
         .from('couple_focus_points')
         .select('id', { count: 'exact', head: true })
@@ -822,8 +829,9 @@ export default function HomeScreen({ navigation, preview }) {
       solo: solo && {
         ...solo,
         corrections: (solo.focus_points || []).filter((fp) => !fp.is_other && !fp.is_deleted).length,
+        _preparing: preparing(solo),
       },
-      couple: coupleLesson && { ...coupleLesson, corrections: coupleCorrections },
+      couple: coupleLesson && { ...coupleLesson, corrections: coupleCorrections, _preparing: preparing(coupleLesson) },
     });
   }
 
@@ -1674,7 +1682,9 @@ export default function HomeScreen({ navigation, preview }) {
                 goal={weeklySessionGoal(user?.solo_practice_frequency)}
                 onPress={openTrend}
               />
-              {lesson ? (
+              {lesson?._preparing ? (
+                <PendingLessonTile lesson={lesson} style={tl.tile} contentStyle={tl.inner} />
+              ) : lesson ? (
                 <LessonTile
                   lesson={lesson}
                   onPress={() => navigation.navigate('ClassDetail', { inputId: lesson.id })}

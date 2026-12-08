@@ -64,6 +64,15 @@ export async function redirectFocus(focusPointId, choice) {
   if (error) throw error;
 }
 
+// The toast's "Undo" after a redirect: the point comes back to the dancer, as
+// it was before the "?" (server: student_undo_redirect, only the dancer who
+// redirected it, only while nobody acted on it since).
+export async function undoRedirectFocus(focusPointId) {
+  if (!GUEST_LIVE) throw notLive();
+  const { error } = await supabase.rpc('student_undo_redirect', { p_focus: focusPointId });
+  if (error) throw error;
+}
+
 // The teaser: how many couple points wait for the guest (a number only).
 export async function keptCouplePointsCount(coupleId) {
   if (!GUEST_LIVE || !coupleId) return 0;

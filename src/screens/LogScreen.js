@@ -42,6 +42,8 @@ import { useDomeTabBarSpace } from '../components/dome/DomeTabBar';
 import PullLogo, { usePullRefresh } from '../components/PullLogo';
 import LogSkeleton from '../components/LogSkeleton';
 import { dayLabel } from '../utils/dates';
+import { lessonPrep } from '../components/lessons/lessonReadiness';
+import NotReadySheet from '../components/lessons/NotReadySheet';
 
 const LOG_CACHE_KEY = '@cache_log';
 const SKIP_ADD_REMINDER_KEY = '@skip_add_class_reminder';
@@ -100,15 +102,6 @@ function isPrivateLesson(lessonType) {
   return lessonType !== 'group' && lessonType !== 'public';
 }
 
-function formatCountdown(isoDeadline) {
-  const ms = new Date(isoDeadline) - Date.now();
-  if (ms <= 0) return null;
-  const totalMinutes = Math.floor(ms / 60000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return `${hours}h${minutes > 0 ? ` ${minutes}m` : ''}`;
-}
-
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const pad2 = (n) => String(n).padStart(2, '0');
 const monthKey = (d) => `${d.getFullYear()}-${d.getMonth()}`;
@@ -142,24 +135,24 @@ function byMonth(items, dateField) {
 }
 
 // What a lesson row says under its title — or, while it isn't ready, why.
+// Focus points not ready (components/lessons/lessonReadiness):
+//   being written down / extracted → "Focus points on the way" (DL-Lessons-A, DL-Cal-A)
+//   waiting for the coach          → greyed, "Focus points coming soon" (DL-Lessons-Pending)
 function lessonStatus(item) {
   if (item._failed) return { text: 'Didn’t save — tap to try again', tone: 'danger' };
   if (item._localPending) return { text: 'Saving…', tone: 'muted' };
-  if (item._pendingDeadline) {
-    const left = formatCountdown(item._pendingDeadline);
-    return { text: left ? `Focus points on the way · ready in ${left}` : 'Pending coach approval', tone: 'gold' };
-  }
   if (item.status === 'error' || item.status === 'failed') {
     return { text: 'Couldn’t be analysed — your coach can ask us to run it again', tone: 'danger' };
   }
-  if (item.status === 'processing' || item.status === 'extracted' || item.status === 'pending') {
+  const prep = lessonPrep(item);
+  if (prep === 'processing') {
     const day = 24 * 3600 * 1000;
     if (Date.now() - new Date(item.created_at).getTime() > day) {
       return { text: 'Taking longer than usual to analyse', tone: 'muted' };
     }
-    return { text: 'Analysing the lesson…', tone: 'gold' };
+    return { text: 'Focus points on the way', tone: 'way' };
   }
-  if (item._hasPendingFPs) return { text: 'Pending coach approval', tone: 'gold' };
+  if (prep === 'review') return { text: 'Focus points coming soon', tone: 'soon' };
   return null;
 }
 
@@ -208,13 +201,13 @@ function FilterTabs({ value, onChange }) {
   );
 }
 
-function DateCol({ iso }) {
+function DateCol({ iso, dim }) {
   const d = new Date(iso);
   const ago = daysAgo(iso);
   return (
     <View style={rw.date}>
-      <Text style={rw.dateNum} allowFontScaling={false}>{pad2(d.getDate())}</Text>
-      <Text style={rw.dateDay} allowFontScaling={false}>
+      <Text style={[rw.dateNum, dim && rw.dimText]} allowFontScaling={false}>{pad2(d.getDate())}</Text>
+      <Text style={[rw.dateDay, dim && rw.dimFaint]} allowFontScaling={false}>
         {ago === 0 ? 'Today' : ago === 1 ? 'Yest' : WEEKDAY_SHORT[d.getDay()]}
       </Text>
     </View>
@@ -233,7 +226,8 @@ function pendingProgress(item) {
 function LessonRow({ item, minutes, onPress }) {
   const status = lessonStatus(item);
   const text = status ? status.text : lessonMeta(item, minutes);
-  const progress = item._pendingDeadline && status?.tone === 'gold' ? pendingProgress(item) : null;
+  const progress = item._pendingDeadline && (status?.tone === 'way' || status?.tone === 'soon') ? pendingProgress(item) : null;
+  const dim = status?.tone === 'soon'; // waiting for the coach: the row is greyed
   return (
     <TouchableOpacity
       style={[rw.row, item._localPending && !item._failed && { opacity: 0.6 }]}
@@ -242,11 +236,11 @@ function LessonRow({ item, minutes, onPress }) {
       accessibilityRole="button"
       accessibilityLabel={`${lessonTitle(item)}. ${text}`}
     >
-      <DateCol iso={item.created_at} />
+      <DateCol iso={item.created_at} dim={dim} />
       <View style={rw.body}>
-        <Text style={rw.title} numberOfLines={2}>{lessonTitle(item)}</Text>
+        <Text style={[rw.title, dim && rw.dimText]} numberOfLines={2}>{lessonTitle(item)}</Text>
         <Text
-          style={[rw.meta, status?.tone === 'danger' && { color: Dome.danger }, status?.tone === 'gold' && { color: Dome.link }]}
+          style={[rw.meta, status?.tone === 'danger' && { color: Dome.danger }, status?.tone === 'way' && { color: Dome.link }, dim && rw.dimText]}
           numberOfLines={1}
         >
           {text}
@@ -467,7 +461,10 @@ function CalendarListHead({ title, day, onWhole }) {
 }
 
 // ─── Main screen ──────────────────────────────────────────────────────────────
-export default function LogScreen({ navigation }) {
+// `preview` (DEV only, src/dev/DevPending): { inputs, notes?, minutesById?,
+// dancer?, view?, notReadyId? } handed in instead of fetched — nothing is
+// loaded or written.
+export default function LogScreen({ navigation, preview }) {
   const [inputs, setInputs] = useState([]);
   const [notes, setNotes] = useState([]);
   const [pending, setPending] = useState([]);
@@ -481,7 +478,8 @@ export default function LogScreen({ navigation }) {
   const tabBarSpace = useDomeTabBarSpace();
   const domeTop = useDomeTop();
 
-  const [view, setView] = useState('list');          // 'list' | 'calendar' | 'notes'
+  const [view, setView] = useState(preview?.view || 'list'); // 'list' | 'calendar' | 'notes'
+  const [notReady, setNotReady] = useState(null);    // the lesson whose "Not ready yet" sheet is up
   const [filter, setFilter] = useState('all');       // 'all' | 'group' | 'private'
   const [calMonth, setCalMonth] = useState(() => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), 1); });
   const [calDay, setCalDay] = useState(null);
@@ -512,6 +510,7 @@ export default function LogScreen({ navigation }) {
 
   // Paint the header at once from Train's caches; load() refreshes them.
   useEffect(() => {
+    if (preview) return;
     AsyncStorage.multiGet(['@cache_home', '@cache_home_couple'])
       .then(([[, home], [, couple]]) => {
         const u = home && JSON.parse(home)?.user;
@@ -620,6 +619,17 @@ export default function LogScreen({ navigation }) {
       Animated.timing(fadeAnim, { toValue: 1, duration: 200, useNativeDriver: true }).start();
     };
     async function init() {
+      if (preview) {
+        setInputs(preview.inputs || []);
+        setNotes(preview.notes || []);
+        setMinutesById(preview.minutesById || {});
+        setDancer(preview.dancer || null);
+        setIsLoading(false);
+        reveal();
+        const nr = preview.notReadyId && (preview.inputs || []).find((i) => i.id === preview.notReadyId);
+        if (nr) setTimeout(() => setNotReady(nr), 300);
+        return;
+      }
       let revealed = false;
       if (isFirst) {
         try {
@@ -681,14 +691,8 @@ export default function LogScreen({ navigation }) {
       Alert.alert('Saving lesson', 'Your lesson is being processed. It will appear fully in a moment.', [{ text: 'OK' }]);
       return;
     }
-    if (!item._pendingDeadline && (item.status === 'processing' || item.status === 'extracted' || item.status === 'pending')) {
-      Alert.alert('Being analysed', "Your coach's notes are being processed. Focus points will appear shortly.", [{ text: 'OK' }]);
-      return;
-    }
-    if (item._hasPendingFPs) {
-      Alert.alert('Coach review in progress', 'Your coach is reviewing the focus points from this lesson before they’re shared with you.', [{ text: 'OK' }]);
-      return;
-    }
+    // Focus points not there yet: "Not ready yet" (DL-Lessons-NotReady).
+    if (lessonPrep(item)) { setNotReady(item); return; }
     navigation.navigate('ClassDetail', { inputId: item.id });
   }
 
@@ -1045,6 +1049,12 @@ export default function LogScreen({ navigation }) {
             </TouchableOpacity>
           ) : null}
 
+          <NotReadySheet
+            visible={!!notReady}
+            onClose={() => setNotReady(null)}
+            lessonTitle={notReady ? lessonTitle(notReady) : null}
+          />
+
           <LogModal
             visible={modalVisible}
             onClose={handleModalClose}
@@ -1203,6 +1213,9 @@ const rw = StyleSheet.create({
   meta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 3 },
   track: { marginTop: 9, height: 2, borderRadius: 1, backgroundColor: FIG_RULE, overflow: 'hidden' },
   fill: { height: 2, borderRadius: 1 },
+  // A lesson waiting for its focus points (DL-Lessons-Pending).
+  dimText: { color: Dome.muted },
+  dimFaint: { color: '#6C6F77' },
 });
 
 // Calendar

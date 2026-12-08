@@ -12,6 +12,8 @@ const GROUPS = {
   session: () => require('./DevCoupleSession').default,
   home: () => require('./DevCoupleHome').default,
   coach: () => require('./DevCoupleCoach').default,
+  pending: () => require('./DevPending').default,
+  sync: () => require('./DevCoachSync').default,
 };
 
 export default function DevCouple(props) {

@@ -29,6 +29,8 @@ import { useCoachTabView } from '../../context/CoachTabView';
 import { useCoachData } from '../../context/CoachDataContext';
 import { getStudentsReadiness } from '../../storage/storage';
 import { dateLabel } from '../../utils/dates';
+import NewCoupleSheet from '../../components/couple/coach/NewCoupleSheet';
+import { COACH_COUPLES_LIVE, coachCreateGuestCouple, coachCreateStudentCouple } from '../../services/couple/coachAudience';
 
 // ─── Coach ▸ Students (Dome · DC-CoachStudents) ─────────────────────────────
 // Under the top bar: how many students and how many are ready (a gold bar),
@@ -310,6 +312,10 @@ export default function CoachHomeScreen({ navigation, route }) {
   // Readiness ↔ Last private lesson, like Train's Solo ↔ Couple.
   const [shownTab, tabSlideStyle] = useSlideSwap(tab, 'last');
   const [view, setView] = useState('students'); // 'students' | 'couples'
+  // "New couple" (DC-Couple-New) — only once the server side is live.
+  const [newCouple, setNewCouple] = useState(false);
+  const [newCoupleBusy, setNewCoupleBusy] = useState(false);
+  const [newCoupleErr, setNewCoupleErr] = useState('');
   // Students ↔ Couples: the summary and the roster slide the same way.
   const [shownView, viewSlideStyle] = useSlideSwap(view, 'couples');
   const [allCouples, setCouples] = useState([]);
@@ -600,6 +606,20 @@ export default function CoachHomeScreen({ navigation, route }) {
           </Svg>
         </Glass>
       </TouchableOpacity>
+      {!studentsOn && COACH_COUPLES_LIVE && (
+        <TouchableOpacity
+          onPress={() => { setNewCoupleErr(''); setNewCouple(true); }}
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel="New couple"
+        >
+          <Glass radius={24} style={st.ctrlBtn}>
+            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2} strokeLinecap="round">
+              <Path d="M12 5v14M5 12h14" />
+            </Svg>
+          </Glass>
+        </TouchableOpacity>
+      )}
       {studentsOn && (
         <TouchableOpacity
           onPress={() => { setSearchOpen((v) => !v); if (searchOpen) setSearchQuery(''); }}
@@ -818,6 +838,28 @@ export default function CoachHomeScreen({ navigation, route }) {
         </Animated.View>
         </Animated.View>
       </ScrollView>
+      {COACH_COUPLES_LIVE ? (
+        <NewCoupleSheet
+          visible={newCouple}
+          onClose={() => setNewCouple(false)}
+          students={allStudents}
+          busy={newCoupleBusy}
+          error={newCoupleErr}
+          onCreate={async (c) => {
+            setNewCoupleBusy(true); setNewCoupleErr('');
+            try {
+              if (c.kind === 'guest') await coachCreateGuestCouple({ studentId: c.studentId, firstName: c.firstName, role: c.role });
+              else await coachCreateStudentCouple({ studentAId: c.studentId, studentBId: c.partnerId });
+              setNewCouple(false);
+              loadCouples();
+            } catch (e) {
+              setNewCoupleErr(e?.message || 'Could not create the couple.');
+            } finally {
+              setNewCoupleBusy(false);
+            }
+          }}
+        />
+      ) : null}
     </View>
   );
 }

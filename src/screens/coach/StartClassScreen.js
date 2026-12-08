@@ -61,7 +61,8 @@ import {
   endAllCoachRecordings as laEndAllCoachRecordings,
 } from 'live-activities';
 import { isNewRecordingPipelineEnabled, isNativeRecorderEnabled, isLocalRecordingMode } from '../../services/featureFlags';
-import { enqueueChunk } from '../../storage/recordingQueue';
+import { enqueueChunk, subscribeToRecordingQueue } from '../../storage/recordingQueue';
+import LessonSyncView, { deriveSyncProgress } from '../../components/coach/sync/LessonSyncView';
 import { pokeUploadWorker } from '../../services/uploadWorker';
 import { takeMicChargeHint } from '../../services/micChargeHint';
 import { canBeRecorded } from '../../services/healthConsent';
@@ -716,6 +717,18 @@ export default function StartClassScreen({ navigation }) {
     if (push.state === 'granted' && pushAskedRef.current) setPushJustOn(true);
   }, [push.state]);
   const [debriefDurationMs, setDebriefDurationMs] = useState(0);
+  // The lesson-recorded view (DX-Coach-Sync): what finishDebrief knew when the
+  // lesson ended (pipeline, recording, part count, audio size) and, for the
+  // server pipeline, how many parts are still waiting in the upload queue.
+  const [syncInfo, setSyncInfo] = useState(null);
+  const [syncPartsLeft, setSyncPartsLeft] = useState(0);
+  useEffect(() => {
+    const rid = classRecorded && syncInfo?.mode === 'server' ? syncInfo.recordingId : null;
+    if (!rid) { setSyncPartsLeft(0); return undefined; }
+    return subscribeToRecordingQueue((q) => {
+      setSyncPartsLeft((q || []).filter((e) => e.recordingId === rid && e.status !== 'uploaded').length);
+    });
+  }, [classRecorded, syncInfo]);
   const [validatedFpIds, setValidatedFpIds] = useState([]);
 
   useEffect(() => {
@@ -2017,6 +2030,7 @@ export default function StartClassScreen({ navigation }) {
         }, (err) => {
           console.warn('[StartClass] local mode ended_at update failed:', err);
         });
+      setSyncInfo({ mode: 'local', recordingId });
       setClassRecorded(true);
       if (popToTopTimerRef.current) clearTimeout(popToTopTimerRef.current);
       popToTopTimerRef.current = setTimeout(() => {
@@ -2045,6 +2059,14 @@ export default function StartClassScreen({ navigation }) {
             : null,
         );
       }
+      setSyncInfo({ mode: isNewPipeline && recordingId ? 'server' : 'device', recordingId, parts: uris.length, bytes: 0 });
+      // Audio size for "46 min · 21 MB": local file sizes, read before the
+      // upload worker deletes the parts (a missing file just counts 0).
+      Promise.all(uris.map((u) => FileSystem.getInfoAsync(u).then((i) => (i?.exists && i.size) || 0, () => 0)))
+        .then((sizes) => {
+          const bytes = sizes.reduce((a, b) => a + b, 0);
+          if (bytes > 0) setSyncInfo((cur) => (cur && cur.recordingId === recordingId ? { ...cur, bytes } : cur));
+        });
       setClassRecorded(true);
       if (popToTopTimerRef.current) clearTimeout(popToTopTimerRef.current);
       popToTopTimerRef.current = setTimeout(() => {
@@ -3091,47 +3113,36 @@ export default function StartClassScreen({ navigation }) {
     );
   }
 
-  // ── Lesson recorded (DX-Coach-Sync) ───────────────────────────────────
+  // ── After the lesson · syncing (DX-Coach-Sync) ────────────────────────
+  // Percent and steps come from finishDebrief's snapshot (syncInfo) and the
+  // live upload queue (syncPartsLeft): see deriveSyncProgress.
   if (classRecorded) {
     const who = view === 'private-briefing' ? selectedStudent?.name
       : view === 'couple-briefing' ? selectedCouple?.name
       : 'Group lesson';
     const mins = Math.max(1, Math.round(debriefDurationMs / 60000));
+    const progress = deriveSyncProgress({
+      mode: syncInfo?.mode || (isLocalMode ? 'local' : 'device'),
+      mins,
+      bytes: syncInfo?.bytes || 0,
+      parts: syncInfo?.parts || 0,
+      partsLeft: syncPartsLeft,
+    });
     return (
-      <View style={ds.page}>
-        <DomeBackground />
-        <View style={{ paddingTop: domeTop + 44 }}>
-          <Text style={ds.syncWho} numberOfLines={1}>{[who, `${mins} min`, 'today'].filter(Boolean).join(' · ')}</Text>
-          <Text style={ds.syncTitle}>Lesson recorded</Text>
-          <DomeCard tone="cool" style={[ds.card, { marginTop: 24 }]} contentStyle={ds.listIn}>
-            <View style={ds.stepRow}>
-              <DTick on />
-              <View style={ds.flex}>
-                <Text style={ds.stepName}>{isLocalMode ? 'Lesson saved' : 'Recording received'}</Text>
-                <Text style={ds.stepSub}>{mins} min</Text>
-              </View>
-            </View>
-            <DSep left={59} />
-            <View style={ds.stepRow}>
-              {isLocalMode ? <DTick /> : <View style={ds.spin} />}
-              <View style={ds.flex}>
-                <Text style={isLocalMode ? ds.stepNameOff : ds.stepName}>{isLocalMode ? 'Sync your mic' : 'Writing it down'}</Text>
-                {!isLocalMode && <Text style={ds.stepSub}>The transcript is processing</Text>}
-              </View>
-            </View>
-            <DSep left={59} />
-            <View style={ds.stepRow}>
-              <DTick />
-              <Text style={[ds.stepNameOff, ds.flex]}>Focus points ready to validate</Text>
-            </View>
-          </DomeCard>
-          <Text style={[ds.note, { marginTop: 14 }]}>
-            {isLocalMode
-              ? 'Sync your mic when you can: the audio is matched to this lesson and its focus points follow.'
-              : 'The transcript is processing. You’ll get a notification when the focus points are ready to review.'}
-          </Text>
-        </View>
-      </View>
+      <LessonSyncView
+        who={[who, `${mins} min`, 'today'].filter(Boolean).join(' · ')}
+        percent={progress.percent}
+        steps={progress.steps}
+        note={progress.note}
+        onHome={() => {
+          if (popToTopTimerRef.current) {
+            clearTimeout(popToTopTimerRef.current);
+            popToTopTimerRef.current = null;
+          }
+          setClassRecorded(false);
+          goHomeAfterClass();
+        }}
+      />
     );
   }
 
@@ -4149,13 +4160,6 @@ const ds = StyleSheet.create({
   doneWrap: { paddingHorizontal: 16 },
 
   // Recorded (after-lesson sync)
-  syncWho: { paddingTop: 26, paddingHorizontal: 22, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
-  syncTitle: { ...DomeText.h1, marginTop: 6, paddingHorizontal: 22 },
-  stepRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 13, paddingLeft: 21, paddingRight: 19 },
-  stepName: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
-  stepNameOff: { fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg2 },
-  stepSub: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2, marginTop: 2 },
-  spin: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: 'rgba(255,255,255,0.2)', borderTopColor: Dome.gold },
 
   // Group
   warmIn: { paddingTop: 21, paddingHorizontal: 23, paddingBottom: 11 },

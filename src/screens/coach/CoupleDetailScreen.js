@@ -2,13 +2,19 @@
 // The student page, for two: how ready the couple is for their next lesson
 // (the arc, sessions since and minutes left), the focus points they carry, and
 // every session since that lesson. Built from StudentDetailScreen's pieces.
+// When the partner is a guest (no account) the page is CoupleGuestDetailView
+// (DC-Couple-Guest-Detail): no couple or guest points, the app dancer's "not
+// sure" points to assign. Its data (coachAudience.getCoupleGuestDetail) is null
+// until AUDIENCE_LIVE/GUEST_LIVE are on, so today every couple gets the page below.
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Text, StyleSheet } from 'react-native';
+import { Text, StyleSheet, Alert } from 'react-native';
 import { Fonts } from '../../theme';
 import { Dome } from '../../theme/dome';
 import { supabase } from '../../services/supabase/client';
 import { getCoupleDetail, getCoupleFocusPoints, getCoupleActivity } from '../../storage/coupleStorage';
+import { getCoupleGuestDetail, setFocusAudience } from '../../services/couple/coachAudience';
+import CoupleGuestDetailView from '../../components/couple/coach/CoupleGuestDetail';
 import { Pulse, FadeIn } from '../../components/GroupSwitchSkeleton';
 import { dayLabel } from '../../components/coach/LessonUI';
 import {
@@ -45,15 +51,17 @@ export default function CoupleDetailScreen({ route, navigation }) {
   const [detail, setDetail] = useState(null);
   const [fps, setFps] = useState([]);
   const [activity, setActivity] = useState([]);
+  const [guest, setGuest] = useState(null); // the guest couple's page, or null
   const [loading, setLoading] = useState(true);
 
   const reload = useCallback(async () => {
-    const [d, f, a] = await Promise.all([
+    const [d, f, a, gd] = await Promise.all([
       getCoupleDetail(coupleId).catch(() => null),
       getCoupleFocusPoints(coupleId).catch(() => []),
       getCoupleActivity(coupleId).catch(() => []),
+      getCoupleGuestDetail(coupleId).catch(() => null),
     ]);
-    setDetail(d); setFps(f); setActivity(a); setLoading(false);
+    setDetail(d); setFps(f); setActivity(a); setGuest(gd); setLoading(false);
   }, [coupleId]);
 
   useEffect(() => { reload(); }, [reload]);
@@ -70,6 +78,31 @@ export default function CoupleDetailScreen({ route, navigation }) {
   }, [coupleId, reload]);
 
   if (loading) return <CoupleSkeleton name={coupleName} onBack={() => navigation.goBack()} />;
+
+  if (guest) {
+    const styleName = guest.category === 'latin' ? 'Latin' : guest.category === 'ballroom' ? 'Ballroom'
+      : [detail?.doesLatin && 'Latin', detail?.doesBallroom && 'Ballroom'].filter(Boolean).join(' · ');
+    return (
+      <CoupleGuestDetailView
+        detail={guest}
+        title={detail?.name || coupleName}
+        styleLabel={styleName}
+        readiness={detail?.readiness || null}
+        onBack={() => navigation.goBack()}
+        onTile={(tab) => navigation.navigate('ActionNeeded', { tab })}
+        onLesson={(l) => l.classInputId && navigation.navigate('CoachClassDetail', { classId: l.classInputId })}
+        onAudience={async (point, audience) => {
+          try {
+            await setFocusAudience({ table: point.table, id: point.id, audience, approve: true });
+            reload();
+          } catch (e) {
+            Alert.alert('Not saved', e?.code === 'AUDIENCE_NOT_LIVE' ? 'This is not switched on yet.' : (e?.message || 'Try again.'));
+            throw e;
+          }
+        }}
+      />
+    );
+  }
 
   const readiness = detail?.readiness || null;
   const hasReadiness = !!readiness;

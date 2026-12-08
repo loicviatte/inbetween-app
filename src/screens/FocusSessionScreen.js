@@ -51,6 +51,7 @@ import { supabase } from '../services/supabase/client';
 import { redirectFocus, getPartnerState } from '../services/couple/guestPartner';
 import PairAvatars from '../components/couple/session/PairAvatars';
 import NotForMeSheet from '../components/couple/session/NotForMeSheet';
+import { postRedirectToast } from '../services/couple/redirectToast';
 import { GUEST_LIVE } from '../services/couple/guestPartner';
 import {
   setActiveSession,
@@ -1103,6 +1104,8 @@ export default function FocusSessionScreen({ route, navigation }) {
       );
       return;
     }
+    // The list it goes back to shows "<Name> is now Theo's · Undo" (DP-NotForMe-Done).
+    postRedirectToast({ focusPointId, name: focusPoint?.name, choice, partnerFirst, coachFirst });
     setNotForMeOpen(false);
     navigation.goBack();
   }
