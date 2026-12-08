@@ -3,7 +3,9 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
-import { Fonts, Spacing } from '../theme';
+import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
+import { Glass, GlassIconButton } from './dome';
 import { supabase } from '../services/supabase/client';
 import { getChildPhones } from '../services/childPairing';
 
@@ -17,7 +19,6 @@ import { getChildPhones } from '../services/childPairing';
 
 const KEY = '@child_phone_nudge';
 const DAY = 86400000;
-const GOLD_INK = '#7F5A0B';
 
 export function useChildPhoneNudge(enabled, navigation) {
   const [kids, setKids] = useState(null);
@@ -70,7 +71,7 @@ export function useChildPhoneNudge(enabled, navigation) {
 
 export function ChildPhoneBanner({ nudge, style }) {
   return (
-    <View style={[st.wrap, style]}>
+    <Glass radius={22} style={[st.wrap, style]}>
       <TouchableOpacity
         style={st.main}
         onPress={nudge.openFromBanner}
@@ -79,7 +80,7 @@ export function ChildPhoneBanner({ nudge, style }) {
         accessibilityHint="Opens Settings, where you get a code for their phone"
       >
         <View style={st.icon}>
-          <Ionicons name="phone-portrait-outline" size={16} color={GOLD_INK} />
+          <Ionicons name="phone-portrait-outline" size={17} color={Dome.gold} />
         </View>
         {/* One line, always: a long name shrinks the text rather than wrapping it. */}
         <Text style={st.title} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
@@ -89,43 +90,32 @@ export function ChildPhoneBanner({ nudge, style }) {
       <TouchableOpacity
         style={st.close}
         onPress={nudge.dismiss}
-        hitSlop={10}
+        hitSlop={6}
         accessibilityRole="button"
         accessibilityLabel="Hide"
       >
-        <Ionicons name="close" size={17} color={GOLD_INK} />
+        <Ionicons name="close" size={18} color={Dome.link} />
       </TouchableOpacity>
-    </View>
+    </Glass>
   );
 }
 
 export function ChildPhoneHeaderIcon({ nudge }) {
   return (
-    <TouchableOpacity
-      style={st.headerIcon}
+    <GlassIconButton
+      label={nudge.first ? `Set up ${nudge.first}’s phone` : 'Set up your children’s phones'}
+      iconNode={<Ionicons name="phone-portrait-outline" size={19} color={Dome.gold} />}
       onPress={nudge.openFromIcon}
-      activeOpacity={0.7}
-      accessibilityRole="button"
-      accessibilityLabel={nudge.first ? `Set up ${nudge.first}’s phone` : 'Set up your children’s phones'}
-    >
-      <Ionicons name="phone-portrait-outline" size={17} color={GOLD_INK} />
-    </TouchableOpacity>
+    />
   );
 }
 
+// Dome: a glass card under the top bar (16pt side margins, radius 22), the
+// phone in a gold-washed disc, white text, a round close target.
 const st = StyleSheet.create({
-  wrap: {
-    flexDirection: 'row', alignItems: 'center',
-    marginHorizontal: Spacing.side, marginBottom: 10,
-    borderRadius: 16, backgroundColor: 'rgba(232,181,48,0.16)',
-    borderWidth: 1, borderColor: 'rgba(232,181,48,0.38)',
-  },
-  main: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, paddingLeft: 10 },
-  icon: { width: 30, height: 30, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
-  title: { flex: 1, minWidth: 0, fontFamily: Fonts.bold, fontSize: 14, color: '#141311' },
-  close: { width: 40, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
-  headerIcon: {
-    width: 36, height: 36, borderRadius: 11, marginRight: 9,
-    backgroundColor: '#F6D27A', alignItems: 'center', justifyContent: 'center',
-  },
+  wrap: { flexDirection: 'row', alignItems: 'center', marginHorizontal: Dome.side, marginBottom: 10, minHeight: 56 },
+  main: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingLeft: 12 },
+  icon: { width: 36, height: 36, borderRadius: 18, backgroundColor: Dome.goldWash, alignItems: 'center', justifyContent: 'center' },
+  title: { flex: 1, minWidth: 0, fontFamily: Fonts.medium, fontSize: 15, color: Dome.fg1 },
+  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: 6 },
 });
