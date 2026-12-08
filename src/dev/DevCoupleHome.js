@@ -1,6 +1,8 @@
 // DEV ONLY — couple previews, group "home". See DevCouple.js.
 //   show 'home'   → Train (HomeScreen) with a couple focus among the solo ones (DP-Couple-Home)
-//   show 'lesson' → a couple lesson's detail (ClassDetailScreen, DP-Couple-Lesson)
+//   show 'lesson' → a couple lesson's detail (ClassDetailScreen, DP-Couple-Lesson),
+//                   its Summary parsed from the legacy class_summary text
+//   show 'lesson-v2' → the same lesson with a structured summary_json (DL-ClassDetail)
 // The real screens, fed mock data through their `preview` prop: nothing is
 // fetched or written.
 import React from 'react';
@@ -50,7 +52,8 @@ const LESSON = {
     title: 'Pivots, rib cage and bounce',
     teacher_name: 'Marius Iepure',
     transcript: 'x',
-    class_summary: 'Marius worked on the pivot sequence. The main thread was holding your place on his left side instead of stepping in front of him. He asked you to take the rib cage across before the weight, and to keep the bounce soft and even on the slow counts as much as on the quick ones.',
+    // The legacy text format (yoda-extract), parsed by summaryFrom().
+    class_summary: 'Marius worked on the pivot sequence. The main thread was holding your place on his left side instead of stepping in front of him. He asked you to take the rib cage across before the weight, and to keep the bounce soft and even on the slow counts as much as on the quick ones.\n\nTopics covered:\n• Stay on his left through the whole pivot series.\n• Rib cage travels across before the weight arrives.\n• The bounce comes from the knees, not the hip.\n• Same bounce depth on the slow counts as on the quick ones.\n• Arms stay bent and close in the fast footwork.\n\nDrills:\n• Pivot series to the count of 8, slow then at tempo, 5 times.\n\nWatch out:\n• Stepping in front of him in the pivot, instead of staying on his left.\n• Tendency to rush the slow counts.\n\nNext session focus:\n• Bring the pivot series up to full tempo.',
     focus_points: [
       { id: 'a', name: 'Promenade connection', tier: 'critical', status: 'active' },
       { id: 'b', name: 'Rib Cage Travel', tier: 'important', status: 'active' },
@@ -65,10 +68,37 @@ const LESSON = {
   notes: [{ id: 'n1', content: 'Pivots', linked_class_input_id: 'dev-lesson', created_at: '2026-11-17T20:00:00Z' }],
 };
 
+// Board DL-ClassDetail: the lesson with the structured summary the server writes.
+const LESSON_V2 = {
+  ...LESSON,
+  item: {
+    ...LESSON.item,
+    title: 'Samba: bounce from the knees, stay on his left',
+    summary_json: {
+      version: 1,
+      intro: 'You worked through your samba choreography from start to finish: the zigzag promenade runs, the lock steps and the pivot series.',
+      story: 'Marius kept coming back to two ideas all lesson. First, your samba bounce has to come from the knees, not the hip. Second, in the partnering figures, and above all in the pivots, you need to stay on your partner’s left. Both ideas came back again and again, and each time he linked them to the same goal: a smoother, more musical samba and a stronger connection with your partner.',
+      key_points: [
+        { kind: 'bounce', title: 'The bounce', bullets: ['It starts in the knees, not the hip.', 'The thighs rise because the knees go forward.'], quote: 'Like someone kicking the back of your knees.' },
+        { kind: 'connection', title: 'Position and connection', bullets: ['Stay on his left in the pivots.', 'Connect your centres in the ronde.'], quote: 'A pantomime wall.' },
+        { kind: 'timing', title: 'Timing', bullets: ['Land on 8, turn on the “and” before 1.'], quote: null },
+        { kind: 'body', title: 'Body and shape', bullets: ['The rib cage goes with the hip.', 'Lock step: relax, don’t go down.', 'Box step: one movement, not pieces.', 'Arms bent and close in fast footwork.', 'Pivot preparation: the cobra.'], quote: 'Like being pressed against a wall.' },
+      ],
+      watch_out: [
+        { mistake: 'Stepping in front of him in the pivot,', fix: 'instead of staying on his left the whole time.' },
+        { mistake: 'Going up and down in the zigzags and pivots.', fix: 'Stay at one steady, lower samba level.' },
+        { mistake: 'Bending too deep on the lock step.', fix: 'It blocks your hips and makes you look stuck.' },
+      ],
+      next_lesson: 'Keep drilling the knee-driven bounce until your legs do it without you thinking about it.',
+    },
+  },
+};
+
 export default function DevCoupleHome({ navigation, route }) {
   const show = route?.params?.show || 'home';
-  if (show === 'lesson') {
-    return <ClassDetailScreen navigation={navigation} route={{ ...route, params: { inputId: 'dev-lesson', preview: LESSON } }} />;
+  if (show === 'lesson' || show === 'lesson-v2') {
+    const preview = show === 'lesson-v2' ? LESSON_V2 : LESSON;
+    return <ClassDetailScreen key={show} navigation={navigation} route={{ ...route, params: { inputId: 'dev-lesson', preview } }} />;
   }
   return <HomeScreen navigation={navigation} preview={HOME} />;
 }

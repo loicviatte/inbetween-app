@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AssistantButton, AssistantSheet } from '../components/dome/AssistantSheet';
 import {
   View,
   Text,
@@ -25,6 +26,8 @@ import { getMyCouple } from '../storage/coupleStorage';
 import { getQuestionsCoveredInClass } from '../storage/coachStorage';
 import { SkeletonBox } from '../components/Skeleton';
 import { longDate, dayLabel } from '../utils/dates';
+import LessonSummary from '../components/lessons/LessonSummary';
+import { summaryFrom, isSummaryEmpty } from '../components/lessons/lessonSummaryData';
 
 // Skeleton bones on the dark ground.
 const BONE = 'rgba(255,255,255,0.08)';
@@ -307,8 +310,8 @@ export default function ClassDetailScreen({ route, navigation }) {
   const [allNotes, setAllNotes] = useState([]);
   const [activeTab, setActiveTab] = useState('summary');
   const [pickerVisible, setPickerVisible] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [coveredQuestions, setCoveredQuestions] = useState([]);
-  const [summaryOpen, setSummaryOpen] = useState(false);
   // A couple lesson: the pair it was for ({ initials: [you, partner], partnerName }).
   const [pair, setPair] = useState(null);
 
@@ -429,8 +432,7 @@ export default function ClassDetailScreen({ route, navigation }) {
     lessonTypeLabel,
     isCoupleLesson ? null : (isRecorded ? 'Recorded' : 'Manual input'),
   ].filter(Boolean).join(' · ');
-  const summary = item.class_summary || '';
-  const summaryLong = summary.length > 220;
+  const lessonSummary = summaryFrom(item);
 
   return (
     <CoupleTone on={isCoupleLesson}>
@@ -485,45 +487,28 @@ export default function ClassDetailScreen({ route, navigation }) {
         {/* ── Summary tab ── */}
         {activeTab === 'summary' && (
           <>
-            {summary ? (
-              <DomeCard tone="cool" style={[s.cardGutter, { marginTop: 16 }]} contentStyle={s.summaryInner}>
-                <Text style={DomeText.body} numberOfLines={summaryOpen || !summaryLong ? undefined : 4}>
-                  {summary}
-                </Text>
-                {summaryLong ? (
-                  <TouchableOpacity
-                    onPress={() => setSummaryOpen((v) => !v)}
-                    activeOpacity={0.6}
-                    accessibilityRole="button"
-                    accessibilityState={{ expanded: summaryOpen }}
-                    accessibilityLabel={summaryOpen ? 'Show less of the summary' : 'Read the full summary'}
-                    style={s.readMore}
-                  >
-                    <Text style={s.readMoreText}>{summaryOpen ? 'Show less' : 'Read more'}</Text>
-                    <ChevronDown up={summaryOpen} />
-                  </TouchableOpacity>
-                ) : (
-                  <View style={{ height: 14 }} />
-                )}
-              </DomeCard>
-            ) : (
+            {isSummaryEmpty(lessonSummary) && coveredQuestions.length === 0 ? (
               <Text style={s.placeholder}>No summary yet for this lesson.</Text>
-            )}
-            {coveredQuestions.length > 0 && (
-              <>
-                <View style={s.sectionHead}>
-                  <Text style={DomeText.h2}>Questions covered</Text>
-                  <Text style={DomeText.meta}>{coveredQuestions.length}</Text>
-                </View>
-                <DomeCard tone="cool" style={s.cardGutter} contentStyle={{ paddingVertical: 5 }}>
-                  {coveredQuestions.map((q, i) => (
-                    <View key={q.id}>
-                      {i > 0 && <View style={s.rowLine} />}
-                      <QuestionRow q={q} />
+            ) : (
+              <LessonSummary
+                summary={lessonSummary}
+                questions={coveredQuestions.length > 0 ? (
+                  <>
+                    <View style={s.sectionHead}>
+                      <Text style={DomeText.h2}>Questions covered</Text>
+                      <Text style={DomeText.meta}>{coveredQuestions.length}</Text>
                     </View>
-                  ))}
-                </DomeCard>
-              </>
+                    <DomeCard tone="cool" style={s.cardGutter} contentStyle={{ paddingVertical: 5 }}>
+                      {coveredQuestions.map((q, i) => (
+                        <View key={q.id}>
+                          {i > 0 && <View style={s.rowLine} />}
+                          <QuestionRow q={q} />
+                        </View>
+                      ))}
+                    </DomeCard>
+                  </>
+                ) : null}
+              />
             )}
           </>
         )}
@@ -598,6 +583,9 @@ export default function ClassDetailScreen({ route, navigation }) {
           <Text style={s.noteBtnTxt}>Note</Text>
         </Glass>
       </TouchableOpacity>
+      {/* The assistant, bottom right (board DL-ClassDetail). */}
+      <AssistantButton style={[s.ai, { bottom: footBottom }]} onPress={() => setAsking(true)} />
+      <AssistantSheet visible={asking} role="student" navigation={navigation} onClose={() => setAsking(false)} />
 
       <NotePicker
         visible={pickerVisible}
@@ -683,26 +671,12 @@ const s = StyleSheet.create({
     paddingHorizontal: 22,
     paddingBottom: 8,
   },
-  readMore: {
-    alignSelf: 'flex-start',
-    height: 44,
-    marginLeft: -8,
-    paddingHorizontal: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  readMoreText: {
-    fontFamily: Fonts.regular,
-    fontSize: 14,
-    color: Dome.link,
-  },
   sectionHead: {
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
     paddingHorizontal: Dome.textSide,
-    paddingTop: 26,
+    paddingTop: 30,
     paddingBottom: 10,
   },
   questionRow: {
@@ -783,6 +757,7 @@ const s = StyleSheet.create({
   },
   fade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 120 },
   noteBtn: { position: 'absolute', left: Dome.side, height: 60 },
+  ai: { position: 'absolute', right: 16 },
   noteBtnIn: {
     height: 60,
     flexDirection: 'row',

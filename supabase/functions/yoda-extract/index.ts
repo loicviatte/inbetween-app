@@ -479,7 +479,7 @@ For each student, ALSO write "summary": the same lesson, structured for the app'
 - "key_points": 2 to 5 themed cards grouping the teaching points. Each card:
   - "kind": one of "bounce", "connection", "timing", "body", "footwork", "arms", "musicality", "posture", "general" (the closest theme; "connection" for partnering and position with the partner).
   - "title": 1 to 3 words naming the theme ("The bounce", "Position and connection", "Timing", "Body and shape").
-  - "bullets": 1 to 4 short sentences, each one idea, 4 to 12 words ("It starts in the knees, not the hip.").
+  - "bullets": 1 to 5 short sentences, each one idea, 4 to 12 words ("It starts in the knees, not the hip.").
   - "quote": the coach's most memorable image or phrase for this theme, as said (short, no quotation marks inside), or null.
 - "watch_out": 0 to 3 recurring mistakes the coach pointed at. Each: "mistake" (what goes wrong, a short phrase) and "fix" (what to do instead, one short sentence). Empty array if none.
 - "next_lesson": one sentence the coach asked to work on before or for the next lesson, or null if not said.
@@ -1509,7 +1509,7 @@ function cleanStructuredSummary(raw: any): Record<string, unknown> | null {
     .map((k: any) => ({
       kind: SUMMARY_KINDS.has(k?.kind) ? k.kind : 'general',
       title: str(k?.title, 60),
-      bullets: (Array.isArray(k?.bullets) ? k.bullets : []).map((b: unknown) => str(b, 200)).filter(Boolean).slice(0, 4),
+      bullets: (Array.isArray(k?.bullets) ? k.bullets : []).map((b: unknown) => str(b, 200)).filter(Boolean).slice(0, 5),
       quote: str(k?.quote, 200),
     }))
     .filter((k: any) => k.title && k.bullets.length > 0)
