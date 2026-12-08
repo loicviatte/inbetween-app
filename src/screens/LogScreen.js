@@ -766,6 +766,7 @@ export default function LogScreen({ navigation }) {
             iconNode={<NotesIcon />}
             label={`Notes, ${plural(notes.length, 'note')}`}
             badge={notes.length}
+            badgeTone="count"
             onPress={() => setView(view === 'notes' ? 'list' : 'notes')}
           />
           {calendarOn ? (

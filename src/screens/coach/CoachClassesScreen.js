@@ -632,6 +632,7 @@ export default function CoachClassesScreen({ navigation }) {
               iconNode={<NotesIcon />}
               label={`Notes, ${notes.length} saved`}
               badge={notes.length}
+              badgeTone="count"
               onPress={() => setClassesView('notes')}
             />
             <GlassIconButton

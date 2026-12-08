@@ -213,16 +213,22 @@ export function DomeCard({ tone = 'cool', style, contentStyle, children, radius 
 }
 
 // ─── Buttons ──────────────────────────────────────────────────────────────────
-export function Badge({ count, style }) {
+// tone "alert" (default): white pill, black figure — unread things (the bell).
+// tone "count": dark glass pill with a light rim, white figure — a plain
+// count on a button (Notes in Lessons).
+export function Badge({ count, style, tone = 'alert' }) {
   if (!count) return null;
+  const isCount = tone === 'count';
   return (
-    <View style={[k.badge, style]}>
-      <Text style={k.badgeTxt} allowFontScaling={false}>{count > 9 ? '9+' : count}</Text>
+    <View style={[isCount ? k.badgeCount : k.badge, style]}>
+      <Text style={isCount ? k.badgeCountTxt : k.badgeTxt} allowFontScaling={false}>
+        {isCount ? (count > 99 ? '99+' : count) : (count > 9 ? '9+' : count)}
+      </Text>
     </View>
   );
 }
 
-export function GlassIconButton({ icon, iconNode, size = 44, iconSize = 20, onPress, badge = 0, label, style, disabled }) {
+export function GlassIconButton({ icon, iconNode, size = 44, iconSize = 20, onPress, badge = 0, badgeTone = 'alert', label, style, disabled }) {
   return (
     <TouchableOpacity
       onPress={onPress}
@@ -235,7 +241,7 @@ export function GlassIconButton({ icon, iconNode, size = 44, iconSize = 20, onPr
       <Glass radius={size / 2} style={[k.center, { width: size, height: size }]}>
         {iconNode || <Ionicons name={icon} size={iconSize} color={Dome.fg1} />}
       </Glass>
-      <Badge count={badge} style={k.badgePos} />
+      <Badge count={badge} tone={badgeTone} style={badgeTone === 'count' ? k.badgeCountPos : k.badgePos} />
     </TouchableOpacity>
   );
 }
@@ -375,6 +381,9 @@ const k = StyleSheet.create({
   badge: { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
   badgeTxt: { fontFamily: Fonts.semiBold, fontSize: 11, color: '#000000' },
   badgePos: { position: 'absolute', top: -3, right: -3 },
+  badgeCount: { minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 5, backgroundColor: '#14171D', borderWidth: 1, borderColor: 'rgba(255,255,255,0.6)', alignItems: 'center', justifyContent: 'center' },
+  badgeCountTxt: { fontFamily: Fonts.medium, fontSize: 11.5, color: '#FFFFFF' },
+  badgeCountPos: { position: 'absolute', top: -4, right: -4 },
   back: { height: 44, paddingLeft: 10, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 6 },
   backTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
   btn: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingLeft: 19, paddingRight: 24 },
