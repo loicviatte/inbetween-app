@@ -5,11 +5,7 @@
 // Train · Lessons; coaches: Students · Home · Lessons (icons picked by route
 // name). Screens leave useDomeTabBarSpace() free at their foot.
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Animated, Easing, AccessibilityInfo, LayoutAnimation, Platform, UIManager } from 'react-native';
-
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
+import { View, Text, TouchableOpacity, StyleSheet, Animated, Easing, AccessibilityInfo } from 'react-native';
 import Svg, { Rect, Path, Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Fonts } from '../../theme';
@@ -115,12 +111,12 @@ function Glow() {
   );
 }
 
-function Tab({ route, on, open, openW, onPress, progress }) {
+function Tab({ route, on, openW, onPress, progress, widthP }) {
   const Icon = ICONS[route.name] || StatsIcon;
   const label = LABELS[route.name] || route.name;
-  // The width is plain layout, animated by LayoutAnimation (Core Animation, on
-  // the UI thread): a JS-driven width stalled while the next screen mounted.
-  const width = open ? (openW || CLOSED) : CLOSED;
+  // The width follows its own JS-driven value (layout can't run on the native
+  // driver); the fades follow `progress`, natively, on the same timing.
+  const width = widthP.interpolate({ inputRange: [0, 1], outputRange: [CLOSED, openW || CLOSED] });
   return (
     <TouchableOpacity
       activeOpacity={0.8}
@@ -129,7 +125,7 @@ function Tab({ route, on, open, openW, onPress, progress }) {
       accessibilityLabel={label}
       onPress={onPress}
     >
-      <View style={[g.tab, { width }]}>
+      <Animated.View style={[g.tab, { width }]}>
         <View style={{ width: S, height: S }}>
           <Icon color={GREY} />
           <Animated.View style={[StyleSheet.absoluteFill, { opacity: progress }]}><Icon color="#FFFFFF" /></Animated.View>
@@ -138,7 +134,7 @@ function Tab({ route, on, open, openW, onPress, progress }) {
         <Animated.View style={[g.labelGlow, { opacity: progress }]}>
           <Text style={g.label} numberOfLines={1}>{label}</Text>
         </Animated.View>
-      </View>
+      </Animated.View>
     </TouchableOpacity>
   );
 }
@@ -166,7 +162,7 @@ export default function DomeTabBar({ state, navigation }) {
   const glowX = useRef(new Animated.Value(0)).current;
   const glowS = useRef(new Animated.Value(1)).current;
   const glowO = useRef(new Animated.Value(1)).current;
-  const [open, setOpen] = useState(index); // the tab drawn open (leads navigation by a frame)
+  const widths = useRef(routes.map((_, i) => new Animated.Value(i === index ? 1 : 0))).current;
   const placed = useRef(false);
   const last = useRef(index);
   const [reduce, setReduce] = useState(false);
@@ -176,29 +172,28 @@ export default function DomeTabBar({ state, navigation }) {
     return () => sub?.remove?.();
   }, []);
 
-  // Open tab i: widths by LayoutAnimation, fades and the glow on the native driver.
+  // Open tab i: widths, fades and glow on one driver (JS), so they never drift apart.
   const openTab = (i) => {
-    if (!ready) { setOpen(i); return; }
+    if (!ready) return;
     const to = centreOf(i) - GLOW_W / 2;
-    if (!placed.current) { glowX.setValue(to); placed.current = true; last.current = i; setOpen(i); return; }
-    if (last.current === i) { glowX.setValue(to); setOpen(i); return; }
+    if (!placed.current) { glowX.setValue(to); placed.current = true; last.current = i; widths.forEach((w, j) => w.setValue(j === i ? 1 : 0)); progress.forEach((p, j) => p.setValue(j === i ? 1 : 0)); return; }
+    if (last.current === i) { glowX.setValue(to); return; }
     const dist = Math.abs(centreOf(i) - centreOf(last.current));
     last.current = i;
-    if (!reduce) LayoutAnimation.configureNext({ duration: DUR, update: { type: LayoutAnimation.Types.easeInEaseOut } });
-    setOpen(i);
     const d = reduce ? 0 : DUR;
     const half = d / 2;
     Animated.parallel([
-      ...progress.map((p, j) => Animated.timing(p, { toValue: j === i ? 1 : 0, duration: d, easing: EASE, useNativeDriver: true })),
-      Animated.timing(glowX, { toValue: to, duration: d, easing: EASE, useNativeDriver: true }),
+      ...progress.map((p, j) => Animated.timing(p, { toValue: j === i ? 1 : 0, duration: d, easing: EASE, useNativeDriver: false })),
+      ...widths.map((w, j) => Animated.timing(w, { toValue: j === i ? 1 : 0, duration: d, easing: EASE, useNativeDriver: false })),
+      Animated.timing(glowX, { toValue: to, duration: d, easing: EASE, useNativeDriver: false }),
       // It stretches on the way (×1.45 one tab, ×1.9 two) and dims a little.
       Animated.sequence([
-        Animated.timing(glowS, { toValue: 1 + dist * 0.0075, duration: half, easing: EASE, useNativeDriver: true }),
-        Animated.timing(glowS, { toValue: 1, duration: half, easing: EASE, useNativeDriver: true }),
+        Animated.timing(glowS, { toValue: 1 + dist * 0.0075, duration: half, easing: EASE, useNativeDriver: false }),
+        Animated.timing(glowS, { toValue: 1, duration: half, easing: EASE, useNativeDriver: false }),
       ]),
       Animated.sequence([
-        Animated.timing(glowO, { toValue: dist > 90 ? 0.6 : 0.75, duration: half, useNativeDriver: true }),
-        Animated.timing(glowO, { toValue: 1, duration: half, useNativeDriver: true }),
+        Animated.timing(glowO, { toValue: dist > 90 ? 0.6 : 0.75, duration: half, useNativeDriver: false }),
+        Animated.timing(glowO, { toValue: 1, duration: half, useNativeDriver: false }),
       ]),
     ]).start();
   };
@@ -235,7 +230,7 @@ export default function DomeTabBar({ state, navigation }) {
             key={route.key}
             route={route}
             on={index === i}
-            open={open === i}
+            widthP={widths[i] || new Animated.Value(0)}
             openW={openW(route.name)}
             progress={progress[i] || new Animated.Value(0)}
             onPress={() => {
@@ -243,10 +238,8 @@ export default function DomeTabBar({ state, navigation }) {
               const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
               if (!on && !event.defaultPrevented) {
                 Haptics.selectionAsync().catch(() => {});
-                // The bar starts moving first; the screen switch follows a frame
-                // later, so it isn't caught in the LayoutAnimation batch.
                 openTab(i);
-                requestAnimationFrame(() => navigation.navigate(route.name));
+                navigation.navigate(route.name);
               }
             }}
           />
