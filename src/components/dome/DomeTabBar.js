@@ -1,14 +1,17 @@
-// The tab bar of the Dome redesign: a floating glass pill at the bottom-left
-// holding the tabs as icons, the open tab a white lozenge. Students: Stats ·
+// The tab bar of the Dome redesign (artboards DM-Nav-L2, DM-Nav-L2-Motion): a
+// floating glass pill at the bottom-left. Closed tabs are grey icons (52pt);
+// the open one widens to icon + label in white, lit from below by a white glow
+// and a bright line that slide to it and stretch on the way. Students: Stats ·
 // Train · Lessons; coaches: Students · Home · Lessons (icons picked by route
 // name). Screens leave useDomeTabBarSpace() free at their foot.
-import React, { useState } from 'react';
-import { View, TouchableOpacity, StyleSheet } from 'react-native';
-import Svg, { Rect, Path, Circle } from 'react-native-svg';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, Animated, Easing, AccessibilityInfo } from 'react-native';
+import Svg, { Rect, Path, Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Fonts } from '../../theme';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Glass } from './index';
-import { Dome } from '../../theme/dome';
 import { AssistantButton, AssistantSheet } from './AssistantSheet';
 
 const BAR_H = 60;
@@ -22,19 +25,19 @@ export function useDomeTabBarSpace() {
   return BAR_H + bottomOf(insets) + 14;
 }
 
+const S = 22;
 function StatsIcon({ color }) {
   return (
-    <Svg width={24} height={24} viewBox="0 0 24 24" fill={color}>
+    <Svg width={S} height={S} viewBox="0 0 24 24" fill={color}>
       <Rect x="3.5" y="12" width="4.5" height="8.5" rx="1.6" />
       <Rect x="9.75" y="4" width="4.5" height="16.5" rx="1.6" />
       <Rect x="16" y="8.5" width="4.5" height="12" rx="1.6" />
     </Svg>
   );
 }
-
 function TrainIcon({ color }) {
   return (
-    <Svg width={26} height={26} viewBox="0 0 24 24" fill={color}>
+    <Svg width={S} height={S} viewBox="0 0 24 24" fill={color}>
       <Rect x="1.5" y="9.5" width="2.6" height="5" rx="1" />
       <Rect x="5" y="6.5" width="3.2" height="11" rx="1.3" />
       <Rect x="8.2" y="11" width="7.6" height="2" />
@@ -43,37 +46,26 @@ function TrainIcon({ color }) {
     </Svg>
   );
 }
-
-// Stroke icons draw a touch bolder on the open tab (2 vs 1.8), as designed.
-function LessonsIcon({ color, on }) {
+function LessonsIcon({ color }) {
   return (
-    <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={on ? 2 : 1.8} strokeLinecap="round" strokeLinejoin="round">
-      <Rect x="3.5" y="5" width="17" height="15.5" rx="3.5" />
-      <Path d="M3.5 10.5h17M8 3v4M16 3v4" />
+    <Svg width={S} height={S} viewBox="0 0 24 24" fill={color}>
+      <Path d="M7 2.5a1 1 0 0 1 2 0V4h6V2.5a1 1 0 0 1 2 0V4.05A4 4 0 0 1 20.5 8v1h-17V8A4 4 0 0 1 7 4.05zM3.5 11h17v6a4 4 0 0 1-4 4h-9a4 4 0 0 1-4-4z" />
     </Svg>
   );
 }
-
-function StudentsIcon({ color, on }) {
+// Filled, to sit with the L2 set.
+function StudentsIcon({ color }) {
   return (
-    <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={on ? 2 : 1.8} strokeLinecap="round" strokeLinejoin="round">
-      <Circle cx="9" cy="8.5" r="3.4" />
-      <Path d="M2.8 19.5c.6-3.3 3.1-5.2 6.2-5.2s5.6 1.9 6.2 5.2M16 5.4a3.3 3.3 0 0 1 0 6.2M18.2 14.8c1.7.8 2.8 2.4 3.1 4.7" />
+    <Svg width={S} height={S} viewBox="0 0 24 24" fill={color}>
+      <Circle cx="9" cy="8" r="3.8" />
+      <Path d="M2.2 19.2c.5-3.7 3.3-6 6.8-6s6.3 2.3 6.8 6a1.2 1.2 0 0 1-1.2 1.3H3.4a1.2 1.2 0 0 1-1.2-1.3z" />
+      <Path d="M15.6 4.4a3.6 3.6 0 0 1 0 7.2 5.3 5.3 0 0 0 0-7.2zM17.4 13.6c2.4.6 4 2.6 4.4 5.6a1.2 1.2 0 0 1-1.2 1.3h-2.3a8.4 8.4 0 0 0-.9-6.9z" />
     </Svg>
   );
 }
-
-// Home: filled on its own tab, an outline elsewhere.
-function HomeIcon({ color, on }) {
-  if (!on) {
-    return (
-      <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.8} strokeLinejoin="round">
-        <Path d="M4.2 10.4L12 3.8l7.8 6.6v8.3a1.6 1.6 0 0 1-1.6 1.6h-3.6v-5.6H9.4v5.6H5.8a1.6 1.6 0 0 1-1.6-1.6z" />
-      </Svg>
-    );
-  }
+function HomeIcon({ color }) {
   return (
-    <Svg width={24} height={24} viewBox="0 0 24 24" fill={color}>
+    <Svg width={S} height={S} viewBox="0 0 24 24" fill={color}>
       <Path d="M10.9 3.3a1.7 1.7 0 0 1 2.2 0l7 6.1c.4.3.6.8.6 1.3v8.1a1.9 1.9 0 0 1-1.9 1.9H15a.9.9 0 0 1-.9-.9v-4.3a.9.9 0 0 0-.9-.9h-2.4a.9.9 0 0 0-.9.9v4.3a.9.9 0 0 1-.9.9H5.2a1.9 1.9 0 0 1-1.9-1.9v-8.1c0-.5.2-1 .6-1.3z" />
     </Svg>
   );
@@ -89,37 +81,151 @@ const LABELS = {
   STUDENTS: 'Students', DASHBOARD: 'Home', CLASS: 'Lessons',
 };
 
+const GREY = '#8d9099';
+const PAD = 7;       // padding 6 + the 1pt rim
+const GAP = 2;
+const CLOSED = 52;
+const OPEN_EXTRA = 15 + S + 8 + 22; // left pad · icon · gap · right pad, around the label
+const GLOW_W = 160;
+const EASE = Easing.bezier(0.3, 0.7, 0.2, 1);
+const DUR = 300;
+
+// The white light under the open tab: a soft radial wash and a bright line.
+function Glow() {
+  return (
+    <>
+      <Svg width={GLOW_W} height={BAR_H} style={StyleSheet.absoluteFill}>
+        <Defs>
+          <RadialGradient id="navGlow" cx={GLOW_W / 2} cy={BAR_H} rx={GLOW_W * 0.48} ry={BAR_H * 0.95} fx={GLOW_W / 2} fy={BAR_H} gradientUnits="userSpaceOnUse">
+            <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.38" />
+            <Stop offset="0.45" stopColor="#FFFFFF" stopOpacity="0.10" />
+            <Stop offset="0.78" stopColor="#FFFFFF" stopOpacity="0" />
+          </RadialGradient>
+        </Defs>
+        <Rect x="0" y="0" width={GLOW_W} height={BAR_H} fill="url(#navGlow)" />
+      </Svg>
+      <View style={g.lineGlow}>
+        <LinearGradient colors={['rgba(255,255,255,0)', '#FFFFFF', 'rgba(255,255,255,0)']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={g.line} />
+      </View>
+    </>
+  );
+}
+
+function Tab({ route, on, openW, onPress, progress }) {
+  const Icon = ICONS[route.name] || StatsIcon;
+  const label = LABELS[route.name] || route.name;
+  const width = progress.interpolate({ inputRange: [0, 1], outputRange: [CLOSED, openW || CLOSED] });
+  return (
+    <TouchableOpacity
+      activeOpacity={0.8}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: on }}
+      accessibilityLabel={label}
+      onPress={onPress}
+    >
+      <Animated.View style={[g.tab, { width }]}>
+        <View style={{ width: S, height: S }}>
+          <Icon color={GREY} />
+          <Animated.View style={[StyleSheet.absoluteFill, { opacity: progress }]}><Icon color="#FFFFFF" /></Animated.View>
+        </View>
+        {/* The label's glow as a view shadow: an iOS text shadow draws a dark box here. */}
+        <Animated.View style={[g.labelGlow, { opacity: progress }]}>
+          <Text style={g.label} numberOfLines={1}>{label}</Text>
+        </Animated.View>
+      </Animated.View>
+    </TouchableOpacity>
+  );
+}
+
 export default function DomeTabBar({ state, navigation }) {
   const insets = useSafeAreaInsets();
   const routes = state?.routes ?? [];
+  const index = state?.index ?? 0;
   const [asking, setAsking] = useState(false);
   const role = routes.some((r) => r.name === 'STUDENTS' || r.name === 'DASHBOARD') ? 'coach' : 'student';
+
+  // Open widths come from each label's measured width.
+  const [labelW, setLabelW] = useState({});
+  const openW = (name) => (labelW[name] ? Math.ceil(OPEN_EXTRA + labelW[name]) : null);
+  const ready = routes.every((r) => labelW[r.name]);
+
+  // Where the open tab's centre sits, in the bar's own coordinates.
+  const centreOf = (i) => {
+    let x = PAD;
+    for (let j = 0; j < i; j++) x += CLOSED + GAP;
+    return x + (openW(routes[i]?.name) || CLOSED) / 2;
+  };
+
+  const progress = useRef(routes.map((_, i) => new Animated.Value(i === index ? 1 : 0))).current;
+  const glowX = useRef(new Animated.Value(0)).current;
+  const glowS = useRef(new Animated.Value(1)).current;
+  const glowO = useRef(new Animated.Value(1)).current;
+  const placed = useRef(false);
+  const last = useRef(index);
+
+  useEffect(() => {
+    if (!ready) return;
+    const to = centreOf(index) - GLOW_W / 2;
+    if (!placed.current) { glowX.setValue(to); placed.current = true; last.current = index; return; }
+    if (last.current === index) { glowX.setValue(to); return; }
+    const dist = Math.abs(centreOf(index) - centreOf(last.current));
+    last.current = index;
+    let reduce = false;
+    AccessibilityInfo.isReduceMotionEnabled().then((r) => { reduce = r; }).catch(() => {});
+    const half = DUR / 2;
+    Animated.parallel([
+      ...progress.map((p, i) => Animated.timing(p, { toValue: i === index ? 1 : 0, duration: reduce ? 0 : DUR, easing: EASE, useNativeDriver: false })),
+      Animated.timing(glowX, { toValue: to, duration: reduce ? 0 : DUR, easing: EASE, useNativeDriver: false }),
+      // It stretches on the way (×1.45 one tab, ×1.9 two) and dims a little.
+      Animated.sequence([
+        Animated.timing(glowS, { toValue: 1 + dist * 0.0075, duration: half, easing: EASE, useNativeDriver: false }),
+        Animated.timing(glowS, { toValue: 1, duration: half, easing: EASE, useNativeDriver: false }),
+      ]),
+      Animated.sequence([
+        Animated.timing(glowO, { toValue: dist > 90 ? 0.6 : 0.75, duration: half, useNativeDriver: false }),
+        Animated.timing(glowO, { toValue: 1, duration: half, useNativeDriver: false }),
+      ]),
+    ]).start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index, ready]);
+
   return (
     <View pointerEvents="box-none" style={[s.wrap, { bottom: bottomOf(insets) }]}>
-      <Glass radius={BAR_H / 2} style={s.bar} accessibilityRole="tablist">
-        {routes.map((route, i) => {
-          const on = state.index === i;
-          const Icon = ICONS[route.name] || StatsIcon;
-          return (
-            <TouchableOpacity
-              key={route.key}
-              activeOpacity={0.75}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: on }}
-              accessibilityLabel={LABELS[route.name] || route.name}
-              style={[s.tab, on && s.tabOn]}
-              onPress={() => {
-                const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-                if (!on && !event.defaultPrevented) {
-                  Haptics.selectionAsync().catch(() => {});
-                  navigation.navigate(route.name);
-                }
-              }}
-            >
-              <Icon color={on ? '#000000' : Dome.link} on={on} />
-            </TouchableOpacity>
-          );
-        })}
+      {/* Measures each label once, off screen. */}
+      <View style={g.measure} pointerEvents="none">
+        {routes.map((r) => (
+          <Text
+            key={r.key}
+            style={g.label}
+            onLayout={(e) => { const w = e.nativeEvent.layout.width; setLabelW((m) => (m[r.name] === w ? m : { ...m, [r.name]: w })); }}
+          >
+            {LABELS[r.name] || r.name}
+          </Text>
+        ))}
+      </View>
+      <Glass radius={BAR_H / 2} style={[s.bar, !ready && { opacity: 0 }]} accessibilityRole="tablist">
+        <View style={g.clip} pointerEvents="none">
+          <Animated.View style={[g.glow, { opacity: glowO, transform: [{ translateX: glowX }, { scaleX: glowS }] }]}>
+            <Glow />
+          </Animated.View>
+        </View>
+        {routes.map((route, i) => (
+          <Tab
+            key={route.key}
+            route={route}
+            on={index === i}
+            openW={openW(route.name)}
+            progress={progress[i] || new Animated.Value(0)}
+            onPress={() => {
+              const on = index === i;
+              const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+              if (!on && !event.defaultPrevented) {
+                Haptics.selectionAsync().catch(() => {});
+                navigation.navigate(route.name);
+              }
+            }}
+          />
+        ))}
       </Glass>
       <View style={{ flex: 1 }} pointerEvents="none" />
       {/* The assistant (DX-AI-*): same height and baseline as the bar. */}
@@ -131,7 +237,16 @@ export default function DomeTabBar({ state, navigation }) {
 
 const s = StyleSheet.create({
   wrap: { position: 'absolute', left: 16, right: 16, flexDirection: 'row' },
-  bar: { height: BAR_H, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, shadowOpacity: 0.55, shadowRadius: 17, shadowOffset: { width: 0, height: 14 } },
-  tab: { width: 60, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  tabOn: { backgroundColor: '#FFFFFF' },
+  bar: { height: BAR_H, flexDirection: 'row', alignItems: 'center', gap: GAP, paddingHorizontal: PAD, shadowOpacity: 0.55, shadowRadius: 17, shadowOffset: { width: 0, height: 14 } },
+});
+
+const g = StyleSheet.create({
+  tab: { height: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 15, overflow: 'hidden' },
+  label: { fontFamily: Fonts.semiBold, fontSize: 16, color: '#FFFFFF' },
+  labelGlow: { shadowColor: '#FFFFFF', shadowOpacity: 0.55, shadowRadius: 7, shadowOffset: { width: 0, height: 0 } },
+  measure: { position: 'absolute', left: -1000, top: 0, opacity: 0, flexDirection: 'row', alignItems: 'flex-start' },
+  clip: { ...StyleSheet.absoluteFillObject, borderRadius: BAR_H / 2, overflow: 'hidden' },
+  glow: { position: 'absolute', left: 0, top: 0, width: GLOW_W, height: BAR_H },
+  lineGlow: { position: 'absolute', left: GLOW_W * 0.34, right: GLOW_W * 0.34, bottom: 0, height: 2, shadowColor: '#FFFFFF', shadowOpacity: 0.9, shadowRadius: 7, shadowOffset: { width: 0, height: 0 } },
+  line: { flex: 1, borderRadius: 1 },
 });
