@@ -69,8 +69,15 @@ async function sweep() {
     .limit(MAX_PER_RUN)
 
   if (error) throw new Error(`load expired FPs: ${error.message}`)
+
+  // Couple focus points: same 18h window. Before this they only published when
+  // yoda-score happened to run for another class, so a couple whose coach never
+  // answered could wait for days. A deadline exists only once the class has
+  // opened to the coach (release_class_to_coach), so no admin gate is needed.
+  const couplePublished = await publishExpiredCouple(now)
+
   if (!expired || expired.length === 0) {
-    return { published: 0, dropped: 0, gated: 0, total: 0 }
+    return { published: 0, dropped: 0, gated: 0, total: 0, couplePublished }
   }
 
   // Admin gate: only auto-publish FPs whose parent class_input has been
@@ -181,5 +188,33 @@ async function sweep() {
     gated: gated.length,
     autoResolved,
     total: expired.length,
+    couplePublished,
   }
+}
+
+async function publishExpiredCouple(now: string): Promise<number> {
+  const { data, error } = await supabase
+    .from('couple_focus_points')
+    .select('id')
+    .eq('status', 'pending_coach')
+    .eq('is_deleted', false)
+    .lte('coach_review_deadline', now)
+    .limit(MAX_PER_RUN)
+  if (error) {
+    console.error('[publish-expired-fps] load expired couple FPs failed:', error.message)
+    return 0
+  }
+  const ids = (data ?? []).map((r: { id: string }) => r.id)
+  if (ids.length === 0) return 0
+  const { error: upErr } = await supabase
+    .from('couple_focus_points')
+    .update({ status: 'active', coach_review_deadline: null })
+    .in('id', ids)
+    .eq('status', 'pending_coach')
+  if (upErr) {
+    console.error('[publish-expired-fps] couple publish failed:', upErr.message)
+    return 0
+  }
+  console.log(`[publish-expired-fps] published ${ids.length} expired couple FPs`)
+  return ids.length
 }
