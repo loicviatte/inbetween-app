@@ -1,0 +1,362 @@
+// The app assistant (artboards DX-AI-Student(-Sheet/-Chat), DX-AI-Coach(-Sheet/
+// -Chat)): a 60pt glass button bottom-right, beside the tab bar, opens a sheet
+// that rises to half height (the opening line), slides up to full height (the
+// suggestions), and becomes the chat. It knows the person: their focus points,
+// readiness and lessons (dancers), their students and what needs them (coaches).
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  View, Text, TextInput, ScrollView, TouchableOpacity, Modal, Animated, PanResponder,
+  StyleSheet, Image, Keyboard, Platform, Alert, ActivityIndicator, useWindowDimensions,
+} from 'react-native';
+import Svg, { Path, Rect } from 'react-native-svg';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as Haptics from 'expo-haptics';
+import * as Clipboard from 'expo-clipboard';
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
+import { DomeCard, Glass } from './index';
+import { Dome } from '../../theme/dome';
+import { Fonts } from '../../theme';
+import { callClaudeChat } from '../../services/ai/anthropic';
+import { loadStudentAssistant, loadCoachAssistant, splitRef } from '../../services/ai/assistantContext';
+import { transcribeAudio } from '../../services/ai/transcribe';
+import { trackDiagnostic } from '../../services/analytics';
+import { startTrainingSession } from '../../utils/algorithm';
+import { getActiveSession } from '../../storage/activeSession';
+
+const AI_MARK = require('../../../assets/ai-mark.png');
+const EXTEND = 48; // the sheet runs this far below the screen: no bottom corners
+
+// ─── The button ──────────────────────────────────────────────────────────
+export function AssistantButton({ onPress, style }) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.8}
+      accessibilityRole="button"
+      accessibilityLabel="Ask your AI coach assistant"
+      style={style}
+    >
+      <Glass radius={30} style={st.btn}>
+        <Image source={AI_MARK} style={st.btnImg} />
+      </Glass>
+    </TouchableOpacity>
+  );
+}
+
+// ─── Icons (from the artboards) ──────────────────────────────────────────
+const Ico = ({ children, size = 18, color = Dome.fg2 }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">{children}</Svg>
+);
+const CopyIcon = (p) => <Ico {...p}><Rect x="8" y="8" width="11.5" height="11.5" rx="2.5" /><Path d="M16 5.5A1.5 1.5 0 0 0 14.5 4h-8A2.5 2.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16" /></Ico>;
+const UpIcon = ({ on, ...p }) => <Ico {...p} color={on ? Dome.fg1 : Dome.fg2}><Path d="M7 11v9H4v-9zM7 11l4-7.5a2 2 0 0 1 2.8 2L13 9.5h5.5a2 2 0 0 1 2 2.4l-1.3 6.5a2 2 0 0 1-2 1.6H7" /></Ico>;
+const DownIcon = ({ on, ...p }) => <Ico {...p} color={on ? Dome.fg1 : Dome.fg2}><Path d="M17 13V4h3v9zM17 13l-4 7.5a2 2 0 0 1-2.8-2L11 14.5H5.5a2 2 0 0 1-2-2.4l1.3-6.5a2 2 0 0 1 2-1.6H17" /></Ico>;
+const DocIcon = () => <Ico size={14} color={Dome.link}><Path d="M6.5 3.5h8l4 4v11a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z" /><Path d="M14.5 3.5v4h4" /></Ico>;
+const PlusIcon = () => <Ico size={22} color="#FFFFFF"><Path d="M12 5v14M5 12h14" /></Ico>;
+const MicIcon = ({ color = Dome.link }) => <Ico size={20} color={color}><Rect x="9" y="3.5" width="6" height="11" rx="3" /><Path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5" /></Ico>;
+const SendIcon = () => <Ico size={20} color={Dome.onGold}><Path d="M12 19V5M6 11l6-6 6 6" /></Ico>;
+const StopIcon = () => <Svg width={14} height={14} viewBox="0 0 14 14"><Rect x="1" y="1" width="12" height="12" rx="3" fill={Dome.onGold} /></Svg>;
+
+// One assistant answer: its text, the source it used, copy · good · bad.
+function Answer({ msg, big, onSource, onCopy, onRate }) {
+  return (
+    <View style={{ gap: 12 }}>
+      <Text style={big ? st.aBig : st.a} selectable>{msg.content}</Text>
+      {msg.source ? (
+        <TouchableOpacity style={st.source} onPress={() => onSource(msg.source)} activeOpacity={0.75} accessibilityRole="link">
+          <DocIcon />
+          <Text style={st.sourceT} numberOfLines={1}>{msg.source.label}</Text>
+        </TouchableOpacity>
+      ) : null}
+      <View style={st.acts}>
+        <TouchableOpacity style={st.act} onPress={onCopy} accessibilityRole="button" accessibilityLabel="Copy"><CopyIcon /></TouchableOpacity>
+        <TouchableOpacity style={st.act} onPress={() => onRate('up')} accessibilityRole="button" accessibilityLabel="Good answer" accessibilityState={{ selected: msg.rate === 'up' }}><UpIcon on={msg.rate === 'up'} /></TouchableOpacity>
+        <TouchableOpacity style={st.act} onPress={() => onRate('down')} accessibilityRole="button" accessibilityLabel="Bad answer" accessibilityState={{ selected: msg.rate === 'down' }}><DownIcon on={msg.rate === 'down'} /></TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+// ─── The sheet ───────────────────────────────────────────────────────────
+export function AssistantSheet({ visible, role, onClose, navigation }) {
+  const { height: H } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const TOP_FULL = Math.max(insets.top, 47) + 15; // 62 on a 390×844
+  const TOP_HALF = Math.round(H * (430 / 844));
+
+  const y = useRef(new Animated.Value(H)).current;
+  const pos = useRef(H);
+  const start = useRef(H);
+  const [full, setFull] = useState(false);
+  const [ctx, setCtx] = useState(null);
+  const [msgs, setMsgs] = useState([]); // { role, content, source?, rate? }
+  const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [kb, setKb] = useState(0);
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const scrollRef = useRef(null);
+  const inputRef = useRef(null);
+
+  useEffect(() => { const id = y.addListener(({ value }) => { pos.current = value; }); return () => y.removeListener(id); }, [y]);
+
+  const snap = (to, cb) => {
+    setFull(to === TOP_FULL);
+    Animated.spring(y, { toValue: to, useNativeDriver: false, damping: 26, stiffness: 260, mass: 1 }).start(cb);
+  };
+  const close = () => {
+    Keyboard.dismiss();
+    Animated.timing(y, { toValue: H, duration: 220, useNativeDriver: false }).start(() => onClose?.());
+  };
+
+  // Open: rise to half height and load (once per open) what it knows.
+  useEffect(() => {
+    if (!visible) return;
+    y.setValue(H);
+    setFull(false);
+    snap(TOP_HALF);
+    let alive = true;
+    (async () => {
+      try {
+        const c = role === 'coach' ? await loadCoachAssistant() : await loadStudentAssistant();
+        if (!alive) return;
+        setCtx(c);
+        setMsgs((m) => (m.length ? m : [{ role: 'assistant', content: c.greeting, greeting: true }]));
+      } catch {
+        if (alive) setMsgs((m) => (m.length ? m : [{ role: 'assistant', content: 'Hi! Ask me anything about your dancing.', greeting: true }]));
+      }
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, role]);
+
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', (e) => setKb(e.endCoordinates.height));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKb(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+
+  // Drag the handle/header: up to full, down to half, further down closes.
+  const pan = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 4,
+    onPanResponderGrant: () => { y.stopAnimation(); start.current = pos.current; },
+    onPanResponderMove: (_, g) => { y.setValue(Math.max(TOP_FULL - 20, start.current + g.dy)); },
+    onPanResponderRelease: (_, g) => {
+      const at = Math.max(TOP_FULL - 20, start.current + g.dy);
+      if (Math.abs(g.dy) < 6 && Math.abs(g.vy) < 0.2) { // a tap on the handle toggles
+        snap(at <= TOP_FULL + 10 ? TOP_HALF : TOP_FULL);
+        return;
+      }
+      if (g.vy > 1.1 || at > TOP_HALF + 90) { close(); return; }
+      if (g.vy < -0.5 || at < (TOP_FULL + TOP_HALF) / 2) snap(TOP_FULL);
+      else { Keyboard.dismiss(); snap(TOP_HALF); }
+    },
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [TOP_FULL, TOP_HALF, H]);
+
+  const chatting = msgs.some((m) => m.role === 'user');
+  const chips = !ctx ? [] : chatting ? ctx.followChips : ctx.chips;
+
+  async function send(text) {
+    const q = (text ?? input).trim();
+    if (!q || sending) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setInput('');
+    if (!full) snap(TOP_FULL);
+    const next = [...msgs, { role: 'user', content: q }];
+    setMsgs(next);
+    setSending(true);
+    try {
+      // The opening line lives in the system prompt: the API wants a user turn first.
+      const history = next.filter((m) => !m.greeting && !m.error).slice(-16);
+      const reply = await callClaudeChat(ctx?.system || 'You are the InBetween app assistant for dancers and coaches.', history, 600);
+      const { text: answer, ref } = splitRef(reply);
+      setMsgs((m) => [...m, { role: 'assistant', content: answer || '…', source: ref && ctx?.refs?.[ref] ? ctx.refs[ref] : null }]);
+    } catch {
+      setMsgs((m) => [...m, { role: 'assistant', content: 'I could not answer just now. Check your connection and try again.', error: true }]);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function onChip(c) {
+    if (c.action === 'ask') { send(c.label); return; }
+    if (c.action === 'close') { close(); return; }
+    if (c.action === 'questions') { close(); navigation.navigate('ChildQuestions'); return; }
+    if (c.action === 'validate') { close(); navigation.navigate('ActionNeeded'); return; }
+    if (c.action === 'drill' && c.focusPointId) {
+      if (getActiveSession()) { close(); return; }
+      const sessionId = await startTrainingSession(c.focusPointId, null).catch(() => null);
+      close();
+      navigation.navigate('FocusSession', { focusPointId: c.focusPointId, sessionId, rank: 0, sessionCount: 0 });
+    }
+  }
+
+  function onSource(src) {
+    close();
+    if (src.kind === 'lesson') navigation.navigate('ClassDetail', { inputId: src.id });
+    else if (src.kind === 'student') navigation.navigate('StudentDetail', { studentId: src.id, studentName: src.name });
+  }
+
+  function rate(i, r) {
+    setMsgs((m) => m.map((x, j) => (j === i ? { ...x, rate: x.rate === r ? null : r } : x)));
+    Haptics.selectionAsync().catch(() => {});
+    trackDiagnostic(`assistant_feedback ${role} ${r}`);
+  }
+
+  async function toggleMic() {
+    if (transcribing) return;
+    if (!recording) {
+      try {
+        const { granted } = await AudioModule.requestRecordingPermissionsAsync();
+        if (!granted) { Alert.alert('Microphone permission denied', 'Go to Settings → InBetween → allow Microphone.'); return; }
+        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+        await recorder.prepareToRecordAsync();
+        recorder.record();
+        setRecording(true);
+      } catch (e) { Alert.alert('Recording error', e.message); }
+      return;
+    }
+    setRecording(false);
+    setTranscribing(true);
+    try {
+      await recorder.stop();
+      const text = recorder.uri ? await transcribeAudio(recorder.uri) : '';
+      if (text) setInput((p) => (p ? `${p} ` : '') + text);
+    } catch {
+      Alert.alert('Transcription failed', 'Please try again.');
+    } finally {
+      try { await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }); } catch {}
+      setTranscribing(false);
+    }
+  }
+
+  const veil = y.interpolate({ inputRange: [TOP_FULL, TOP_HALF, H], outputRange: [0.72, 0.5, 0], extrapolate: 'clamp' });
+  const hasText = !!input.trim();
+
+  return (
+    <Modal visible={visible} transparent animationType="none" statusBarTranslucent onRequestClose={close}>
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#030509', opacity: veil }]}>
+        <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={close} accessibilityLabel="Close the assistant" />
+      </Animated.View>
+
+      <Animated.View style={[st.sheetWrap, { top: y, bottom: -EXTEND }]} accessibilityViewIsModal>
+        <DomeCard radius={34} style={st.sheet} contentStyle={{ flex: 1, paddingBottom: EXTEND }}>
+          <View {...pan.panHandlers}>
+            <View style={st.handleRow} accessibilityRole="adjustable" accessibilityLabel={full ? 'Slide down to shrink the assistant' : 'Slide up to open the assistant full screen'}>
+              <View style={st.handle} />
+            </View>
+            <View style={st.head}>
+              <Image source={AI_MARK} style={st.headImg} />
+              <Text style={st.headT}>Assistant</Text>
+            </View>
+          </View>
+
+          <ScrollView
+            ref={scrollRef}
+            style={{ flex: 1 }}
+            contentContainerStyle={st.list}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            onContentSizeChange={() => chatting && scrollRef.current?.scrollToEnd({ animated: true })}
+          >
+            {!msgs.length ? <ActivityIndicator color={Dome.gold} style={{ alignSelf: 'flex-start', marginTop: 4 }} /> : null}
+            {msgs.map((m, i) => (m.role === 'user' ? (
+              <View key={i} style={st.qWrap}><Text style={st.q} selectable>{m.content}</Text></View>
+            ) : (
+              <Answer
+                key={i}
+                msg={m}
+                big={!chatting}
+                onSource={onSource}
+                onCopy={() => { Clipboard.setStringAsync(m.content).catch(() => {}); Haptics.selectionAsync().catch(() => {}); }}
+                onRate={(r) => rate(i, r)}
+              />
+            )))}
+            {sending ? <Text style={st.typing}>Thinking…</Text> : null}
+          </ScrollView>
+
+          {full && chips.length ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={st.chips} keyboardShouldPersistTaps="handled">
+              {chips.map((c) => (
+                <TouchableOpacity key={c.label} style={st.chip} onPress={() => onChip(c)} activeOpacity={0.8} accessibilityRole="button">
+                  <Text style={st.chipT}>{c.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          ) : null}
+
+          <View style={[st.composer, { paddingBottom: kb ? kb + 12 : 34 }]}>
+            <TouchableOpacity
+              onPress={() => Alert.alert('Coming soon', 'Sending a photo, a video or a file to the assistant is coming soon.')}
+              accessibilityRole="button"
+              accessibilityLabel="Add a photo, video or file"
+            >
+              <Glass radius={28} shadow={false} style={st.plus}><PlusIcon /></Glass>
+            </TouchableOpacity>
+            <View style={st.field}>
+              <TextInput
+                ref={inputRef}
+                style={st.input}
+                value={input}
+                onChangeText={setInput}
+                placeholder={transcribing ? 'Listening back…' : recording ? 'Recording… tap to stop' : (ctx?.placeholder || (role === 'coach' ? 'Ask about your students' : 'Ask about your training'))}
+                placeholderTextColor="#858890"
+                selectionColor={Dome.gold}
+                onFocus={() => { if (!full) snap(TOP_FULL); }}
+                returnKeyType="send"
+                onSubmitEditing={() => send()}
+                blurOnSubmit={false}
+                multiline={false}
+              />
+              {hasText ? (
+                <TouchableOpacity onPress={() => send()} disabled={sending} accessibilityRole="button" accessibilityLabel="Send" style={st.mic}>
+                  <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={[st.round, sending && { opacity: 0.4 }]}><SendIcon /></LinearGradient>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity onPress={toggleMic} accessibilityRole="button" accessibilityLabel={recording ? 'Stop recording' : 'Speak'} style={st.mic}>
+                  {transcribing ? <ActivityIndicator color={Dome.link} />
+                    : recording ? <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={st.round}><StopIcon /></LinearGradient>
+                    : <MicIcon />}
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
+        </DomeCard>
+      </Animated.View>
+    </Modal>
+  );
+}
+
+const st = StyleSheet.create({
+  btn: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', shadowOpacity: 0.55, shadowRadius: 17, shadowOffset: { width: 0, height: 14 } },
+  btnImg: { width: 44, height: 44 },
+  sheetWrap: { position: 'absolute', left: 0, right: 0 },
+  sheet: { flex: 1, shadowColor: '#000', shadowOpacity: 0.6, shadowRadius: 30, shadowOffset: { width: 0, height: -24 } },
+  handleRow: { height: 28, alignItems: 'center', justifyContent: 'center' },
+  handle: { width: 44, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.34)' },
+  head: { height: 44, paddingTop: 2, paddingLeft: 20, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  headImg: { width: 30, height: 30 },
+  headT: { fontFamily: Fonts.medium, fontSize: 17, color: Dome.fg1 },
+  list: { paddingTop: 22, paddingHorizontal: 22, paddingBottom: 14, gap: 18 },
+  aBig: { fontFamily: Fonts.regular, fontSize: 19, lineHeight: 28, color: Dome.fg1 },
+  a: { fontFamily: Fonts.regular, fontSize: 17, lineHeight: 25, color: Dome.fg1 },
+  qWrap: { alignSelf: 'flex-end', maxWidth: '78%', paddingVertical: 12, paddingHorizontal: 16, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderBottomLeftRadius: 22, borderBottomRightRadius: 6, backgroundColor: '#FFFFFF' },
+  q: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 22, color: '#000000' },
+  source: { alignSelf: 'flex-start', height: 32, paddingLeft: 10, paddingRight: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', flexDirection: 'row', alignItems: 'center', gap: 7, maxWidth: '100%' },
+  sourceT: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.link },
+  acts: { flexDirection: 'row', gap: 4, marginLeft: -10 },
+  act: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  typing: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  chips: { paddingHorizontal: 16, gap: 8 },
+  chip: { height: 46, paddingHorizontal: 18, borderRadius: 23, backgroundColor: '#FFFFFF', justifyContent: 'center' },
+  chipT: { fontFamily: Fonts.medium, fontSize: 15, color: '#000000' },
+  composer: { paddingTop: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  plus: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center' },
+  field: { flex: 1, height: 56, borderRadius: 28, paddingLeft: 20, paddingRight: 6, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(0,0,0,0.34)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' },
+  input: { flex: 1, height: 54, fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg1, padding: 0 },
+  mic: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  round: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+});

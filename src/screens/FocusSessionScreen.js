@@ -55,7 +55,6 @@ import { PlayIcon } from '../components/dome/icons';
 const MIN_SESSION_SECONDS = 180; // 3 minutes
 import { getFocusPointById, getClassInputsForFocus, getTrainingSessionsThisWeek, getTeacherContextForAI, askCoach } from '../storage/storage';
 import { callClaudeChat } from '../services/ai/anthropic';
-import { supabase } from '../services/supabase/client';
 import { completeTrainingSession, getSessionLabel } from '../utils/algorithm';
 import { acquireCoupleLock, heartbeatCoupleLock, releaseCoupleLock, completeCoupleTrainingSession, getCoupleFocusPointById, getCoupleLock } from '../storage/coupleStorage';
 import {
@@ -71,28 +70,7 @@ import {
   endFocusPoint as laEndFocusPoint,
 } from 'live-activities';
 
-// Whisper transcription via the server-side proxy at
-// supabase/functions/whisper-transcribe. The OpenAI key never ships in the
-// mobile bundle and every call gets logged into ai_call_logs for cost
-// tracking on the admin dashboard.
-async function transcribeAudio(uri) {
-  const { data: { session } } = await supabase.auth.getSession();
-  if (!session?.access_token) throw new Error('NO_AUTH_SESSION');
-  const formData = new FormData();
-  formData.append('file', { uri, type: 'audio/m4a', name: 'recording.m4a' });
-  const url = `${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/whisper-transcribe`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${session.access_token}` },
-    body: formData,
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`Whisper ${res.status}: ${body}`);
-  }
-  const data = await res.json();
-  return data.text || '';
-}
+import { transcribeAudio } from '../services/ai/transcribe';
 
 const DURATIONS = [5, 10, 15, 20, 25, 30, 45, 60, 90];
 
@@ -2237,7 +2215,7 @@ I don't have that in your data, but you can send the question to your coach if y
                 .slice(1)
                 .filter((l) => l.length <= 40); // long extra lines aren't chip material
               return (
-                <View style={styles.drillCard}>
+                <View style={[styles.drillCard, { flexShrink: 1, overflow: 'hidden' }]}>
                   <LinearGradient
                     colors={['rgba(255,255,255,0.75)', 'rgba(255,255,255,0.06)']}
                     style={styles.drillRail}
@@ -2266,7 +2244,9 @@ I don't have that in your data, but you can send the question to your coach if y
                 <Text style={styles.doneTitle}>Session complete!</Text>
               </View>
             ) : !sessionActive ? (
-              <View style={{ marginTop: !focusPoint?.drill ? 22 : contextExpanded ? 16 : 34 }}>
+              // Always sits at the bottom, right above Start session, however
+              // long the focus point and drill above it are.
+              <View style={{ marginTop: 'auto', paddingTop: 16, paddingBottom: 6, flexShrink: 0 }}>
                 <DurationPicker value={duration} onChange={(d) => { setDuration(d); setTimeLeft(d * 60); }} />
               </View>
             ) : null}

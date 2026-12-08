@@ -1,0 +1,242 @@
+// What the app assistant (DX-AI-Student / DX-AI-Coach) knows about the person
+// using it: loaded when the sheet opens, turned into the system prompt, the
+// opening line and the suggestion chips. Every call still goes through the
+// ai-chat proxy (callClaudeChat), so no key ships in the app.
+import { supabase } from '../supabase/client';
+import {
+  getTeacherContextForAI,
+  getLessonReadiness,
+  getTrainingSessionsThisWeek,
+  getFocusPoints,
+  getMyCoach,
+} from '../../storage/storage';
+import { getMyStudents, getPendingQuestions } from '../../storage/coachStorage';
+import { longDate } from '../../utils/dates';
+
+const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const word = (n) => WORDS[n] ?? String(n);
+const first = (name) => (name || '').trim().split(/\s+/)[0] || '';
+const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+const clip = (s, n) => (s && s.length > n ? `${s.slice(0, n)}…` : s || '');
+
+// The tag the model may end an answer with, to point at what it used
+// ([[L2]] a lesson, [[S3]] a student). Shown as the source chip.
+const REF_RULE =
+  'When your answer relies on one specific lesson or student listed above, end it with its tag ' +
+  'on its own, exactly like [[L2]] or [[S3]], once, and never mention the tag otherwise.';
+
+const VOICE =
+  'Answer in the language the user writes in. Keep answers short: two to four sentences, plain text, ' +
+  'no lists, no markdown, no emojis. Be warm and concrete. Never invent facts that are not in the context; ' +
+  'if you do not know, say so simply. When a request is vague ("what did my coach say", "who should I check in with"), ' +
+  'answer it straight away from the most recent and most relevant facts instead of asking which one.';
+
+// ─── Student ──────────────────────────────────────────────────────────────
+
+// What the dancer's own session can read directly: their name, focus points,
+// coach and latest lessons. Fills in when get-teacher-context has nothing.
+async function loadStudentDirect(userId) {
+  if (!userId) return {};
+  const [{ data: me }, focusPoints, coach, { data: lessons }] = await Promise.all([
+    supabase.from('users').select('name').eq('id', userId).maybeSingle(),
+    getFocusPoints().catch(() => []),
+    getMyCoach().catch(() => null),
+    supabase
+      .from('class_inputs')
+      .select('id, created_at, title, class_summary, raw_ai_json, transcript, dance, teacher_name, lesson_type')
+      .or(`user_id.eq.${userId},student_id.eq.${userId},student_ids.cs.{${userId}}`)
+      .not('is_deleted', 'is', true)
+      .order('created_at', { ascending: false })
+      .limit(6),
+  ]);
+  return {
+    studentName: me?.name || '',
+    coachName: coach?.name || null,
+    focusPoints: focusPoints || [],
+    studentClassInputs: lessons || [],
+  };
+}
+
+export async function loadStudentAssistant() {
+  const me = await supabase.auth.getUser().then(({ data }) => data?.user || null).catch(() => null);
+  const [server, direct, readiness, sessionsThisWeek] = await Promise.all([
+    getTeacherContextForAI().catch(() => null),
+    loadStudentDirect(me?.id).catch(() => ({})),
+    getLessonReadiness().catch(() => null),
+    getTrainingSessionsThisWeek().catch(() => 0),
+  ]);
+  const pick = (k) => (Array.isArray(server?.[k]) ? (server[k].length ? server[k] : direct[k]) : (server?.[k] || direct[k]));
+  const ctx = {
+    studentName: pick('studentName'),
+    coachName: pick('coachName'),
+    focusPoints: pick('focusPoints') || [],
+    studentClassInputs: pick('studentClassInputs') || [],
+    coachKnowledge: server?.coachKnowledge || [],
+  };
+
+  const name = ctx?.studentName || '';
+  const firstName = first(name);
+  const coachFirst = first(ctx?.coachName) || 'your coach';
+  const focuses = readiness?.focuses || [];
+  const left = focuses.filter((f) => (f.done || 0) < (f.target || 0));
+  const next = left[0] || null;
+
+  // Lessons, newest first, tagged L1… for the source chip.
+  const lessons = [...(ctx?.studentClassInputs || [])]
+    .filter((c) => c?.id)
+    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+    .slice(0, 6)
+    .map((c, i) => ({ ref: `L${i + 1}`, id: c.id, date: c.created_at, raw: c }));
+
+  const fpLines = (ctx?.focusPoints || []).map((fp) => {
+    const r = focuses.find((f) => f.focusPointId === fp.id);
+    const bits = [`• ${fp.name}${fp.subtitle ? `: ${fp.subtitle}` : ''}`];
+    if (r) bits.push(`(trained ${r.done} of ${r.target} times since the last lesson)`);
+    if (fp.context) bits.push(`\n  From the lesson: ${clip(fp.context, 300)}`);
+    if (fp.coach_note) bits.push(`\n  Coach note: ${fp.coach_note}`);
+    if (fp.drill) bits.push(`\n  Drill: ${fp.drill}`);
+    return bits.join(' ');
+  }).join('\n') || 'No focus points yet.';
+
+  const lessonLines = lessons.map(({ ref, raw }) => {
+    const out = [`[${ref}] ${raw.lesson_type || 'private'} lesson, ${longDate(raw.created_at)}${raw.dance ? `, ${raw.dance}` : ''}${raw.teacher_name ? `, with ${raw.teacher_name}` : ''}`];
+    if (raw.class_summary) out.push(`Summary: ${clip(raw.class_summary, 600)}`);
+    try {
+      const parsed = typeof raw.raw_ai_json === 'string' ? JSON.parse(raw.raw_ai_json) : raw.raw_ai_json;
+      const fps = parsed?.students?.[0]?.focus_points ?? [];
+      fps.forEach((fp) => out.push(`Correction: ${fp.title}: ${fp.subtitle || ''}${fp.context ? ` (${clip(fp.context, 200)})` : ''}`));
+    } catch {}
+    if (raw.transcript) out.push(`Transcript extract: ${clip(raw.transcript, 900)}`);
+    return out.join('\n');
+  }).join('\n\n') || 'No lessons recorded yet.';
+
+  const knowledge = (ctx?.coachKnowledge || []).slice(0, 30).map((k) => `• ${k.content}`).join('\n');
+
+  const greeting = !next
+    ? `Hey ${firstName || 'there'}, ${focuses.length ? 'you trained every focus point since your last lesson. Nice work.' : 'no focus points yet. Ask me anything about your training.'} What would you like to look at?`
+    : left.length === 1
+      ? `Hey ${firstName || 'there'}, one focus point left before your next lesson: ${next.name}. Five minutes would do it. How are you feeling about it tonight?`
+      : `Hey ${firstName || 'there'}, ${word(left.length)} focus points left before your next lesson, starting with ${next.name}. Five minutes would do it. How are you feeling about it tonight?`;
+
+  const system = `You are the InBetween assistant inside the InBetween app, helping ${name || 'a dancer'} between their dance lessons${ctx?.coachName ? ` with their coach ${ctx.coachName}` : ''}. Speak as the app's assistant, never as the coach.
+InBetween turns each lesson into a few focus points (corrections from the coach). The dancer trains them in short timed focus sessions; readiness is how much of their plan they trained since their last lesson.
+
+TODAY: ${longDate(new Date().toISOString())}
+READINESS: ${readiness ? `${readiness.percent}% ready, ${left.length} focus point${left.length === 1 ? '' : 's'} left before the next lesson` : 'unknown'}
+SESSIONS IN THE LAST 7 DAYS: ${sessionsThisWeek}
+
+FOCUS POINTS
+${fpLines}
+
+LESSONS (newest first)
+${lessonLines}
+${knowledge ? `\nHOW ${coachFirst.toUpperCase()} TEACHES\n${knowledge}\n` : ''}
+You opened the conversation with: "${greeting}"
+
+${VOICE}
+${REF_RULE}`;
+
+  const chips = [];
+  if (next) chips.push({ label: 'Start the 5-minute drill', action: 'drill', focusPointId: next.focusPointId });
+  if (lessons.length) chips.push({ label: `Remind me what ${coachFirst} said`, action: 'ask' });
+  chips.push({ label: 'Not tonight', action: 'close' });
+  const followChips = [];
+  if (next) followChips.push({ label: 'Start the 5-minute drill', action: 'drill', focusPointId: next.focusPointId });
+  if (ctx?.coachName) followChips.push({ label: `Ask ${coachFirst} a question`, action: 'questions' });
+
+  return {
+    role: 'student',
+    greeting,
+    system,
+    placeholder: 'Ask about your training',
+    chips,
+    followChips,
+    refs: Object.fromEntries(lessons.map((l) => [l.ref, { kind: 'lesson', id: l.id, label: `From your lesson · ${shortDay(l.date)}` }])),
+    userId: me?.id || null,
+  };
+}
+
+// ─── Coach ────────────────────────────────────────────────────────────────
+
+export async function loadCoachAssistant() {
+  const { data: auth } = await supabase.auth.getUser();
+  const coachId = auth?.user?.id || null;
+  const [students, questions, meRow] = await Promise.all([
+    getMyStudents().catch(() => []),
+    getPendingQuestions().catch(() => []),
+    coachId
+      ? supabase.from('users').select('name, dance_style').eq('id', coachId).maybeSingle().then((r) => r.data).catch(() => null)
+      : null,
+  ]);
+
+  const firstName = first(meRow?.name);
+  const list = (students || []).map((s, i) => ({ ...s, ref: `S${i + 1}` }));
+  const toValidate = list.filter((s) => s.pendingFocusCount > 0);
+  const fpCount = toValidate.reduce((n, s) => n + s.pendingFocusCount, 0);
+  const qCount = (questions || []).length;
+  const total = fpCount + qCount;
+
+  const days = (iso) => (iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400000) : null);
+  const studentLines = list.map((s) => {
+    const practice = s.lastActiveDate ? `last practised ${days(s.lastActiveDate)} days ago` : 'never practised yet';
+    const lesson = s.lastClassDate ? `last lesson ${days(s.lastClassDate)} days ago` : 'no lesson yet';
+    const bits = [`[${s.ref}] ${s.name}`, practice, lesson, `${s.activeFocuses} active focus points`, `overall ${s.global}/100`];
+    if (s.pendingFocusCount) bits.push(`${s.pendingFocusCount} focus point${s.pendingFocusCount > 1 ? 's' : ''} waiting for validation`);
+    if (s.pendingQuestions) bits.push(`${s.pendingQuestions} question${s.pendingQuestions > 1 ? 's' : ''} waiting`);
+    return bits.join(', ');
+  }).join('\n') || 'No students yet.';
+  const questionLines = (questions || []).map((q) => `• ${q.studentName}: "${clip(q.message, 240)}"`).join('\n');
+
+  const parts = [];
+  if (fpCount) parts.push(`${word(fpCount)} focus point${fpCount > 1 ? 's' : ''} to validate${toValidate.length === 1 ? ` for ${first(toValidate[0].name)}` : ''}`);
+  if (qCount) parts.push(`${word(qCount)} question${qCount > 1 ? 's' : ''}`);
+  const greeting = total
+    ? `Hey ${firstName || 'there'}, ${word(total)} thing${total > 1 ? 's' : ''} need${total > 1 ? '' : 's'} you today: ${parts.join(' and ')}. Where do you want to start?`
+    : `Hey ${firstName || 'there'}, nothing needs you right now. Ask me anything about your students.`;
+
+  const system = `You are the InBetween assistant inside the InBetween app, helping ${meRow?.name || 'a dance coach'}${meRow?.dance_style ? ` (${meRow.dance_style} coach)` : ''} follow their students between lessons.
+InBetween turns each lesson into a few focus points per student. Students train them in short timed sessions at home; the coach validates new focus points and answers students' questions.
+
+TODAY: ${longDate(new Date().toISOString())}
+
+STUDENTS
+${studentLines}
+${questionLines ? `\nQUESTIONS WAITING FOR AN ANSWER\n${questionLines}\n` : ''}
+You opened the conversation with: "${greeting}"
+
+${VOICE}
+${REF_RULE}`;
+
+  const chips = [];
+  if (toValidate.length) chips.push({ label: toValidate.length === 1 ? `Validate ${first(toValidate[0].name)}’s focus point${fpCount > 1 ? 's' : ''}` : 'Validate focus points', action: 'validate' });
+  if (list.length) chips.push({ label: 'Who should I check in with?', action: 'ask' });
+  chips.push({ label: 'Later', action: 'close' });
+  const followChips = [];
+  if (toValidate.length || qCount) followChips.push({ label: toValidate.length ? chips[0].label : 'Answer the questions', action: 'validate' });
+
+  return {
+    role: 'coach',
+    greeting,
+    system,
+    placeholder: 'Ask about your students',
+    chips,
+    followChips,
+    refs: Object.fromEntries(list.map((s) => [s.ref, { kind: 'student', id: s.id, name: s.name, label: `${s.name}` }])),
+    userId: coachId,
+  };
+}
+
+// "Tue 17 Nov"
+function shortDay(iso) {
+  const d = new Date(iso);
+  const W = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${W[d.getDay()]} ${d.getDate()} ${M[d.getMonth()]}`;
+}
+
+// Pull the trailing [[L2]] / [[S3]] tag out of an answer.
+export function splitRef(text) {
+  const m = /\[\[\s*([LS]\d+)\s*\]\]/.exec(text || '');
+  const clean = (text || '').replace(/\[\[\s*[LS]\d+\s*\]\]/g, '').trim();
+  return { text: cap(clean), ref: m ? m[1] : null };
+}

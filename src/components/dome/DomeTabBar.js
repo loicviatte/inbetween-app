@@ -2,13 +2,14 @@
 // holding the tabs as icons, the open tab a white lozenge. Students: Stats ·
 // Train · Lessons; coaches: Students · Home · Lessons (icons picked by route
 // name). Screens leave useDomeTabBarSpace() free at their foot.
-import React from 'react';
+import React, { useState } from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import Svg, { Rect, Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Glass } from './index';
 import { Dome } from '../../theme/dome';
+import { AssistantButton, AssistantSheet } from './AssistantSheet';
 
 const BAR_H = 60;
 
@@ -91,6 +92,8 @@ const LABELS = {
 export default function DomeTabBar({ state, navigation }) {
   const insets = useSafeAreaInsets();
   const routes = state?.routes ?? [];
+  const [asking, setAsking] = useState(false);
+  const role = routes.some((r) => r.name === 'STUDENTS' || r.name === 'DASHBOARD') ? 'coach' : 'student';
   return (
     <View pointerEvents="box-none" style={[s.wrap, { bottom: bottomOf(insets) }]}>
       <Glass radius={BAR_H / 2} style={s.bar} accessibilityRole="tablist">
@@ -118,6 +121,10 @@ export default function DomeTabBar({ state, navigation }) {
           );
         })}
       </Glass>
+      <View style={{ flex: 1 }} pointerEvents="none" />
+      {/* The assistant (DX-AI-*): same height and baseline as the bar. */}
+      <AssistantButton onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); setAsking(true); }} />
+      <AssistantSheet visible={asking} role={role} navigation={navigation} onClose={() => setAsking(false)} />
     </View>
   );
 }
