@@ -24,6 +24,7 @@ export default function AuthNavigator() {
     <StatusBar style="light" />
     <AuthStack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#05070b' } }}>
       <AuthStack.Screen name="Onboarding" component={OnboardingEntry} />
+      {__DEV__ ? <AuthStack.Screen name="DevDoneFlow" getComponent={() => require('../dev/DevDoneFlow').default} /> : null}
       <AuthStack.Screen
         name="Login"
         getComponent={() => require('../screens/LoginScreen').default}

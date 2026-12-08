@@ -8,8 +8,6 @@ import {
   Animated,
   Modal,
   Pressable,
-  TextInput,
-  Keyboard,
   KeyboardAvoidingView,
   Platform,
   useWindowDimensions,
@@ -23,20 +21,16 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 import Ionicons from '@expo/vector-icons/Ionicons';
-import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, {
   Defs,
-  RadialGradient,
   LinearGradient as SvgLinearGradient,
   Stop,
   Circle as SvgCircle,
   Path as SvgPath,
   Rect as SvgRect,
   Line as SvgLine,
-  Text as SvgText,
 } from 'react-native-svg';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { Fonts } from '../theme';
 import { Dome, DomeType, DomeText } from '../theme/dome';
@@ -46,9 +40,11 @@ import { PlayIcon } from '../components/dome/icons';
 // Sessions shorter than this don't count as a real practice — the prompt
 // asks the user to keep training or cancel outright.
 const MIN_SESSION_SECONDS = 180; // 3 minutes
-import { getFocusPointById, getClassInputsForFocus } from '../storage/storage';
-import { completeTrainingSession, getSessionLabel } from '../utils/algorithm';
-import { acquireCoupleLock, heartbeatCoupleLock, releaseCoupleLock, completeCoupleTrainingSession, getCoupleFocusPointById, getCoupleLock } from '../storage/coupleStorage';
+import { getFocusPointById, getClassInputsForFocus, getLessonReadiness, getMyCoach } from '../storage/storage';
+import { completeTrainingSession, getSessionLabel, startTrainingSession } from '../utils/algorithm';
+import SessionDoneFlow from '../components/SessionDoneFlow';
+import { categoryFromDances } from '../utils/danceCategory';
+import { acquireCoupleLock, heartbeatCoupleLock, releaseCoupleLock, completeCoupleTrainingSession, getCoupleFocusPointById, getCoupleLock, getCoupleReadiness } from '../storage/coupleStorage';
 import {
   setActiveSession,
   getActiveSession,
@@ -65,14 +61,6 @@ import {
 import { AssistantSheet } from '../components/dome/AssistantSheet';
 
 const DURATIONS = [5, 10, 15, 20, 25, 30, 45, 60, 90];
-
-const FEELINGS = [
-  { emoji: '😤', label: 'Hard' },
-  { emoji: '😰', label: 'Struggled' },
-  { emoji: '😐', label: 'Okay' },
-  { emoji: '🙂', label: 'Good' },
-  { emoji: '🔥', label: 'Great' },
-];
 
 function formatTime(seconds) {
   const m = Math.floor(seconds / 60).toString().padStart(2, '0');
@@ -489,518 +477,6 @@ function DomeDialog({ visible, onRequestClose, onBackdropPress, children }) {
   );
 }
 
-// ─── Session Feeling Modal ────────────────────────────────────────────────────
-
-// ─── Cinematic backdrop (dark night sky with gold beam from below) ──────
-// Recreates the "spotlight on stage" feel: a large radial gold glow rising
-// from the bottom of the screen, a hint of gold from the top, a faint
-// horizon line, plus a wide light beam fanning up from the floor.
-const STAR_PATH = 'M 0 -14 L 3.5 -3.5 L 14 0 L 3.5 3.5 L 0 14 L -3.5 3.5 L -14 0 L -3.5 -3.5 Z';
-
-function CineBackdrop({ pulse }) {
-  const beamOpacity    = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] });
-  const horizonOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.4, 0.85] });
-  const haloOpacity    = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] });
-  return (
-    <View style={fm.cineCanvas} pointerEvents="none">
-      {/* Big halo behind the number — full-bleed so the gradient never
-          looks bounded. cy=22% sits roughly behind the number's centre. */}
-      <Animated.View style={[StyleSheet.absoluteFillObject, { opacity: haloOpacity }]}>
-        <Svg width="100%" height="100%" preserveAspectRatio="none">
-          <Defs>
-            <RadialGradient id="cineNumberHalo" cx="50%" cy="22%" r="55%" fx="50%" fy="22%">
-              <Stop offset="0%"   stopColor="#FFD978" stopOpacity="0.50" />
-              <Stop offset="25%"  stopColor="#E8B530" stopOpacity="0.32" />
-              <Stop offset="55%"  stopColor="#E8B530" stopOpacity="0.10" />
-              <Stop offset="100%" stopColor="#E8B530" stopOpacity="0" />
-            </RadialGradient>
-          </Defs>
-          <SvgCircle cx="50%" cy="22%" r="80%" fill="url(#cineNumberHalo)" />
-        </Svg>
-      </Animated.View>
-      {/* Bottom rising gold glow */}
-      <Animated.View style={[fm.cineGlowBottom, { opacity: beamOpacity }]}>
-        <Svg width="100%" height="100%" preserveAspectRatio="none">
-          <Defs>
-            <RadialGradient id="cineBottom" cx="50%" cy="110%" r="70%" fx="50%" fy="110%">
-              <Stop offset="0%"   stopColor="#E8B530" stopOpacity="0.55" />
-              <Stop offset="30%"  stopColor="#E8B530" stopOpacity="0.18" />
-              <Stop offset="65%"  stopColor="#000000" stopOpacity="0" />
-            </RadialGradient>
-          </Defs>
-          <SvgCircle cx="50%" cy="100%" r="100%" fill="url(#cineBottom)" />
-        </Svg>
-      </Animated.View>
-      {/* Horizon line */}
-      <Animated.View style={[fm.cineHorizon, { opacity: horizonOpacity }]}>
-        <LinearGradient
-          colors={['transparent', 'rgba(232,181,48,0.45)', 'transparent']}
-          locations={[0, 0.5, 1]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          style={StyleSheet.absoluteFillObject}
-        />
-      </Animated.View>
-      {/* Wide light beam fanning up from floor */}
-      <Animated.View style={[fm.cineBeam, { opacity: beamOpacity }]}>
-        <Svg width="100%" height="100%" preserveAspectRatio="none">
-          <Defs>
-            <RadialGradient id="cineBeam" cx="50%" cy="100%" r="50%" fx="50%" fy="100%">
-              <Stop offset="0%"   stopColor="#E8B530" stopOpacity="0.18" />
-              <Stop offset="70%"  stopColor="#E8B530" stopOpacity="0" />
-            </RadialGradient>
-          </Defs>
-          <SvgCircle cx="50%" cy="100%" r="100%" fill="url(#cineBeam)" />
-        </Svg>
-      </Animated.View>
-    </View>
-  );
-}
-
-// Huge number rendered as SVG text so we can fill it with a proper
-// top-to-bottom linear gradient (RN's <Text> can't do this natively). The
-// glow lives in the cinematic backdrop layer instead — keeping it here
-// would crop into a square the size of the SVG's viewbox.
-//
-// `variant` toggles between a cool white gradient (the previous number,
-// before the reveal) and the warm gold gradient (the new number that lands
-// after the roll). The colour shift drives the "before / after" beat of
-// the celebration without any extra animation work.
-const GRADIENT_STOPS = {
-  white: [
-    { offset: '0%',   color: '#FFFFFF' },
-    { offset: '35%',  color: '#F2F2F2' },
-    { offset: '70%',  color: '#CFCFCF' },
-    { offset: '100%', color: '#8A8A8A' },
-  ],
-  gold: [
-    { offset: '0%',   color: '#FFE9B0' },
-    { offset: '35%',  color: '#F6D27A' },
-    { offset: '70%',  color: '#E8B530' },
-    { offset: '100%', color: '#B5851A' },
-  ],
-};
-
-function GoldNumber({ value, gradientId, variant = 'gold' }) {
-  const stops = GRADIENT_STOPS[variant] || GRADIENT_STOPS.gold;
-  return (
-    <View style={fm.goldNumberWrap}>
-      <Svg width="100%" height={150}>
-        <Defs>
-          <SvgLinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-            {stops.map((s) => (
-              <Stop key={s.offset} offset={s.offset} stopColor={s.color} />
-            ))}
-          </SvgLinearGradient>
-        </Defs>
-        <SvgText
-          x="50%"
-          y="128"
-          fontSize="112"
-          fontFamily={DomeType.numeric}
-          letterSpacing="-4"
-          fill={`url(#${gradientId})`}
-          textAnchor="middle"
-        >
-          {value}
-        </SvgText>
-      </Svg>
-    </View>
-  );
-}
-
-// ─── Sparkle burst (SVG stars exploding outward) ─────────────────────────
-// Replaces the ✨ emoji with 6 four-pointed stars that orbit out from the
-// number once the increment lands. `progress` is an Animated.Value 0→1
-// driving every particle's translate / scale / opacity.
-const SPARKLE_PARTICLES = [
-  { angle: -1.55, distance: 110, delay: 0,    size: 26, color: '#FFE3A0' },
-  { angle: -0.45, distance: 140, delay: 0.06, size: 20, color: '#FFCD75' },
-  { angle:  0.55, distance: 120, delay: 0.12, size: 22, color: '#FFFFFF' },
-  { angle:  1.65, distance: 100, delay: 0.04, size: 18, color: '#FFCD75' },
-  { angle:  2.75, distance: 130, delay: 0.10, size: 24, color: '#FFE3A0' },
-  { angle: -2.55, distance: 115, delay: 0.02, size: 16, color: '#FFFFFF' },
-];
-
-function SparkleStar({ progress, angle, distance, delay, size, color }) {
-  const dx = Math.cos(angle) * distance;
-  const dy = Math.sin(angle) * distance;
-  const t = Math.min(0.95, delay + 0.35);
-  const tx = progress.interpolate({ inputRange: [delay, t, 1], outputRange: [0, dx, dx * 1.08], extrapolate: 'clamp' });
-  const ty = progress.interpolate({ inputRange: [delay, t, 1], outputRange: [0, dy, dy * 1.08], extrapolate: 'clamp' });
-  const scale = progress.interpolate({
-    inputRange: [delay, delay + 0.15, t, 0.9, 1],
-    outputRange: [0, 1.4, 1, 1, 0],
-    extrapolate: 'clamp',
-  });
-  const opacity = progress.interpolate({
-    inputRange: [delay, delay + 0.1, 0.85, 1],
-    outputRange: [0, 1, 1, 0],
-    extrapolate: 'clamp',
-  });
-  const rot = progress.interpolate({
-    inputRange: [delay, 1],
-    outputRange: ['-25deg', '40deg'],
-    extrapolate: 'clamp',
-  });
-  return (
-    <Animated.View
-      pointerEvents="none"
-      style={[
-        fm.countSparkleParticle,
-        { transform: [{ translateX: tx }, { translateY: ty }, { scale }, { rotate: rot }], opacity },
-      ]}
-    >
-      <Svg width={size} height={size} viewBox="-14 -14 28 28">
-        <SvgPath d={STAR_PATH} fill={color} />
-      </Svg>
-    </Animated.View>
-  );
-}
-
-// Drum-roll session count reveal. The badge enters with a punchy scale, the
-// previous number then trembles + slowly grows to build anticipation, then
-// pops up and out while the new number bounces in from below. Custom SVG
-// sparkles burst outward + a sunburst halo pulses behind the whole thing.
-// Calls `onComplete` once the whole sequence is done so the parent can fade
-// in the "How did it go?" content afterwards.
-function SessionCountBadge({ prev, next, visible, onComplete }) {
-  const enterScale = useRef(new Animated.Value(0)).current;
-  const shake = useRef(new Animated.Value(0)).current;
-  const prevScale = useRef(new Animated.Value(1)).current;
-  const glowPulse = useRef(new Animated.Value(0)).current;
-  const sunburstSpin = useRef(new Animated.Value(0)).current;
-  const roll = useRef(new Animated.Value(0)).current;
-  const sparkleProgress = useRef(new Animated.Value(0)).current;
-  const completeRef = useRef(false);
-  const hapticTimersRef = useRef([]);
-
-  useEffect(() => {
-    if (!visible) return;
-    completeRef.current = false;
-    enterScale.setValue(0);
-    shake.setValue(0);
-    prevScale.setValue(1);
-    glowPulse.setValue(0);
-    sunburstSpin.setValue(0);
-    roll.setValue(0);
-    sparkleProgress.setValue(0);
-
-    // Haptic timeline: ride along with the visual sequence so the phone
-    // *feels* the drum roll. Timings are in ms from the moment visible flips
-    // to true and were derived from the spring/timing durations below.
-    hapticTimersRef.current.forEach(clearTimeout);
-    hapticTimersRef.current = [];
-    const tick = (ms, fn) => {
-      const t = setTimeout(() => { fn().catch(() => {}); }, ms);
-      hapticTimersRef.current.push(t);
-    };
-    // Soft bump as the badge lands.
-    tick(420, () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light));
-    // Drum roll: 5 light selection ticks accelerating toward the reveal.
-    tick(900,  () => Haptics.selectionAsync());
-    tick(1080, () => Haptics.selectionAsync());
-    tick(1240, () => Haptics.selectionAsync());
-    tick(1380, () => Haptics.selectionAsync());
-    tick(1500, () => Haptics.selectionAsync());
-    // Heavy impact the moment the new number lands.
-    tick(1820, () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy));
-    // Success buzz when the sparkle burst pops.
-    tick(2420, () => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
-
-    // Build the drum-roll shake out of short alternating impulses.
-    const shakeImpulses = [];
-    for (let i = 0; i < 14; i += 1) {
-      shakeImpulses.push(
-        Animated.timing(shake, {
-          toValue: i % 2 === 0 ? 1 : -1,
-          duration: 55,
-          useNativeDriver: true,
-        }),
-      );
-    }
-    shakeImpulses.push(
-      Animated.timing(shake, { toValue: 0, duration: 60, useNativeDriver: true }),
-    );
-
-    // Slow, continuous rotation of the sunburst rays the entire time the
-    // badge is visible — runs in parallel with the main sequence.
-    Animated.timing(sunburstSpin, {
-      toValue: 1,
-      duration: 4500,
-      useNativeDriver: true,
-    }).start();
-
-    Animated.sequence([
-      Animated.delay(120),
-      // Punchy entrance
-      Animated.spring(enterScale, { toValue: 1, useNativeDriver: true, tension: 55, friction: 6 }),
-      Animated.delay(180),
-      // Drum roll: prev tremors while slowly growing, halo pulses brighter.
-      Animated.parallel([
-        Animated.sequence(shakeImpulses),
-        Animated.timing(prevScale, { toValue: 1.18, duration: 850, useNativeDriver: true }),
-        Animated.timing(glowPulse, { toValue: 1, duration: 850, useNativeDriver: true }),
-      ]),
-      // Roll: prev shoots up out of frame, new bounces up from below
-      Animated.spring(roll, { toValue: 1, useNativeDriver: true, tension: 85, friction: 8 }),
-      // Sparkle burst — particles fly outward from the centre of the number
-      Animated.timing(sparkleProgress, { toValue: 1, duration: 1100, useNativeDriver: true }),
-    ]).start(() => {
-      if (!completeRef.current) {
-        completeRef.current = true;
-        onComplete?.();
-      }
-    });
-
-    return () => {
-      hapticTimersRef.current.forEach(clearTimeout);
-      hapticTimersRef.current = [];
-    };
-  }, [visible]);
-
-  const shakeTx       = shake.interpolate({ inputRange: [-1, 1], outputRange: [-7, 7] });
-  const prevTranslate = roll.interpolate({ inputRange: [0, 1], outputRange: [0, -90] });
-  const prevOpacity   = roll.interpolate({ inputRange: [0, 0.4, 1], outputRange: [1, 0, 0] });
-  const nextTranslate = roll.interpolate({ inputRange: [0, 1], outputRange: [90, 0] });
-  const nextOpacity   = roll.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0, 0, 1] });
-
-  return (
-    <Animated.View style={[fm.countBadge, { transform: [{ scale: enterScale }] }]}>
-      {SPARKLE_PARTICLES.map((p, i) => (
-        <SparkleStar key={i} progress={sparkleProgress} {...p} />
-      ))}
-      <View style={fm.countNumberWrap}>
-        <Animated.View
-          style={[
-            fm.countNumberAbsolute,
-            {
-              transform: [
-                { translateY: prevTranslate },
-                { translateX: shakeTx },
-                { scale: prevScale },
-              ],
-              opacity: prevOpacity,
-            },
-          ]}
-        >
-          <GoldNumber value={prev} gradientId="goldPrev" variant="white" />
-        </Animated.View>
-        <Animated.View
-          style={[
-            fm.countNumberAbsolute,
-            { transform: [{ translateY: nextTranslate }], opacity: nextOpacity },
-          ]}
-        >
-          <GoldNumber value={next} gradientId="goldNext" variant="gold" />
-        </Animated.View>
-      </View>
-    </Animated.View>
-  );
-}
-
-function SessionFeelingModal({ visible, focusName, prevSessionCount, onSave, onSkip }) {
-  const { height: screenHeight } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const domeTop = useDomeTop();
-  const [feelingIdx, setFeelingIdx] = useState(2);
-  const [note, setNote] = useState('');
-  const [saving, setSaving] = useState(false);
-  const slideAnim = useRef(new Animated.Value(600)).current;
-  const contentFade = useRef(new Animated.Value(0)).current;
-  // Drives the badge from screen-centre (during the drum roll) up to its
-  // resting position at the top of the modal once the reveal finishes.
-  const centerLift = useRef(new Animated.Value(1)).current;
-  // Lifts the bottom glass card above the keyboard when the user taps the
-  // note field. Driven by Keyboard show/hide events.
-  const cardLift = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    if (!visible) return;
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, (e) => {
-      const kbHeight = e.endCoordinates?.height ?? 0;
-      // Lift the card just above the keyboard. Subtract the bottom safe-area
-      // inset because the card already sits that far above the screen edge.
-      const lift = Math.max(0, kbHeight - FM_BOTTOM + 8);
-      Animated.timing(cardLift, {
-        toValue: -lift,
-        duration: e.duration ?? 250,
-        useNativeDriver: true,
-      }).start();
-    });
-    const hideSub = Keyboard.addListener(hideEvent, (e) => {
-      Animated.timing(cardLift, {
-        toValue: 0,
-        duration: e.duration ?? 250,
-        useNativeDriver: true,
-      }).start();
-    });
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, [visible, insets.bottom]);
-
-  // Distance the badge starts below its resting top position so it sits at
-  // roughly the visual centre of the screen during phase 1. Padding-top of
-  // the modal is 32px and the badge takes ~280px of height.
-  const centerOffset = Math.max(60, screenHeight / 2 - 240);
-
-  useEffect(() => {
-    if (visible) {
-      setFeelingIdx(2);
-      setNote('');
-      setSaving(false);
-      slideAnim.setValue(600);
-      contentFade.setValue(0);
-      centerLift.setValue(1);
-      Animated.spring(slideAnim, {
-        toValue: 0,
-        useNativeDriver: true,
-        tension: 60,
-        friction: 14,
-      }).start();
-    }
-  }, [visible]);
-
-  function handleAnimationComplete() {
-    Animated.parallel([
-      Animated.spring(centerLift, {
-        toValue: 0,
-        useNativeDriver: true,
-        tension: 50,
-        friction: 11,
-      }),
-      Animated.timing(contentFade, {
-        toValue: 1,
-        duration: 420,
-        delay: 120,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }
-
-  async function handleSave() {
-    if (saving) return;
-    setSaving(true);
-    const label = FEELINGS[feelingIdx].label;
-    try {
-      await onSave(label, note.trim() || null);
-      // On success onSave navigates away / unmounts this modal, so there's no
-      // need to reset `saving`.
-    } catch {
-      // Save failed (onSave re-threw) — re-enable the button so the user can
-      // retry instead of being stuck on "Saving…".
-      setSaving(false);
-    }
-  }
-
-  const badgeTranslateY = centerLift.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, centerOffset],
-  });
-
-  const nextCount = prevSessionCount + 1;
-
-  return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={() => {}}>
-      <Animated.View style={[fm.container, { transform: [{ translateY: slideAnim }] }]} onStartShouldSetResponder={() => { Keyboard.dismiss(); return false; }}>
-
-        <DomeBackground />
-        <CineBackdrop pulse={contentFade} />
-
-        {/* DX-Session-Done: the eyebrow under the (empty) back row, at the left. */}
-        <Animated.View style={[fm.eyebrowBlock, { top: domeTop + 44 + 26, opacity: contentFade }]}>
-          <Text style={fm.eyebrowFocus} numberOfLines={1}>Session done · {focusName || ''}</Text>
-        </Animated.View>
-
-        <Animated.View style={[fm.badgeFloater, { top: domeTop + 44 + 26 + 18, transform: [{ translateY: badgeTranslateY }] }]}>
-          <SessionCountBadge
-            prev={prevSessionCount}
-            next={nextCount}
-            visible={visible}
-            onComplete={handleAnimationComplete}
-          />
-          <Animated.View style={[fm.sessionsBlock, { opacity: contentFade }]}>
-            <Text style={fm.eyebrowSessions}>
-              {nextCount === 1 ? 'session' : 'sessions'} on this focus
-            </Text>
-          </Animated.View>
-        </Animated.View>
-
-        <Animated.View style={[fm.glassCard, { opacity: contentFade, bottom: FM_BOTTOM, transform: [{ translateY: cardLift }] }]}>
-          <View style={fm.glassInner}>
-            <Text style={fm.questionText}>How did it go?</Text>
-
-            <View style={fm.pillsRow} accessibilityRole="radiogroup">
-              {FEELINGS.map((f, i) => {
-                const on = feelingIdx === i;
-                const pillText = (
-                  <Text
-                    style={[fm.pillText, on && fm.pillTextSel]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.8}
-                  >
-                    {f.label}
-                  </Text>
-                );
-                return (
-                  <TouchableOpacity
-                    key={i}
-                    style={fm.pillTouch}
-                    activeOpacity={0.7}
-                    onPress={() => setFeelingIdx(i)}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: on }}
-                    accessibilityLabel={f.label}
-                  >
-                    {on ? (
-                      <View style={[fm.pill, fm.pillSel]}>{pillText}</View>
-                    ) : (
-                      <Glass radius={26} shadow={false} style={fm.pill}>{pillText}</Glass>
-                    )}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            <View style={fm.noteHead}>
-              <Text style={fm.noteTitle}>A note</Text>
-              <Text style={fm.noteOptional}>optional</Text>
-            </View>
-            <TextInput
-              style={fm.noteDark}
-              placeholder="What clicked, what didn’t"
-              placeholderTextColor={Dome.muted}
-              multiline
-              numberOfLines={2}
-              maxLength={300}
-              value={note}
-              onChangeText={setNote}
-              textAlignVertical="top"
-              keyboardAppearance="dark"
-            />
-
-            <GoldBar
-              label={saving ? 'Saving…' : 'Done'}
-              onPress={handleSave}
-              disabled={saving}
-              height={58}
-            />
-          </View>
-        </Animated.View>
-
-      </Animated.View>
-    </Modal>
-  );
-}
-
-// The Done bar sits 44pt above the bottom edge (DX-Session-Done).
-const FM_BOTTOM = 44;
-
 // ─── Duration Picker ─────────────────────────────────────────────────────────
 // A horizontal ruler: the minutes scroll under a gold needle, the one on the
 // needle is the session length.
@@ -1182,6 +658,11 @@ export default function FocusSessionScreen({ route, navigation }) {
   const overrunTriggerSecRef = useRef(OVERRUN_FIRST_PROMPT_SEC);
   const overrunAutoStopTimerRef = useRef(null);
   const [showFeelingModal, setShowFeelingModalState] = useState(false);
+  // The end of the session (SessionDoneFlow): minutes trained, and the
+  // readiness before / after this session (undefined while it loads).
+  const [doneMinutes, setDoneMinutes] = useState(0);
+  const [doneMoment, setDoneMoment] = useState(undefined);
+  const [coachFirst, setCoachFirst] = useState('');
   const showFeelingModalRef = useRef(false);
   const setShowFeelingModal = (on) => { showFeelingModalRef.current = on; setShowFeelingModalState(on); };
   const [showShortSessionPrompt, setShowShortSessionPrompt] = useState(false);
@@ -1462,6 +943,50 @@ export default function FocusSessionScreen({ route, navigation }) {
     clearActiveSession();
   }
 
+  useEffect(() => {
+    getMyCoach().then((c) => setCoachFirst((c?.name || '').trim().split(/\s+/)[0] || '')).catch(() => {});
+  }, []);
+
+  // When the end flow opens: how long it was, and what it did to readiness.
+  // The session isn't saved yet, so the readiness read now is the "before";
+  // the "after" counts this session on its focus point (up to its target).
+  useEffect(() => {
+    if (!showFeelingModal) { setDoneMoment(undefined); return undefined; }
+    setDoneMinutes(Math.max(1, Math.round((duration * 60 - timeLeft + (overTimeRef.current || 0)) / 60)));
+    let alive = true;
+    (async () => {
+      try {
+        const dances = Array.isArray(focusPoint?.dance) ? focusPoint.dance : focusPoint?.dance ? [focusPoint.dance] : [];
+        const category = categoryFromDances(dances);
+        const r = couple && coupleId
+          ? await getCoupleReadiness(coupleId, category)
+          : await getLessonReadiness(null, category);
+        const focuses = r?.focuses || [];
+        const mine = focuses.find((f) => f.focusPointId === focusPointId);
+        if (!mine || !(mine.target > 0)) { if (alive) setDoneMoment(null); return; }
+        const sumT = focuses.reduce((n, f) => n + (f.target || 0), 0);
+        const sumD = focuses.reduce((n, f) => n + Math.min(f.done || 0, f.target || 0), 0);
+        const gain = (mine.done || 0) < mine.target ? 1 : 0;
+        const before = sumT ? (sumD / sumT) * 100 : 0;
+        const after = sumT ? ((sumD + gain) / sumT) * 100 : 0;
+        if (alive) setDoneMoment({ before, after, done: Math.min(mine.target, (mine.done || 0) + 1), target: mine.target });
+      } catch {
+        if (alive) setDoneMoment(null);
+      }
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showFeelingModal]);
+
+  // "Train once more": save this one, then a fresh session on the same point.
+  async function handleAgain(feeling, note) {
+    await handleSave(feeling, note, { stay: true });
+    const nextId = await startTrainingSession(focusPointId, null).catch(() => null);
+    navigation.replace('FocusSession', {
+      focusPointId, sessionId: nextId, rank, sessionCount: sessionCount + 1, focusPointData: focusPoint,
+    });
+  }
+
   function handleEndSession() {
     // Sessions shorter than 3 minutes don't count — same threshold a coach
     // uses to validate a focus point during class. Block here with a prompt
@@ -1516,7 +1041,7 @@ export default function FocusSessionScreen({ route, navigation }) {
     setShowShortSessionPrompt(false);
   }
 
-  async function handleSave(feeling, note) {
+  async function handleSave(feeling, note, { stay = false } = {}) {
     if (sessionCompletedRef.current) return;
     sessionCompletedRef.current = true;
     const active = getActiveSession();
@@ -1539,33 +1064,7 @@ export default function FocusSessionScreen({ route, navigation }) {
       laEndFocusPoint(active.liveActivityId, true).catch(() => {});
     }
     clearActiveSession();
-    setShowFeelingModal(false);
-    navigation.goBack();
-  }
-
-  async function handleSkip() {
-    if (sessionCompletedRef.current) return;
-    sessionCompletedRef.current = true;
-    const active = getActiveSession();
-    const startedAtMs = active?.startedAt ?? null;
-    try {
-      if (couple && coupleId) {
-        await completeCoupleTrainingSession(coupleId, focusPointId, null, null, startedAtMs, null);
-      } else {
-        await completeTrainingSession(sessionId, null, null, focusPointId, startedAtMs, null);
-      }
-    } catch (err) {
-      // Same as handleSave: don't lose the session on a failed save. Re-enable
-      // retry and surface the error (no re-throw — the skip control isn't
-      // guarded by a saving state).
-      sessionCompletedRef.current = false;
-      Alert.alert('Could not save', 'Your session was not saved. Please check your connection and try again.');
-      return;
-    }
-    if (active?.liveActivityId) {
-      laEndFocusPoint(active.liveActivityId, false).catch(() => {});
-    }
-    clearActiveSession();
+    if (stay) return;
     setShowFeelingModal(false);
     navigation.goBack();
   }
@@ -1816,12 +1315,14 @@ export default function FocusSessionScreen({ route, navigation }) {
         </View>
       </DomeDialog>
 
-      <SessionFeelingModal
+      <SessionDoneFlow
         visible={showFeelingModal}
         focusName={focusPoint?.name || ''}
-        prevSessionCount={sessionCount}
+        minutes={doneMinutes}
+        moment={doneMoment}
+        coachFirst={coachFirst}
         onSave={handleSave}
-        onSkip={handleSkip}
+        onAgain={couple ? null : handleAgain}
       />
 
       {/* Overrun safety modal: shown when chrono runs OVERRUN_FIRST_PROMPT_SEC
@@ -2462,170 +1963,3 @@ const modal = StyleSheet.create({
   fpDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Dome.gold },
 });
 
-// ─── Session-done styles (DX-Session-Done) ────────────────────────────────────
-
-const fm = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Dome.bg,
-  },
-  // ── Gold halo behind the count (over the Dome ground) ─────────────────
-  cineCanvas: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  cineGlowBottom: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: '70%',
-  },
-  cineHorizon: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: '36%',
-    height: 1,
-  },
-  cineBeam: {
-    position: 'absolute',
-    left: '-30%',
-    right: '-30%',
-    bottom: 0,
-    height: '55%',
-  },
-  badgeFloater: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-  },
-  eyebrowBlock: {
-    position: 'absolute',
-    left: Dome.textSide,
-    right: Dome.textSide,
-  },
-  sessionsBlock: {
-    width: '100%',
-    alignItems: 'center',
-    paddingHorizontal: Dome.textSide,
-  },
-  eyebrowFocus: {
-    ...DomeText.meta,
-  },
-  eyebrowSessions: {
-    fontFamily: Fonts.regular,
-    fontSize: 15,
-    lineHeight: 20,
-    letterSpacing: 0.3,
-    color: Dome.fg2,
-    textAlign: 'center',
-  },
-  questionText: {
-    ...DomeText.h2,
-    marginBottom: 10,
-    paddingHorizontal: Dome.textSide - Dome.side,
-  },
-
-  // ── Session count reveal (drum-roll number roll) ───────
-  countBadge: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
-    overflow: 'visible',
-  },
-  countSparkleParticle: {
-    position: 'absolute',
-    top: '50%',
-    left: '50%',
-    marginTop: -14,
-    marginLeft: -14,
-  },
-  countNumberWrap: {
-    height: 170,
-    width: 360,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'visible',
-  },
-  countNumberAbsolute: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    width: '100%',
-    alignItems: 'center',
-  },
-  goldNumberWrap: {
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'visible',
-  },
-  // ── Bottom block: feeling, note, Done ─────────────────────────────────
-  glassCard: {
-    position: 'absolute',
-    left: Dome.side,
-    right: Dome.side,
-  },
-  glassInner: {
-    paddingTop: 8,
-  },
-  pillsRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  pillTouch: {
-    flex: 1,
-  },
-  pill: {
-    height: 52,
-    borderRadius: 26,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  pillSel: {
-    backgroundColor: '#FFFFFF',
-  },
-  pillText: {
-    fontFamily: Fonts.regular,
-    fontSize: 16,
-    color: Dome.fg1,
-  },
-  pillTextSel: {
-    fontFamily: Fonts.semiBold,
-    color: '#000000',
-  },
-  noteHead: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    paddingHorizontal: Dome.textSide - Dome.side,
-    paddingTop: 26,
-    paddingBottom: 10,
-  },
-  noteTitle: {
-    ...DomeText.h2,
-  },
-  noteOptional: {
-    ...DomeText.meta,
-  },
-  noteDark: {
-    width: '100%',
-    minHeight: 96,
-    borderRadius: 22,
-    paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 16,
-    fontFamily: Fonts.regular,
-    fontSize: 16,
-    color: Dome.fg1,
-    backgroundColor: 'rgba(0,0,0,0.30)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
-    marginBottom: 22,
-  },
-  ctaText: {
-    fontSize: 18,
-  },
-});
