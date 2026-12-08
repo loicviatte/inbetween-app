@@ -276,7 +276,7 @@ export function GoldButton({ label, icon, onPress, disabled, style, height = 48,
     >
       <LinearGradient
         colors={[Dome.goldTop, Dome.gold]}
-        style={[k.btn, { height, borderRadius: height / 2 }, full && { justifyContent: 'center' }]}
+        style={[k.btn, { height, borderRadius: height / 2 }, full && k.btnFull]}
       >
         <TopSheen radius={height / 2} opacity={0.5} />
         {typeof icon === 'string' ? <Ionicons name={icon} size={16} color={Dome.onGold} /> : icon || null}
@@ -294,7 +294,7 @@ export function GhostButton({ label, icon, onPress, disabled, style, height = 48
       activeOpacity={0.7}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel || label}
-      style={[k.btn, k.ghost, { height, borderRadius: height / 2 }, full && { alignSelf: 'stretch', justifyContent: 'center' }, disabled && { opacity: 0.45 }, style]}
+      style={[k.btn, k.ghost, { height, borderRadius: height / 2 }, full && { alignSelf: 'stretch' }, full && k.btnFull, disabled && { opacity: 0.45 }, style]}
     >
       {typeof icon === 'string' ? <Ionicons name={icon} size={16} color={Dome.fg1} /> : icon || null}
       <Text style={[k.ghostTxt, textStyle]} numberOfLines={1}>{label}</Text>
@@ -387,6 +387,8 @@ const k = StyleSheet.create({
   back: { height: 44, paddingLeft: 10, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 6 },
   backTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
   btn: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingLeft: 19, paddingRight: 24 },
+  // A full-width button centres its label: even sides, not the 19/24 of a pill.
+  btnFull: { justifyContent: 'center', paddingLeft: 16, paddingRight: 16 },
   goldTxt: { fontFamily: Fonts.semiBold, fontSize: 16, letterSpacing: 0.1, color: Dome.onGold },
   ghost: { backgroundColor: Dome.ghostFill, borderWidth: 1, borderColor: Dome.ghostBorder },
   ghostTxt: { fontFamily: Fonts.medium, fontSize: 16, letterSpacing: 0.1, color: Dome.fg1 },

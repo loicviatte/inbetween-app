@@ -1,16 +1,17 @@
 // Pair — a child signs in on their own phone with the code their parent got
-// from Stats ▸ Settings. Cream + gold, like Login.
+// from Settings. Dome (DO-PairChild), like Login.
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform,
   ActivityIndicator, ScrollView,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
-import { Fonts, Spacing, Onboard } from '../theme';
+import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
+import { DomeBackground, Glass, GlassIconButton, GoldButton, useDomeTop } from '../components/dome';
+import { ChevronLeft } from '../components/dome/icons';
 import { signInWithPairingCode } from '../services/childPairing';
 import { registerPushToken } from '../services/notifications';
 import { clearPendingInvite } from '../services/minorConsent';
@@ -19,6 +20,7 @@ const LEN = 6;
 const clean = (t) => t.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, LEN);
 
 export default function PairChildScreen({ navigation }) {
+  const top = useDomeTop();
   const [code, setCode] = useState('');
   const [focused, setFocused] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -71,31 +73,35 @@ export default function PairChildScreen({ navigation }) {
   const boxes = Array.from({ length: LEN }, (_, i) => code[i] || '');
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.kv}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <View style={styles.page}>
+      <DomeBackground />
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={[styles.kv, { paddingTop: top }]}>
+        <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={styles.topBar}>
             {navigation.canGoBack() && (
-              <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.7} hitSlop={8}
-                accessibilityRole="button" accessibilityLabel="Back">
-                <Ionicons name="chevron-back" size={16} color={Onboard.ink} />
-              </TouchableOpacity>
+              <GlassIconButton
+                iconNode={<ChevronLeft size={18} color={Dome.fg1} />}
+                onPress={() => navigation.goBack()}
+                label="Back"
+              />
             )}
           </View>
 
-          <Text style={styles.h1}>Enter the code{'\n'}from your parent</Text>
-          <Text style={styles.sub}>
-            They get it in their InBetween app: <Text style={styles.subStrong}>Stats ▸ Settings ▸ Get a code</Text>. It works once, for 10 minutes.
-          </Text>
+          <View style={styles.head}>
+            <Text style={styles.h1}>Enter the code from your parent</Text>
+            <Text style={styles.sub}>
+              They get it in their InBetween app, under Settings. It works once, for 10 minutes.
+            </Text>
+          </View>
 
           {/* One real input laid over six boxes: typing, deleting, autofill and the
               long-press Paste menu all land in it. */}
           <View style={styles.boxes}>
             {boxes.map((ch, i) => {
-              const current = focused && (i === code.length || (i === LEN - 1 && code.length === LEN));
+              const current = focused && code.length < LEN && i === code.length;
               return (
-                <View key={i} style={[styles.box, i === 3 && styles.boxGap, !!ch && styles.boxFilled, current && styles.boxOn, !!error && styles.boxErr]}>
-                  <Text style={styles.boxT}>{ch}</Text>
+                <View key={i} style={[styles.box, current && styles.boxOn, !!error && styles.boxErr]}>
+                  {current && !ch ? <View style={styles.caret} /> : <Text style={styles.boxT}>{ch}</Text>}
                 </View>
               );
             })}
@@ -110,6 +116,7 @@ export default function PairChildScreen({ navigation }) {
               autoComplete="one-time-code"
               textContentType="oneTimeCode"
               keyboardType={Platform.OS === 'ios' ? 'ascii-capable' : 'visible-password'}
+              keyboardAppearance="dark"
               caretHidden
               selectionColor="transparent"
               style={styles.overlayInput}
@@ -117,59 +124,58 @@ export default function PairChildScreen({ navigation }) {
             />
           </View>
 
-          <TouchableOpacity style={styles.paste} onPress={pasteCode} activeOpacity={0.7} accessibilityRole="button" hitSlop={8}>
-            <Ionicons name="clipboard-outline" size={15} color={Onboard.goldInk} />
-            <Text style={styles.pasteT}>Paste code</Text>
+          <TouchableOpacity style={styles.pasteWrap} onPress={pasteCode} activeOpacity={0.75} accessibilityRole="button">
+            <Glass radius={22} style={styles.paste}>
+              <Text style={styles.pasteT}>Paste code</Text>
+            </Glass>
           </TouchableOpacity>
 
           {!!error && <Text style={styles.error}>{error}</Text>}
+        </ScrollView>
 
-          <View style={styles.spacer} />
-
-          <TouchableOpacity
-            style={[styles.primaryBtn, code.length !== LEN && styles.primaryOff]}
+        <View style={styles.foot}>
+          <GoldButton
+            label={busy ? 'Signing in' : 'Sign in'}
+            icon={busy ? <ActivityIndicator color={Dome.onGold} /> : null}
             onPress={() => submit()}
             disabled={busy || code.length !== LEN}
-            activeOpacity={0.85}
-            accessibilityRole="button"
-          >
-            {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryBtnText}>Sign in</Text>}
-          </TouchableOpacity>
-          <Text style={styles.foot}>No code? Ask your parent to open InBetween on their phone.</Text>
-        </ScrollView>
+            height={58}
+            full
+            textStyle={styles.goldTxt}
+          />
+          <Text style={styles.footT}>No code? Ask your parent to open InBetween on their phone.</Text>
+        </View>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Onboard.bg },
+  page: { flex: 1, backgroundColor: Dome.bg },
   kv: { flex: 1 },
-  content: { flexGrow: 1, paddingHorizontal: Spacing.side + 2, paddingTop: 8, paddingBottom: 18 },
-  topBar: { flexDirection: 'row', alignItems: 'center', marginBottom: 20, minHeight: 30 },
-  backBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: Onboard.faint, alignItems: 'center', justifyContent: 'center' },
-  h1: { fontFamily: Fonts.semiBold, fontSize: 27, lineHeight: 30, letterSpacing: -0.8, color: Onboard.ink },
-  sub: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: Onboard.ink2, marginTop: 10 },
-  subStrong: { fontFamily: Fonts.semiBold, color: Onboard.ink },
+  scroll: { flex: 1 },
+  content: { flexGrow: 1, paddingBottom: 22 },
+  topBar: { height: 44, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center' },
+  head: { paddingTop: 26, paddingHorizontal: 22 },
+  h1: { fontFamily: Fonts.medium, fontSize: 29, lineHeight: 34, letterSpacing: -0.4, color: Dome.fg1, transform: [{ translateY: 1 }] },
+  sub: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: Dome.fg2, marginTop: 10 },
 
-  boxes: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginTop: 34 },
+  boxes: { flexDirection: 'row', gap: 8, marginTop: 30, marginHorizontal: 16 },
   box: {
-    width: 46, height: 58, borderRadius: 12, borderWidth: 1, borderColor: Onboard.line,
-    backgroundColor: Onboard.card, alignItems: 'center', justifyContent: 'center',
+    flex: 1, height: 68, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(0,0,0,0.30)', alignItems: 'center', justifyContent: 'center',
   },
-  boxGap: { marginLeft: 10 },
-  boxFilled: { borderColor: 'rgba(10,10,10,0.22)' },
-  boxOn: { borderColor: Onboard.gold, borderWidth: 2 },
-  boxErr: { borderColor: '#A3281B' },
-  boxT: { fontFamily: Fonts.bold, fontSize: 24, color: Onboard.ink },
+  boxOn: { borderColor: '#FFFFFF', borderWidth: 1.5 },
+  boxErr: { borderColor: Dome.danger },
+  boxT: { fontFamily: Fonts.medium, fontSize: 28, color: Dome.fg1 },
+  caret: { width: 2, height: 28, backgroundColor: '#FFFFFF' },
   overlayInput: { ...StyleSheet.absoluteFillObject, color: 'transparent', backgroundColor: 'transparent', fontSize: 1 },
-  paste: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, alignSelf: 'center', marginTop: 16, paddingVertical: 6, paddingHorizontal: 10 },
-  pasteT: { fontFamily: Fonts.semiBold, fontSize: 14, color: Onboard.goldInk },
+  pasteWrap: { alignSelf: 'center', marginTop: 18 },
+  paste: { height: 44, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
+  pasteT: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
 
-  error: { fontFamily: Fonts.medium, fontSize: 13, lineHeight: 18, color: '#A3281B', textAlign: 'center', marginTop: 14 },
-  spacer: { flex: 1, minHeight: 24 },
-  primaryBtn: { backgroundColor: Onboard.ink, borderRadius: 14, paddingVertical: 15, alignItems: 'center' },
-  primaryOff: { opacity: 0.35 },
-  primaryBtnText: { fontFamily: Fonts.semiBold, fontSize: 15, color: '#FFFFFF' },
-  foot: { fontFamily: Fonts.regular, fontSize: 13, color: Onboard.ink2, textAlign: 'center', marginTop: 14 },
+  error: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 19, color: Dome.danger, textAlign: 'center', marginTop: 14, paddingHorizontal: 22 },
+  foot: { paddingHorizontal: 16, paddingBottom: 44, gap: 6 },
+  goldTxt: { fontSize: 18 },
+  footT: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: Dome.fg2, textAlign: 'center', paddingTop: 8, paddingHorizontal: 24 },
 });

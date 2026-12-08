@@ -18,15 +18,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput,
-  ActivityIndicator, KeyboardAvoidingView, Platform, Animated, Easing, Linking, Keyboard, Modal, Alert,
+  ActivityIndicator, KeyboardAvoidingView, Platform, Animated, Easing, Linking, Keyboard, Modal, Alert, Image,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import Slider from '@react-native-community/slider';
-import Svg, { Path, Circle, Ellipse, Defs, RadialGradient, Stop } from 'react-native-svg';
+import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { Fonts } from '../theme';
+import { Dome, DomeType } from '../theme/dome';
+import {
+  DomeBackground, DomeCard, GlassIconButton, GoldButton, GhostButton, TopSheen, useDomeTop,
+} from '../components/dome';
+import { ChevronLeft } from '../components/dome/icons';
 import { supabase } from '../services/supabase/client';
 import { filterStudios, hasExactMatch } from '../utils/studioMatch';
 import { setOnboardingHold } from '../utils/onboardingHold';
@@ -49,31 +54,27 @@ import {
   sendPhoneCode, checkPhoneCode,
 } from '../services/minorConsent';
 
-// ── tokens, straight from the comp's stylesheet ──────────────────────────────
+// ── tokens: the Dome redesign (dark) ────────────────────────────────────────
+// Artboards DO-Hook, DO-Role, DO-Level, DO-Lessons, DO-Studio, DO-Ready. Steps
+// with no artboard (account, recap, the parent and minor paths…) are set in the
+// same language: cards, fields and checks as in DO-Register1.
 const T = {
-  screen: '#F2F0EB',            // .phone
-  dark: '#000000',              // .phone.dark
-  card: '#FFFFFF',
-  ink: '#0A0A0A',
-  ink2: 'rgba(10,10,10,0.65)',
-  ink3: 'rgba(10,10,10,0.42)',
-  line: 'rgba(10,10,10,0.07)',
-  line2: 'rgba(10,10,10,0.10)',
-  line3: 'rgba(10,10,10,0.14)',
-  gold: '#E8B530',
-  gold300: '#F6D27A',
-  goldInk: '#8A6414',
-  tile: '#EFEFEC',
-  lockbar: '#FCEFC9',
-  onDark: 'rgba(255,255,255,0.72)',
-  onDark2: 'rgba(255,255,255,0.68)',
+  screen: Dome.bg,
+  ink: Dome.fg1,
+  ink2: Dome.fg2,
+  ink3: Dome.muted,
+  line: Dome.rowLine,
+  line2: Dome.hairline,
+  line3: 'rgba(255,255,255,0.16)',
+  gold: Dome.gold,
+  gold300: Dome.goldSoft,
+  goldInk: Dome.gold,
+  field: 'rgba(0,0,0,0.30)',
+  link: Dome.link,
 };
-// .phone.dark ink, used by the coach card too
+// the coach card's own ink (it is drawn dark)
 const D = {
   bg: '#0A0A0A', on: '#FFFFFF', on2: 'rgba(255,255,255,0.70)',
-  // the comp greys locked rows to .45 white, which lands on exactly 4.50:1 —
-  // the minimum with no margin. These rows are information, not disabled
-  // controls, so they are lifted to .56 (6.46:1).
   on3: 'rgba(255,255,255,0.56)',
   line: 'rgba(255,255,255,0.12)',
   chip: 'rgba(255,255,255,0.10)', chipEdge: 'rgba(255,255,255,0.20)',
@@ -85,9 +86,8 @@ const SPRING = Easing.bezier(0.34, 1.56, 0.64, 1);
 const haptic = () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 
 // ── motion ──────────────────────────────────────────────────────────────────
-// @keyframes rise{from{opacity:0;transform:translateY(12px)}} .5s var(--out)
-// The comp stages a screen's content with nth-child delays; `delay` carries the
-// same numbers so the order of arrival is identical.
+// rise: from opacity 0 and 12pt lower, .5s on --out. `delay` stages a screen's
+// content in order.
 function Rise({ delay = 0, duration = 500, instant = false, style, children }) {
   const v = useRef(new Animated.Value(instant ? 1 : 0)).current;
   useEffect(() => {
@@ -102,7 +102,7 @@ function Rise({ delay = 0, duration = 500, instant = false, style, children }) {
   );
 }
 
-// @keyframes inR / inL — .4s, ±20px, opacity
+// a step slides in from the side it comes from — .4s, ±20pt, opacity
 function ScreenIn({ step, dir, children }) {
   const v = useRef(new Animated.Value(1)).current;
   useEffect(() => {
@@ -116,7 +116,7 @@ function ScreenIn({ step, dir, children }) {
   );
 }
 
-// .cta.gold::after — a 42%-wide band crossing the button, 3.6s, 1.1s in, forever
+// the gold button's light band — 42% wide, 3.6s, 1.1s in, forever
 function Sheen({ width }) {
   const v = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -137,7 +137,7 @@ function Sheen({ width }) {
       opacity: v.interpolate({ inputRange: [0, 0.03, 0.97, 1], outputRange: [0, 1, 1, 0] }),
       transform: [{ translateX: v.interpolate({ inputRange: [0, 1], outputRange: [-band, width] }) }],
     }}>
-      <LinearGradient colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.55)', 'rgba(255,255,255,0)']}
+      <LinearGradient colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.45)', 'rgba(255,255,255,0)']}
         start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={StyleSheet.absoluteFill} />
     </Animated.View>
   );
@@ -146,18 +146,18 @@ function Sheen({ width }) {
 // ── icons ───────────────────────────────────────────────────────────────────
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
-function ChevronLeft({ color = T.ink, size = 16 }) {
+function SearchIcon() {
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24">
-      <Path d="M15 6l-6 6 6 6" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Circle cx={11} cy={11} r={6.5} stroke={T.ink2} strokeWidth={2} fill="none" />
+      <Path d="M16 16l4.5 4.5" stroke={T.ink2} strokeWidth={2} strokeLinecap="round" />
     </Svg>
   );
 }
-function SearchIcon() {
+function PlusIcon({ color = T.link }) {
   return (
-    <Svg width={16} height={16} viewBox="0 0 24 24">
-      <Circle cx={11} cy={11} r={7} stroke={T.ink3} strokeWidth={2} fill="none" />
-      <Path d="M20 20l-4-4" stroke={T.ink3} strokeWidth={2} strokeLinecap="round" />
+    <Svg width={17} height={17} viewBox="0 0 24 24">
+      <Path d="M12 5v14M5 12h14" stroke={color} strokeWidth={2.2} strokeLinecap="round" fill="none" />
     </Svg>
   );
 }
@@ -170,8 +170,8 @@ function LockIcon({ color = D.on3, size = 14 }) {
   );
 }
 
-// .opt .tick svg — stroke-dasharray 24, drawn on selection (.34s, .08s in)
-function Check({ on, color = T.ink, size = 12, width = 2.6 }) {
+// the tick's check — drawn on selection (.34s, .08s in)
+function Check({ on, color = '#000000', size = 13, width = 3.2 }) {
   const d = useRef(new Animated.Value(on ? 0 : 24)).current;
   useEffect(() => {
     Animated.timing(d, {
@@ -181,13 +181,13 @@ function Check({ on, color = T.ink, size = 12, width = 2.6 }) {
   }, [d, on]);
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" style={{ opacity: on ? 1 : 0 }}>
-      <AnimatedPath d="M5 13l4 4 10-10" stroke={color} strokeWidth={width} strokeLinecap="round"
+      <AnimatedPath d="M5 12.5l4.5 4.5L19 7.5" stroke={color} strokeWidth={width} strokeLinecap="round"
         strokeLinejoin="round" fill="none" strokeDasharray="24" strokeDashoffset={d} />
     </Svg>
   );
 }
 
-// @keyframes pop — scale .4 → 1 on the spring curve
+// pop — scale .4 → 1 on the spring curve
 function Pop({ on, style, children }) {
   const v = useRef(new Animated.Value(on ? 1 : 0)).current;
   useEffect(() => {
@@ -200,60 +200,77 @@ function Pop({ on, style, children }) {
   );
 }
 
-// ── primitives ──────────────────────────────────────────────────────────────
-function TopBar({ onBack, progress }) {
-  const w = useRef(new Animated.Value(progress)).current;
-  // .shelf span — width transitions over .7s on --out
-  useEffect(() => {
-    Animated.timing(w, { toValue: progress, duration: 700, easing: OUT, useNativeDriver: false }).start();
-  }, [w, progress]);
+// the round tick of a choice: a grey ring, or white with a black check
+function Tick({ on }) {
   return (
-    <View style={s.top}>
-      <TouchableOpacity onPress={onBack} style={s.back} accessibilityRole="button" accessibilityLabel="Back" hitSlop={10}>
-        <ChevronLeft />
-      </TouchableOpacity>
-      <View style={s.shelf}>
-        <Animated.View style={[s.shelfFill, { width: w.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]}>
-          <LinearGradient colors={[T.gold300, T.gold]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
-        </Animated.View>
-      </View>
+    <View style={s.tick}>
+      {on ? <Pop on style={s.tickOn}><Check on /></Pop> : <View style={s.tickRing} />}
     </View>
   );
 }
 
+// ── primitives ──────────────────────────────────────────────────────────────
+// The bar above every question: the glass back button, and the step dots
+// (done ones lit, this one a gold dash). Steps outside the flow show none.
+function TopBar({ onBack, index, total }) {
+  return (
+    <View style={s.top}>
+      <GlassIconButton iconNode={<ChevronLeft size={18} color={Dome.fg1} />} onPress={onBack} label="Back" />
+      {index >= 0 && total > 0 ? (
+        <View style={s.dots} accessibilityRole="image" accessibilityLabel={`Step ${index + 1} of ${total}`}>
+          {Array.from({ length: total }).map((_, i) => (i === index ? (
+            <LinearGradient key={i} colors={['rgba(240,194,74,0.25)', Dome.goldSoft]} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }}
+              style={s.dotNow} />
+          ) : (
+            <View key={i} style={[s.dot, i < index && s.dotDone]} />
+          )))}
+        </View>
+      ) : null}
+      <View style={{ width: 44 }} />
+    </View>
+  );
+}
+
+// A choice: a Dome card, gold-warm with a light rim when it is the one.
 function Opt({ t, d, on, onPress, delay }) {
   return (
-    <Rise delay={delay}>
-      <TouchableOpacity style={[s.opt, on && s.optOn]} onPress={onPress} activeOpacity={0.9}
+    <Rise delay={delay} style={s.optWrap}>
+      <TouchableOpacity onPress={onPress} activeOpacity={0.85}
         accessibilityRole="radio" accessibilityState={{ selected: on }}>
-        <View style={s.optTxt}>
-          <Text style={s.optB}>{t}</Text>
-          {!!d && <Text style={s.optS}>{d}</Text>}
-        </View>
-        <Pop on={on} style={[s.tick, on && s.tickOn]}><Check on={on} /></Pop>
-        {!on && <View style={s.tickRing} pointerEvents="none" />}
+        <DomeCard tone={on ? 'warm' : 'cool'} radius={26} contentStyle={s.opt}>
+          <View style={s.optTxt}>
+            <Text style={s.optB}>{t}</Text>
+            {!!d && <Text style={s.optS}>{d}</Text>}
+          </View>
+          <Tick on={on} />
+          {on && <View pointerEvents="none" style={s.optRimOn} />}
+        </DomeCard>
       </TouchableOpacity>
     </Rise>
   );
 }
 
-// .rung — the level ladder: the pips are the level, so they carry the weight
-function Rung({ t, d, filled, total, on, onPress, delay }) {
+// A list of choices in one card (studios, coaches), rows split by hairlines.
+function ListCard({ children, delay = 0.1 }) {
   return (
     <Rise delay={delay}>
-      <TouchableOpacity style={[s.rung, on && s.rungOn]} onPress={onPress} activeOpacity={0.9}
-        accessibilityRole="radio" accessibilityState={{ selected: on }}>
-        <View style={s.pips}>
-          {Array.from({ length: total }).map((_, i) => (
-            <View key={i} style={[s.pip, i < filled && s.pipOn]} />
-          ))}
-        </View>
-        <View style={s.rungTxt}>
-          <Text style={s.rungB}>{t}</Text>
-          <Text style={s.rungS}>{d}</Text>
-        </View>
-      </TouchableOpacity>
+      <DomeCard radius={28} contentStyle={s.list}>{children}</DomeCard>
     </Rise>
+  );
+}
+function ListRow({ t, d, on, onPress }) {
+  return (
+    <>
+      <TouchableOpacity style={[s.lrow, on && s.lrowOn]} onPress={onPress} activeOpacity={0.7}
+        accessibilityRole="radio" accessibilityState={{ selected: on }}>
+        <View style={s.lrowTxt}>
+          <Text style={[s.lrowT, on && s.lrowTOn]} numberOfLines={2}>{t}</Text>
+          {!!d && <Text style={s.lrowS} numberOfLines={1}>{d}</Text>}
+        </View>
+        {on ? <Tick on /> : null}
+      </TouchableOpacity>
+      <View style={s.lsep} />
+    </>
   );
 }
 
@@ -273,34 +290,38 @@ function Field({ label, value, onChange, placeholder, ...rest }) {
       <Text style={s.lbl}>{label}</Text>
       <View style={[s.fieldIn, focus && s.fieldOn]}>
         <TextInput style={s.input} value={value} onChangeText={onChange} placeholder={placeholder}
-          placeholderTextColor={T.ink3} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} {...rest} />
+          placeholderTextColor={T.ink3} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+          keyboardAppearance="dark" {...rest} />
       </View>
     </View>
   );
 }
 
-function Cta({ label, onPress, disabled, gold = true, busy }) {
+// The one gold action of a step: 58pt, gold gradient, its 1pt top light.
+function Cta({ label, onPress, disabled, busy }) {
   const [w, setW] = useState(0);
   return (
     <TouchableOpacity onLayout={(e) => setW(e.nativeEvent.layout.width)}
-      style={[s.cta, gold ? s.ctaGold : s.ctaInk, disabled && s.ctaOff]}
-      onPress={onPress} disabled={disabled || busy} activeOpacity={0.9} accessibilityRole="button">
-      {gold && !disabled && <Sheen width={w} />}
-      {busy ? <ActivityIndicator color={gold ? T.ink : '#fff'} />
-        : <Text style={[s.ctaT, !gold && s.ctaTInk]}>{label}</Text>}
+      style={[s.cta, disabled && s.ctaOff]}
+      onPress={onPress} disabled={disabled || busy} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel={label}>
+      <View style={s.ctaFace}>
+        <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={StyleSheet.absoluteFill} />
+        {!disabled && <Sheen width={w} />}
+        <TopSheen radius={29} opacity={0.5} />
+        {busy ? <ActivityIndicator color={Dome.onGold} />
+          : <Text style={s.ctaT} numberOfLines={1}>{label}</Text>}
+      </View>
     </TouchableOpacity>
   );
 }
 
-// Blur is what an account still buys. RN has no CSS filter, so each block's
-// content is veiled by a BlurView while its label stays sharp — a blurred block
-// with no name is noise, and the comp keeps the labels legible for that reason.
+// Blur is what an account still buys: the content is veiled, as in DO-Ready.
 function Veil({ on, children, style }) {
   if (!on) return <View style={style}>{children}</View>;
   return (
-    <View style={style}>
-      {children}
-      <BlurView intensity={26} tint="dark" style={StyleSheet.absoluteFill} pointerEvents="none" />
+    <View style={style} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <View style={{ opacity: 0.8 }}>{children}</View>
+      <BlurView intensity={34} tint="dark" style={[StyleSheet.absoluteFill, { margin: -6 }]} pointerEvents="none" />
     </View>
   );
 }
@@ -319,7 +340,7 @@ const PARENT_COPY = {
   level: ['Where is your child now?', 'Their level sets the depth of the corrections they get.'],
   age: ['Your child’s age category', 'Competition grading works by age — it keeps their focus list realistic.'],
   solo: ['How often do they train solo?', 'Between lessons, on their own. Their weekly target is built from this.'],
-  lessons: ['Private lessons a month?', 'On average — reminders get timed around them.'],
+  lessons: ['Private lessons a month?', 'On average. Reminders get timed around them.'],
   studio: ['Find their studio', 'Connect it and their coach’s corrections land straight in the app.'],
   coach: ['Is their coach here?', 'Pick who teaches them. Their corrections land straight in the app.'],
   recall: ['Recall their last lesson', 'Type what the coach worked on. We’ll turn it into focus points they can train tonight.'],
@@ -335,9 +356,9 @@ const STYLES = [
   { v: 'Latin & Ballroom', t: 'Both styles', d: 'Ten Dance — all 10 dances tracked separately' },
 ];
 const LEVELS = [
-  { v: 'Beginners', t: 'Beginners / Starters / Newcomer', d: 'First-time or novice competitors · basic figures', pips: 1 },
-  { v: 'Intermediate', t: 'Intermediate / Novice', d: 'Mid-tier · more technical dances', pips: 3 },
-  { v: 'Advanced', t: 'Advanced / Open', d: 'Top-tier amateur or professional · full routines', pips: 5 },
+  { v: 'Beginners', t: 'Beginner / Newcomer', d: 'First-time or novice competitors, basic figures' },
+  { v: 'Intermediate', t: 'Intermediate / Novice', d: 'Mid-tier, more technical dances' },
+  { v: 'Advanced', t: 'Advanced / Open', d: 'Top-tier amateur or professional, full routines' },
 ];
 const AGES = [
   { v: 'Juvenile', t: 'Juvenile', d: 'Under 12' },
@@ -422,31 +443,33 @@ function weeklyTarget(a) {
   return Math.max(30, Math.round((a.solo * 30 + (a.lessons / 4.33) * 45) / 10) * 10);
 }
 
-// ── screen 00 · welcome ─────────────────────────────────────────────────────
-// The comp's one fully authored moment: the gap between two lessons drawn as a
-// rail that fills, then the headline rising line by line out of its own mask.
-// The entrance is for the first sight of the app, not for every return to this
-// screen: once it has played, coming back (Back from the role step, signing out)
-// shows the finished frame. Module scope, so it plays again only after the app
-// process is killed.
+// DEV ONLY — sample content for the design-review jumps (never reaches a server)
+const DEV_FOCUS = [
+  { dance: 'Rumba', tier: 'critical', name: 'Rumba walk: settle into the standing leg', drills: 3, minutes: 12 },
+  { dance: 'Samba', tier: 'this week', name: 'Samba bounce: keep it through the whole bar', drills: 3, minutes: 12 },
+  { dance: 'Cha Cha', tier: 'this week', name: 'Cha-cha lock: cross from the knee', drills: 2, minutes: 10 },
+];
+const DEV_STUDIOS = ['Acton Ballroom Centre', 'Bellini Dance Studio', 'Imperial Dance Academy', 'Latin Motion London', 'Starlight Dancesport']
+  .map((name, i) => ({ id: `dev-studio-${i}`, name }));
+const DEV_COACHES = [{ id: 'dev-coach-0', name: 'Marco Bellini', dance_style: 'Latin', studio_id: 'dev-studio-1' }];
+
+// ── screen 00 · welcome (DO-Hook) ───────────────────────────────────────────
+// The gap between two lessons drawn as a rail that fills, then the headline
+// rising line by line out of its own mask. The entrance is for the first sight
+// of the app, not for every return to this screen: once it has played, coming
+// back (Back from the role step, signing out) shows the finished frame. Module
+// scope, so it plays again only after the app process is killed.
 let welcomePlayed = false;
 
 function Welcome({ onStart, onSignIn }) {
   const [instant] = useState(() => welcomePlayed);
-  const fill = useRef(new Animated.Value(instant ? 1 : 0)).current;      // .rail .fill + .spark
-  const lit = useRef(new Animated.Value(instant ? 1 : 0)).current;       // .rail .d.b
-  const drift = useRef(new Animated.Value(0)).current;     // .glow
+  const fill = useRef(new Animated.Value(instant ? 1 : 0)).current;      // the rail's gold line + spark
+  const lit = useRef(new Animated.Value(instant ? 1 : 0)).current;       // the Saturday ring
   const [railW, setRailW] = useState(0);
 
   useEffect(() => {
     welcomePlayed = true;
-    // the ambient drift is not part of the entrance, so it always runs
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(drift, { toValue: 1, duration: 12000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-      Animated.timing(drift, { toValue: 0, duration: 12000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-    ]));
-    loop.start();
-    if (instant) return () => loop.stop();
+    if (instant) return;
     Animated.sequence([
       Animated.delay(420),
       Animated.timing(fill, { toValue: 1, duration: 900, easing: OUT, useNativeDriver: false }),
@@ -455,79 +478,67 @@ function Welcome({ onStart, onSignIn }) {
       Animated.delay(1300),
       Animated.timing(lit, { toValue: 1, duration: 400, easing: OUT, useNativeDriver: false }),
     ]).start();
-    return () => loop.stop();
-  }, [fill, lit, drift, instant]);
+  }, [fill, lit, instant]);
 
   return (
     <View style={s.w0}>
-      <Animated.View pointerEvents="none" style={[s.glow, {
-        opacity: drift.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1] }),
-        transform: [
-          { translateX: drift.interpolate({ inputRange: [0, 1], outputRange: [0, 16] }) },
-          { translateY: drift.interpolate({ inputRange: [0, 1], outputRange: [0, -12] }) },
-          { scale: drift.interpolate({ inputRange: [0, 1], outputRange: [1, 1.1] }) },
-        ],
-      }]}>
-        <Svg width="100%" height="100%">
-          <Defs>
-            <RadialGradient id="glow" cx="50%" cy="50%" rx="50%" ry="50%">
-              <Stop offset="0" stopColor={T.gold} stopOpacity="0.26" />
-              <Stop offset="0.44" stopColor={T.gold} stopOpacity="0.06" />
-              <Stop offset="1" stopColor={T.gold} stopOpacity="0" />
-            </RadialGradient>
-          </Defs>
-          <Ellipse cx="50%" cy="50%" rx="50%" ry="50%" fill="url(#glow)" />
-        </Svg>
-      </Animated.View>
+      <View style={s.w0Body}>
+        <Rise delay={0.05} duration={700} instant={instant} style={s.brand}>
+          <Image source={require('../../assets/splash-icon.png')} style={s.brandMark} />
+          <Text style={s.brandT}>InBetween</Text>
+        </Rise>
 
-      <Rise delay={0.05} duration={700} instant={instant}><Text style={s.wordmark}>InBetween</Text></Rise>
-
-      <View style={s.mass}>
+        <View style={s.w0Gap1} />
         <Rise delay={0.18} duration={600} style={s.span} instant={instant}>
+          <View style={s.rail}>
+            <View style={s.railDot} />
+            <View style={s.railLine} onLayout={(e) => setRailW(e.nativeEvent.layout.width)}>
+              <Animated.View style={[s.railFill, { width: fill.interpolate({ inputRange: [0, 1], outputRange: [0, railW] }) }]}>
+                <LinearGradient colors={['rgba(232,181,48,0.10)', '#F0C24A', Dome.goldSoft]} locations={[0, 0.55, 1]}
+                  start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={{ width: railW, height: 2 }} />
+              </Animated.View>
+              <Animated.View style={[s.spark, {
+                opacity: fill.interpolate({ inputRange: [0, 0.12, 0.92, 1], outputRange: [0, 1, 1, 0] }),
+                transform: [{ translateX: fill.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(0, railW - 5)] }) }],
+              }]} />
+            </View>
+            <Animated.View style={[s.railRing, {
+              borderColor: lit.interpolate({ inputRange: [0, 1], outputRange: ['rgba(255,255,255,0.28)', '#FFFFFF'] }),
+            }]} />
+          </View>
           <View style={s.ends}>
             <Text style={s.endT}>Tue · lesson</Text>
+            <View style={s.mid}>
+              <Text style={s.midN} allowFontScaling={false}>96</Text>
+              <Text style={s.midT}>hours on your own</Text>
+            </View>
             <Text style={s.endT}>Sat · lesson</Text>
           </View>
-          <View style={s.rail} onLayout={(e) => setRailW(e.nativeEvent.layout.width)}>
-            <View style={s.railBase} />
-            <Animated.View style={[s.railFill, { width: fill.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(0, railW - 6)] }) }]}>
-              <LinearGradient colors={['rgba(232,181,48,0.35)', T.gold]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
-            </Animated.View>
-            <Animated.View style={[s.spark, {
-              opacity: fill.interpolate({ inputRange: [0, 0.12, 0.92, 1], outputRange: [0, 1, 1, 0] }),
-              transform: [{ translateX: fill.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(0, railW - 8)] }) }],
-            }]} />
-            <View style={[s.dot, s.dotA]} />
-            <Animated.View style={[s.dot, s.dotB, {
-              backgroundColor: lit.interpolate({ inputRange: [0, 1], outputRange: ['rgba(255,255,255,0.28)', T.gold] }),
-            }]} />
-          </View>
-          <Rise delay={0.9} instant={instant}><Text style={s.mid}>96 hours on your own</Text></Rise>
         </Rise>
+        <View style={s.w0Gap2} />
 
-        {/* @keyframes lineup — each line climbs out of its own overflow mask */}
-        <View>
+        <View style={s.w0Copy}>
+          {/* each line climbs out of its own overflow mask */}
           <LineUp delay={1.05} instant={instant}>The lesson ends.</LineUp>
           <LineUp delay={1.17} instant={instant}>The work doesn’t.</LineUp>
+          <Rise delay={1.45} duration={600} instant={instant}>
+            <Text style={s.w0p}>
+              Every correction your coach gives you, kept and turned into what you practise tonight.
+            </Text>
+          </Rise>
         </View>
-
-        <Rise delay={1.45} duration={600} instant={instant}>
-          <Text style={s.w0p}>
-            Every correction your coach gives you, kept — and turned into what you practise tonight.
-          </Text>
-        </Rise>
       </View>
 
       <Rise delay={1.6} duration={600} style={s.acts0} instant={instant}>
         <Cta label="Start" onPress={onStart} />
         <TouchableOpacity onPress={onSignIn} style={s.ghost} accessibilityRole="button">
-          <Text style={[s.ghostT, s.ghostOnDark]}>I already have an account</Text>
+          <Text style={s.ghostT}>I already have an account</Text>
         </TouchableOpacity>
         <Text style={s.legal0}>
           By continuing you agree to our{' '}
           <Text style={s.legal0Link} onPress={() => Linking.openURL(TERMS_URL)} accessibilityRole="link">Terms</Text>
           {' '}and{' '}
-          <Text style={s.legal0Link} onPress={() => Linking.openURL(PRIVACY_URL)} accessibilityRole="link">Privacy Policy</Text>.
+          <Text style={s.legal0Link} onPress={() => Linking.openURL(PRIVACY_URL)} accessibilityRole="link">Privacy{'\u00A0'}Policy</Text>.
         </Text>
       </Rise>
     </View>
@@ -536,8 +547,8 @@ function Welcome({ onStart, onSignIn }) {
 
 // Each sentence is one line that climbs out of its own mask. On two lines the
 // first was already inside the mask before the climb began — so each line is
-// held to one (the font shrinks to fit, as the comp's lines never wrap) and
-// starts exactly its own measured height below the mask.
+// held to one (the font shrinks to fit) and starts exactly its own measured
+// height below the mask.
 function LineUp({ delay, instant = false, children }) {
   const v = useRef(new Animated.Value(instant ? 1 : 0)).current;
   const [h, setH] = useState(0);
@@ -564,6 +575,7 @@ function LineUp({ delay, instant = false, children }) {
 // ── the flow ────────────────────────────────────────────────────────────────
 export default function OnboardingScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
+  const top = useDomeTop();
   const [a, setA] = useState({
     role: '', style: '', level: '', age: '', solo: 0, soloLabel: '', lessons: 3,
     studioId: null, studioName: '', noStudio: false, createStudio: false,
@@ -652,6 +664,24 @@ export default function OnboardingScreen({ navigation, route }) {
     navigation.setParams({ startAt: undefined });
   }, [startAt]);
 
+  // DEV ONLY — design review: params { devStep, devA } open a step directly,
+  // with sample answers, and keep the studio/coach steps off the network.
+  const devStep = __DEV__ ? route?.params?.devStep : undefined;
+  const devRef = useRef(false);
+  useEffect(() => {
+    if (!__DEV__ || !devStep) return;
+    devRef.current = true;
+    set({
+      role: 'student', style: 'Latin', level: 'Intermediate', lessons: 4,
+      solo: 1.5, soloLabel: '1 to 2 times a week',
+      focus: ['focusLocked', 'focusLive'].includes(devStep) ? DEV_FOCUS : [],
+      ...(route.params.devA || {}),
+    });
+    if (route.params.devQuery != null) setQuery(route.params.devQuery);
+    setDir(1);
+    setStep(devStep);
+  }, [devStep, route?.params?.devA, route?.params?.devQuery]);
+
   // The invitation email opens the app on a link carrying the email code.
   useEffect(() => {
     const open = (url) => {
@@ -684,6 +714,7 @@ export default function OnboardingScreen({ navigation, route }) {
 
   useEffect(() => {
     if (step !== 'coach') return;
+    if (__DEV__ && devRef.current) { setCoaches(DEV_COACHES); setCoachesLoading(false); return; }
     let cancelled = false;
     setCoachesLoading(true);
     // The directory, not the profile: this screen runs before the account
@@ -699,6 +730,7 @@ export default function OnboardingScreen({ navigation, route }) {
 
   useEffect(() => {
     if (step !== 'studio') return;
+    if (__DEV__ && devRef.current) { setStudios(DEV_STUDIOS); setStudiosLoading(false); return; }
     let cancelled = false;
     setStudiosLoading(true);
     supabase.from('studios').select('id, name').order('name', { ascending: true })
@@ -1198,7 +1230,7 @@ export default function OnboardingScreen({ navigation, route }) {
   function body() {
     switch (step) {
       case 'role': return (
-        <Q h1="How will you use InBetween?" sub="This sets up your home screen from the start." plan={planLine}>
+        <Q h1="How will you use InBetween?" sub="This sets up your home screen from the start.">
           {ROLES.map((r, i) => (
             <Opt key={r.v} t={r.t} d={r.d} on={a.role === r.v} delay={0.1 + i * 0.06}
               onPress={() => { haptic(); set({ role: r.v }); }} />
@@ -1218,7 +1250,7 @@ export default function OnboardingScreen({ navigation, route }) {
       case 'level': return (
         <Q plan={planLine} {...qc(copy('level', 'Where are you now?', 'Your level sets the depth of the corrections you’ll get.'))}>
           {LEVELS.map((r, i) => (
-            <Rung key={r.v} t={r.t} d={r.d} filled={r.pips} total={5} on={a.level === r.v} delay={0.1 + i * 0.06}
+            <Opt key={r.v} t={r.t} d={r.d} on={a.level === r.v} delay={0.1 + i * 0.06}
               onPress={() => { haptic(); set({ level: r.v }); }} />
           ))}
         </Q>
@@ -1240,54 +1272,51 @@ export default function OnboardingScreen({ navigation, route }) {
         </Q>
       );
       case 'lessons': return (
-        <Q plan={planLine} {...qc(copy('lessons', 'Private lessons a month?', 'On average — reminders get timed around them.'))}>
-          <View style={s.count}>
-            <View style={s.ctl}>
-              <TouchableOpacity style={[s.rnd, a.lessons === 0 && s.rndOff]} onPress={() => stepLessons(-1)}
-                disabled={a.lessons === 0} accessibilityRole="button" accessibilityLabel="One fewer lesson">
-                <Text style={s.rndT}>−</Text>
-              </TouchableOpacity>
+        <Q top={44} plan={planLine} {...qc(copy('lessons', 'Private lessons a month?', 'On average. Reminders get timed around them.'))}>
+          <View style={s.ctl}>
+            <GlassIconButton size={60} iconNode={<Text style={s.rndT}>−</Text>} onPress={() => stepLessons(-1)}
+              disabled={a.lessons === 0} label="One fewer lesson" />
+            <View style={s.countBox}>
               <Animated.Text style={[s.countN, { transform: [{ scale: bump }] }]} allowFontScaling={false} numberOfLines={1}>
                 {lessonsLabel(a.lessons)}
               </Animated.Text>
-              <TouchableOpacity style={[s.rnd, a.lessons === 10 && s.rndOff]} onPress={() => stepLessons(1)}
-                disabled={a.lessons === 10} accessibilityRole="button" accessibilityLabel="One more lesson">
-                <Text style={s.rndT}>+</Text>
-              </TouchableOpacity>
             </View>
-            <Text style={s.cons}>
-              <Text style={s.consB}>{a.lessons * 12}{a.lessons >= 10 ? '+' : ''}</Text> a year · 45 min each
-            </Text>
-            <Text style={s.cons}>Set it to zero if you only take group lessons.</Text>
+            <GlassIconButton size={60} iconNode={<Text style={s.rndT}>+</Text>} onPress={() => stepLessons(1)}
+              disabled={a.lessons === 10} label="One more lesson" />
           </View>
+          <Text style={s.cons}>{a.lessons * 12}{a.lessons >= 10 ? '+' : ''} a year · 45 min each</Text>
+          <Text style={s.consNote}>Set it to zero if you only take group lessons.</Text>
         </Q>
       );
       case 'studio': return (
-        <Q plan={planLine} {...qc(copy('studio', 'Find your studio',
+        <Q top={22} plan={planLine} {...qc(copy('studio', 'Find your studio',
           isCoach ? 'Connect it to sync your lessons and your student list.' : 'Connect it and your coach’s corrections land straight in your app.'))}>
           <View style={s.search}>
             <SearchIcon />
             <TextInput style={s.searchIn} value={query} placeholder="Search studios…" placeholderTextColor={T.ink3}
+              keyboardAppearance="dark"
               onChangeText={(t) => { setQuery(t); set({ studioId: null, createStudio: false }); }} autoCorrect={false} />
           </View>
           {studiosLoading ? <ActivityIndicator color={T.gold} style={{ marginTop: 24 }} /> : (
-            <View style={{ marginTop: 16 }}>
-              {filterStudios(studios, query).slice(0, 5).map((st, i) => (
-                <Opt key={st.id} t={st.name} on={a.studioId === st.id} delay={0.1 + i * 0.06}
-                  onPress={() => { haptic(); set({ studioId: st.id, studioName: st.name, noStudio: false, createStudio: false }); }} />
-              ))}
-              {isCoach && query.trim().length >= 2 && !hasExactMatch(studios, query.trim()) && (
-                <Opt t={`Create “${query.trim()}”`} d="We’ll set it up with you after sign-up" on={a.createStudio} delay={0.1}
-                  onPress={() => { haptic(); set({ createStudio: true, studioId: null, studioName: query.trim(), noStudio: false }); }} />
-              )}
-              <AddRow title="Can’t find your studio?"
-                onPress={() => { haptic(); setNoticeFor('studio'); set({ studioId: null, createStudio: false, studioName: '' }); }} />
+            <View>
+              <ListCard>
+                {filterStudios(studios, query).slice(0, 5).map((st) => (
+                  <ListRow key={st.id} t={st.name} on={a.studioId === st.id}
+                    onPress={() => { haptic(); set({ studioId: st.id, studioName: st.name, noStudio: false, createStudio: false }); }} />
+                ))}
+                {isCoach && query.trim().length >= 2 && !hasExactMatch(studios, query.trim()) && (
+                  <ListRow t={`Create “${query.trim()}”`} d="We’ll set it up with you after sign-up" on={a.createStudio}
+                    onPress={() => { haptic(); set({ createStudio: true, studioId: null, studioName: query.trim(), noStudio: false }); }} />
+                )}
+                <AddRow title="Can’t find your studio?"
+                  onPress={() => { haptic(); setNoticeFor('studio'); set({ studioId: null, createStudio: false, studioName: '' }); }} />
+              </ListCard>
               {noticeFor === 'studio' && (
                 <Notice
                   lead="Can’t find your studio?"
                   body={isCoach
-                    ? 'Submit its name and we’ll add it with your account — this won’t hold up your setup.'
-                    : 'Without one, nothing syncs automatically — you’ll add lessons and coaches by hand.'}
+                    ? 'Submit its name and we’ll add it with your account. This won’t hold up your setup.'
+                    : 'Without one, nothing syncs automatically. You’ll add lessons and coaches by hand.'}
                   inviteLabel={isCoach ? 'Submit my studio' : 'Invite them'}
                   invited={invited === 'studio'}
                   onInvite={() => {
@@ -1304,21 +1333,23 @@ export default function OnboardingScreen({ navigation, route }) {
       );
       case 'coach': return (
         <Q plan={planLine} {...qc(copy('coach', 'Is your coach here?',
-          a.studioName ? `${a.studioName} — pick who teaches you. Their corrections land straight in your app.`
+          a.studioName ? `${a.studioName}: pick who teaches you. Their corrections land straight in your app.`
             : 'Pick who teaches you. Their corrections land straight in your app.'))}>
           {coachesLoading ? <ActivityIndicator color={T.gold} style={{ marginTop: 24 }} /> : (
             <View>
-              {coaches.map((c, i) => (
-                <Opt key={c.id} t={c.name || 'Coach'} d={[c.dance_style, a.studioName].filter(Boolean).join(' · ')}
-                  on={a.coachId === c.id} delay={0.1 + i * 0.06}
-                  onPress={() => { haptic(); set({ coachId: c.id, coachName: c.name || 'Coach', noCoach: false }); }} />
-              ))}
-              <AddRow title="Can’t find your coach?"
-                onPress={() => { haptic(); setNoticeFor('coach'); set({ coachId: null, coachName: '' }); }} />
+              <ListCard>
+                {coaches.map((c) => (
+                  <ListRow key={c.id} t={c.name || 'Coach'} d={[c.dance_style, a.studioName].filter(Boolean).join(' · ')}
+                    on={a.coachId === c.id}
+                    onPress={() => { haptic(); set({ coachId: c.id, coachName: c.name || 'Coach', noCoach: false }); }} />
+                ))}
+                <AddRow title="Can’t find your coach?"
+                  onPress={() => { haptic(); setNoticeFor('coach'); set({ coachId: null, coachName: '' }); }} />
+              </ListCard>
               {noticeFor === 'coach' && (
                 <Notice
                   lead="Can’t find your coach?"
-                  body="Without one you get focus points from your own recall — new ones come from corrections a coach captures in your lessons."
+                  body="Without one you get focus points from your own recall. New ones come from corrections a coach captures in your lessons."
                   inviteLabel="Invite them"
                   invited={invited === 'coach'}
                   onInvite={() => { haptic(); setInvited('coach'); set({ noCoach: true }); }}
@@ -1349,41 +1380,48 @@ export default function OnboardingScreen({ navigation, route }) {
 
       case 'analysing': return <Analysing style={a.style} />;
 
+      // DO-Ready: the count large, tonight's minutes and drills beside it; the
+      // first point legible (proof it came from their own words), the rest veiled.
       case 'focusLocked': return (
-        <Q h1={`${fpWord(a.focus.length)}, ready`}
-          sub={`Pulled from your own words. ${a.focus.reduce((t, f) => t + f.minutes, 0)} minutes of work tonight.`}>
-          {a.focus.map((f, i) => (
-            <Rise key={f.name + i} delay={0.1 + i * 0.06}>
-              {/* the comp keeps the first title legible: one real piece of the
-                  answer, enough to prove it came from their own words */}
-              <View style={s.fpc}>
-                <Text style={s.fpEb}>{[f.dance, f.tier === 'critical' ? 'critical' : 'this week'].filter(Boolean).join(' · ')}</Text>
-                <Veil on={i > 0}><Text style={s.fpB}>{f.name}</Text></Veil>
-                <Veil on><Text style={s.fpS}>{f.drills} drills · {f.minutes} min{f.subtitle ? ` · ${f.subtitle}` : ''}</Text></Veil>
+        <View>
+          <Rise style={s.ready}>
+            <View accessibilityRole="header" accessibilityLabel={`${fpWord(a.focus.length)}, ready`}>
+              <Text style={s.readyN} allowFontScaling={false}>{a.focus.length}</Text>
+              <Text style={s.readyL}>focus point{a.focus.length === 1 ? '' : 's'}, ready</Text>
+            </View>
+            <View style={s.readyStats}>
+              <View style={s.readyStat}>
+                <Text style={s.readyStatN}>{a.focus.reduce((t, f) => t + (f.minutes || 0), 0)}</Text>
+                <Text style={s.readyStatU} numberOfLines={1}>min tonight</Text>
               </View>
-            </Rise>
-          ))}
-          <Rise delay={0.34}>
-            <View style={s.lockbar}>
-              <LockIcon color={T.goldInk} size={16} />
-              <Text style={s.lockT}>Create your account to unlock them and keep them forever.</Text>
+              <View style={s.readyRule} />
+              <View style={s.readyStat}>
+                <Text style={s.readyStatN}>{a.focus.reduce((t, f) => t + (f.drills || 0), 0)}</Text>
+                <Text style={s.readyStatU} numberOfLines={1}>drills</Text>
+              </View>
             </View>
           </Rise>
-        </Q>
+          <Rise delay={0.05}><Text style={s.readySub}>Pulled from your own words.</Text></Rise>
+          <View style={s.fpList}>
+            {a.focus.map((f, i) => (
+              <Rise key={f.name + i} delay={0.1 + i * 0.06}>
+                <FpCard f={f} warm={i === 0} veiled={i > 0} />
+              </Rise>
+            ))}
+          </View>
+        </View>
       );
 
       case 'focusLive': return (
-        <Q h1={`You’re in, ${a.name.trim().split(/\s+/)[0] || 'welcome'}`} big
-          sub={`${fpWord(a.focus.length)} from your last lesson — ready tonight.`}>
-          {a.focus.map((f, i) => (
-            <Rise key={f.name + i} delay={0.1 + i * 0.18}>
-              <View style={s.fpc}>
-                <Text style={s.fpEb}>{[f.dance, f.tier === 'critical' ? 'critical' : 'this week'].filter(Boolean).join(' · ')}</Text>
-                <Text style={s.fpB}>{f.name}</Text>
-                <Text style={s.fpS}>{f.drills} drills · {f.minutes} min{f.subtitle ? ` · ${f.subtitle}` : ''}</Text>
-              </View>
-            </Rise>
-          ))}
+        <Q h1={`You’re in, ${a.name.trim().split(/\s+/)[0] || 'welcome'}`}
+          sub={`${fpWord(a.focus.length)} from your last lesson, ready tonight.`}>
+          <View style={{ gap: 10 }}>
+            {a.focus.map((f, i) => (
+              <Rise key={f.name + i} delay={0.1 + i * 0.18}>
+                <FpCard f={f} warm={i === 0} />
+              </Rise>
+            ))}
+          </View>
         </Q>
       );
 
@@ -1413,7 +1451,7 @@ export default function OnboardingScreen({ navigation, route }) {
       ) : (
         <Q h1="Your mobile number"
           sub="We’ll text you a code. The permission comes from you, so the number has to be yours.">
-          <Rise delay={0.05}><PhoneField label="Mobile number" country={a.signupPhoneCountry}
+          <Rise delay={0.05}><PhoneField dome label="Mobile number" country={a.signupPhoneCountry}
             onCountry={(iso) => set({ signupPhoneCountry: iso })} value={a.signupPhone}
             onChange={(t) => set({ signupPhone: t })} /></Rise>
           {!!error && <Text style={s.err}>{error}</Text>}
@@ -1433,12 +1471,12 @@ export default function OnboardingScreen({ navigation, route }) {
 
       case 'signupConsent': return (
         <Q h1="Your permission">
-          {(a.signupCopy?.copy?.checks || []).map((line, i) => (
-            <Rise key={line} delay={0.08 + i * 0.06}>
-              <CheckRow label={line} on={a.checks[i]}
+          <ListCard delay={0.08}>
+            {(a.signupCopy?.copy?.checks || []).map((line, i, all) => (
+              <CheckRow key={line} label={line} on={a.checks[i]} last={i === all.length - 1}
                 onPress={() => { haptic(); set({ checks: a.checks.map((c, k) => (k === i ? !c : c)) }); }} />
-            </Rise>
-          ))}
+            ))}
+          </ListCard>
         </Q>
       );
 
@@ -1471,7 +1509,7 @@ export default function OnboardingScreen({ navigation, route }) {
               onChange={(t) => set({ parentFirstName: t })} placeholder="Sarah" autoCapitalize="words" /></Rise>
             <Rise delay={0.04}><Field label="Parent’s email" value={a.parentEmail} onChange={(t) => set({ parentEmail: t })}
               placeholder="sarah@email.com" autoCapitalize="none" autoCorrect={false} keyboardType="email-address" /></Rise>
-            <Rise delay={0.08}><PhoneField label="Parent’s mobile number" country={a.parentPhoneCountry}
+            <Rise delay={0.08}><PhoneField dome label="Parent’s mobile number" country={a.parentPhoneCountry}
               onCountry={(iso) => set({ parentPhoneCountry: iso })} value={a.parentPhone}
               onChange={(t) => set({ parentPhone: t })} /></Rise>
           </View>
@@ -1560,12 +1598,12 @@ export default function OnboardingScreen({ navigation, route }) {
 
       case 'parentConsent': return (
         <Q h1="Your permission">
-          {(a.consent?.copy?.checks || []).map((line, i) => (
-            <Rise key={line} delay={0.08 + i * 0.06}>
-              <CheckRow label={line} on={a.checks[i]}
+          <ListCard delay={0.08}>
+            {(a.consent?.copy?.checks || []).map((line, i, all) => (
+              <CheckRow key={line} label={line} on={a.checks[i]} last={i === all.length - 1}
                 onPress={() => { haptic(); set({ checks: a.checks.map((c, k) => (k === i ? !c : c)) }); }} />
-            </Rise>
-          ))}
+            ))}
+          </ListCard>
         </Q>
       );
 
@@ -1589,18 +1627,16 @@ export default function OnboardingScreen({ navigation, route }) {
 
       case 'recap': return (
         <Q plan={planLine} h1="Does this look right?" sub="Tap anything to change it.">
-          <Rise delay={0.1}>
-            <View style={s.recap}>
-              <Row k="Role" v={isCoach ? 'Coach' : isParent ? 'Parent' : 'Student'} onPress={() => go('role', -1)} first />
+          <ListCard>
+              <Row k="Role" v={isCoach ? 'Coach' : isParent ? 'Parent' : 'Student'} onPress={() => go('role', -1)} />
               <Row k="Style" v={a.style} onPress={() => go('style', -1)} />
               {!isCoach && <Row k="Level" v={a.level} onPress={() => go('level', -1)} />}
               {!isCoach && <Row k="Age" v={a.age} onPress={() => go('age', -1)} />}
               {!isCoach && <Row k="Solo" v={a.soloLabel} onPress={() => go('solo', -1)} />}
               {!isCoach && <Row k="Lessons" v={`${lessonsLabel(a.lessons)} a month`} onPress={() => go('lessons', -1)} />}
-              <Row k="Studio" v={a.studioName || 'Not connected'} onPress={() => go('studio', -1)} />
-              {!isCoach && <Row k="Coach" v={a.coachName || (a.noCoach ? 'Not connected' : '—')} onPress={() => go('coach', -1)} />}
-            </View>
-          </Rise>
+              <Row k="Studio" v={a.studioName || 'Not connected'} onPress={() => go('studio', -1)} last={isCoach} />
+              {!isCoach && <Row k="Coach" v={a.coachName || (a.noCoach ? 'Not connected' : '—')} onPress={() => go('coach', -1)} last />}
+          </ListCard>
         </Q>
       );
 
@@ -1676,11 +1712,11 @@ export default function OnboardingScreen({ navigation, route }) {
       );
 
       case 'planReady': return (
-        <Q h1="Your account is ready." sub="Add your first lesson whenever you’re ready — focus points come from it.">
+        <Q h1="Your account is ready." sub="Add your first lesson whenever you’re ready. Focus points come from it.">
           <Rise delay={0.1}>
-            <View style={s.pcard}>
+            <DomeCard tone="warm" radius={28} contentStyle={s.pcard}>
               <View style={s.peb}>
-                <Text style={s.pebT}>WEEKLY TARGET</Text>
+                <Text style={s.pebT}>Weekly target</Text>
                 <Text style={s.pebT}>{[a.level, a.style].filter(Boolean).join(' · ') || 'Your training'}</Text>
               </View>
               <View style={s.pd1}>
@@ -1692,7 +1728,7 @@ export default function OnboardingScreen({ navigation, route }) {
                 Built from <Text style={s.ppB}>{a.soloLabel.toLowerCase() || 'solo practice'}</Text> and{' '}
                 <Text style={s.ppB}>{lessonsLabel(a.lessons)} private lesson{a.lessons === 1 ? '' : 's'}</Text> a month.
               </Text>
-            </View>
+            </DomeCard>
           </Rise>
         </Q>
       );
@@ -1739,7 +1775,7 @@ export default function OnboardingScreen({ navigation, route }) {
       );
 
       default: return ( // account
-        <Q h1={isCoach ? (COACH_CARD_ONBOARDING ? 'Publish your coach card' : 'Create your account') : 'Create your account'}
+        <Q large top={28} h1={isCoach ? (COACH_CARD_ONBOARDING ? 'Publish your coach card' : 'Create your account') : 'Create your account'}
           sub={isCoach ? (COACH_CARD_ONBOARDING ? 'Under a minute. Your card is built and waiting.' : 'Under a minute. Everything you just set up is already in.')
             : isParent ? 'Under a minute. The account is yours; the training is theirs.'
             : 'Under a minute. Everything you just set up is already in.'}>
@@ -1754,15 +1790,17 @@ export default function OnboardingScreen({ navigation, route }) {
           {!isParent && (
             <View style={s.perm}>
               <Rise delay={0.16}><Text style={s.permT}>Your permission</Text></Rise>
-              {accountChecks(isCoach).map((line, i) => (
-                <Rise key={line} delay={0.2 + i * 0.05}>
+              <ListCard delay={0.2}>
+                {accountChecks(isCoach).map((line, i, all) => (
                   <CheckRow
+                    key={line}
                     label={line}
                     on={a.acctChecks[i]}
+                    last={i === all.length - 1}
                     onPress={() => { haptic(); set({ acctChecks: a.acctChecks.map((c, k) => (k === i ? !c : c)) }); }}
                   />
-                </Rise>
-              ))}
+                ))}
+              </ListCard>
             </View>
           )}
           {!!error && <Text style={s.err}>{error}</Text>}
@@ -1771,10 +1809,16 @@ export default function OnboardingScreen({ navigation, route }) {
     }
   }
 
+  // Under the home indicator: the designs keep 44pt below the button.
+  const footBottom = Math.max(44, insets.bottom + 10);
+
   if (step === 'welcome') {
     return (
-      <View style={[s.phone, s.phoneDark, { paddingTop: insets.top, paddingBottom: insets.bottom + 8 }]}>
-        <Welcome onStart={() => go('role')} onSignIn={() => navigation.navigate('Login')} />
+      <View style={s.phone}>
+        <DomeBackground />
+        <View style={{ flex: 1, paddingTop: top, paddingBottom: footBottom }}>
+          <Welcome onStart={() => go('role')} onSignIn={() => navigation.navigate('Login')} />
+        </View>
       </View>
     );
   }
@@ -1799,8 +1843,9 @@ export default function OnboardingScreen({ navigation, route }) {
     : step === 'cred' ? 'Build my card'
     : step === 'recap' ? 'Looks right' : 'Continue';
 
+  // A line of explanation under the step's content (DO-Role draws it there).
   const whyLine = {
-    role: 'Switch roles any time — nothing is locked in.',
+    role: 'Switch roles any time, nothing is locked in.',
     studio: isCoach ? 'Submitting a studio never holds up your setup.'
       : 'Connecting a studio pulls in your coaches and lessons.',
     coach: 'They’ll see you in their student list once you join.',
@@ -1809,6 +1854,8 @@ export default function OnboardingScreen({ navigation, route }) {
     who: `${a.who.length} of 3 chosen`,
     alloc: allocLeft === 0 ? 'All 100 spent' : `${allocLeft} points left`,
   }[step];
+  // …and the one above the button (DO-Ready).
+  const footLine = step === 'focusLocked' ? 'Create your account to unlock them and keep them.' : '';
 
   function onCta() {
     if (step === 'minorWaiting') {
@@ -1829,59 +1876,61 @@ export default function OnboardingScreen({ navigation, route }) {
   }
 
   return (
-    <View style={[s.phone, { paddingTop: insets.top }]}>
-      {/* offset 0: RN pads by frame.y + height − (keyboard top − offset), and this
-          view's frame.y already includes the top inset — any offset became
-          empty space above the keyboard */}
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={0}>
-        {!['cardLive', 'focusLive', 'confirm', 'analysing', 'minorWaiting', 'parentDone'].includes(step) && <TopBar onBack={back} progress={progress} />}
-        <ScreenIn step={step} dir={dir}>
-          <ScrollView ref={scroller} contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
-            {body()}
-          </ScrollView>
-        </ScreenIn>
-        {step !== 'analysing' && (
-          <View style={[s.foot, { paddingBottom: keyboardUp ? 12 : insets.bottom + 20 }]}>
-            <LinearGradient colors={['rgba(242,240,235,0)', T.screen]} style={s.footFade} pointerEvents="none" />
-            {!!whyLine && !keyboardUp && <Text style={s.why}>{whyLine}</Text>}
-            {step === 'minorWaiting' && checkFails > 0 && !a.inviteClosed && a.inviteStatus !== 'approved' && (
-              <View style={s.checkFail} accessibilityLiveRegion="polite">
-                <Text style={s.checkFailT}>We couldn’t check just now. Try again in a few moments.</Text>
-                {checkFails >= 3 && (
-                  <TouchableOpacity onPress={contactSupport} accessibilityRole="link" hitSlop={10}>
-                    <Text style={s.checkContactT}>Still not working? <Text style={s.checkContactL}>Contact us</Text></Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            )}
-            <Cta label={ctaLabel} onPress={onCta} disabled={!gate} busy={busy} />
-          </View>
-        )}
-      </KeyboardAvoidingView>
+    <View style={s.phone}>
+      <DomeBackground />
+      <View style={{ flex: 1, paddingTop: top }}>
+        {/* offset 0: RN pads by frame.y + height − (keyboard top − offset), and this
+            view's frame.y already includes the top inset — any offset became
+            empty space above the keyboard */}
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          keyboardVerticalOffset={0}>
+          {!['cardLive', 'focusLive', 'confirm', 'analysing', 'minorWaiting', 'parentDone'].includes(step)
+            && <TopBar onBack={back} index={inFlow} total={flow.length} />}
+          <ScreenIn step={step} dir={dir}>
+            <ScrollView ref={scroller} contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" keyboardAppearance="dark">
+              {body()}
+              {!!whyLine && <Text style={s.whyIn}>{whyLine}</Text>}
+            </ScrollView>
+            {/* the scroll's last 22pt fade into the ground */}
+            <LinearGradient colors={['rgba(5,7,11,0)', Dome.bg]} style={s.scrollFade} pointerEvents="none" />
+          </ScreenIn>
+          {step !== 'analysing' && (
+            <View style={[s.foot, { paddingBottom: keyboardUp ? 12 : footBottom }]}>
+              {!!footLine && !keyboardUp && <Text style={s.why}>{footLine}</Text>}
+              {step === 'minorWaiting' && checkFails > 0 && !a.inviteClosed && a.inviteStatus !== 'approved' && (
+                <View style={s.checkFail} accessibilityLiveRegion="polite">
+                  <Text style={s.checkFailT}>We couldn’t check just now. Try again in a few moments.</Text>
+                  {checkFails >= 3 && (
+                    <TouchableOpacity onPress={contactSupport} accessibilityRole="link" hitSlop={10}>
+                      <Text style={s.checkContactT}>Still not working? <Text style={s.checkContactL}>Contact us</Text></Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
+              <Cta label={ctaLabel} onPress={onCta} disabled={!gate} busy={busy} />
+            </View>
+          )}
+        </KeyboardAvoidingView>
+      </View>
 
       {/* the studio a coach submits: created with the account, like "Create …" */}
       <Modal visible={studioPrompt} transparent animationType="fade" onRequestClose={() => setStudioPrompt(false)}>
         <KeyboardAvoidingView style={s.promptBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={s.prompt}>
+          <DomeCard radius={28} contentStyle={s.prompt}>
             <Text style={s.promptTitle}>Your studio’s name</Text>
             <Text style={s.promptSub}>We’ll add it with your account, so your lessons and students can sync to it.</Text>
             <View style={[s.fieldIn, s.promptField]}>
               <TextInput style={s.input} value={studioDraft} onChangeText={setStudioDraft} autoFocus
                 placeholder="Studio name" placeholderTextColor={T.ink3} autoCapitalize="words" returnKeyType="done"
+                keyboardAppearance="dark"
                 onSubmitEditing={() => { if (studioDraft.trim().length >= 2) confirmStudio(); }} />
             </View>
             <View style={s.promptActs}>
-              <TouchableOpacity style={s.promptCancel} onPress={() => setStudioPrompt(false)} accessibilityRole="button">
-                <Text style={s.promptCancelT}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[s.promptOk, studioDraft.trim().length < 2 && s.ctaOff]}
-                disabled={studioDraft.trim().length < 2} onPress={confirmStudio} accessibilityRole="button">
-                <Text style={s.promptOkT}>Submit</Text>
-              </TouchableOpacity>
+              <GhostButton label="Cancel" onPress={() => setStudioPrompt(false)} full style={{ flex: 1 }} />
+              <GoldButton label="Submit" onPress={confirmStudio} disabled={studioDraft.trim().length < 2} full style={{ flex: 1 }} />
             </View>
-          </View>
+          </DomeCard>
         </KeyboardAvoidingView>
       </Modal>
     </View>
@@ -1891,48 +1940,50 @@ export default function OnboardingScreen({ navigation, route }) {
 // role-aware copy → the two props Q takes
 const qc = ([h1, sub]) => ({ h1, sub });
 
-function Q({ h1, sub, plan, big, grow, children }) {
+// A question: the plan line, the title and its sub on the 22pt text gutter;
+// the answers on the 16pt card gutter, `top` below the sub.
+function Q({ h1, sub, plan, big, large, grow, top = 24, children }) {
   return (
     <View style={grow && s.grow}>
-      {!!plan && <Text style={s.plan}>{plan}</Text>}
-      <Rise><Text style={[s.h1, big && s.h1Big]}>{h1}</Text></Rise>
-      {!!sub && <Rise delay={0.05}><Text style={s.sub}>{sub}</Text></Rise>}
-      <View style={[s.qbody, grow && s.grow]}>{children}</View>
+      <View style={s.qhead}>
+        {!!plan && <Text style={s.plan}>{plan}</Text>}
+        {!!h1 && <Rise><Text style={[s.h1, !!plan && s.h1AfterPlan, large && s.h1Large, big && s.h1Big]}>{h1}</Text></Rise>}
+        {!!sub && <Rise delay={0.05}><Text style={[s.sub, big && s.subBig]}>{sub}</Text></Rise>}
+      </View>
+      <View style={[s.qbody, { marginTop: top }, grow && s.grow]}>{children}</View>
     </View>
   );
 }
 
 const COUNTS = ['No', 'One', 'Two', 'Three', 'Four', 'Five'];
-// The model returns fewer than three when the recall is thin, so the copy
-// counts what actually came back rather than promising three.
-const countWord = (n) => COUNTS[n] || String(n);
 const fpWord = (n) => `${COUNTS[n] || n} focus point${n === 1 ? '' : 's'}`;
 
-// .opt with a + avatar — the row that admits the list may not hold you
-// A way out of the list, so it stays slimmer than the choices in it: one line,
-// no subtitle — what continuing without one means is said by the notice it opens.
+// The last row of a list: the way out when the list may not hold you.
 function AddRow({ title, onPress }) {
   return (
-    <TouchableOpacity style={s.addRow} onPress={onPress} activeOpacity={0.9} accessibilityRole="button">
-      <View style={s.avAdd}><Text style={s.avAddT}>+</Text></View>
+    <TouchableOpacity style={s.addRow} onPress={onPress} activeOpacity={0.7} accessibilityRole="button">
+      <PlusIcon />
       <Text style={s.addRowT}>{title}</Text>
     </TouchableOpacity>
   );
 }
 
-// A consent box. Never ticked on arrival, and the whole row is the target, so
-// a parent is never hunting for a 22-point square.
-function CheckRow({ label, on, onPress }) {
+// A consent box. Never ticked on arrival, and the whole row is the target.
+// Rows sit in one card (DO-Register1), split by hairlines.
+function CheckRow({ label, on, onPress, last }) {
   return (
-    <TouchableOpacity style={[s.check, on && s.checkOn]} onPress={onPress} activeOpacity={0.85}
-      accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
-      <View style={[s.box, on && s.boxOn]}>{on ? <Check on size={13} width={3} /> : null}</View>
-      <Text style={s.checkT}>{label}</Text>
-    </TouchableOpacity>
+    <>
+      <TouchableOpacity style={s.check} onPress={onPress} activeOpacity={0.7}
+        accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
+        <View style={[s.box, on && s.boxOn]}>{on ? <Check on size={14} width={3} /> : null}</View>
+        <Text style={s.checkT}>{label}</Text>
+      </TouchableOpacity>
+      {!last && <View style={s.lsep} />}
+    </>
   );
 }
 
-// .notice — says what continuing without it actually costs, then offers both
+// Says what continuing without it actually costs, then offers both
 function Notice({ lead, body, inviteLabel, invited, onInvite, onSkip }) {
   return (
     <Rise>
@@ -1945,7 +1996,7 @@ function Notice({ lead, body, inviteLabel, invited, onInvite, onSkip }) {
           </TouchableOpacity>
           {!!onSkip && (
             <TouchableOpacity style={s.skip} onPress={onSkip} activeOpacity={0.85} accessibilityRole="button">
-              <Text style={s.laterT} numberOfLines={1}>Continue anyway</Text>
+              <Text style={s.skipT} numberOfLines={1}>Continue anyway</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -1954,7 +2005,7 @@ function Notice({ lead, body, inviteLabel, invited, onInvite, onSkip }) {
   );
 }
 
-// screen 10 — the orb turns while the three lines tick over in sequence
+// The orb turns while the three lines tick over in sequence
 function Analysing({ style }) {
   const spin = useRef(new Animated.Value(0)).current;
   const [done, setDone] = useState(0);
@@ -1970,7 +2021,7 @@ function Analysing({ style }) {
   return (
     <View style={s.load}>
       <Animated.View style={[s.orb, { transform: [{ rotate: spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] }]}>
-        <LinearGradient colors={[T.gold300, T.gold, 'rgba(232,181,48,0.15)']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+        <LinearGradient colors={[Dome.goldSoft, Dome.gold, 'rgba(240,194,74,0.12)']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
           style={StyleSheet.absoluteFill} />
         <View style={s.orbHole} />
       </Animated.View>
@@ -1986,254 +2037,271 @@ function Analysing({ style }) {
   );
 }
 
-function Row({ k, v, onPress, first }) {
+function Row({ k, v, onPress, last }) {
   return (
-    <TouchableOpacity style={[s.rrow, !first && s.rrowSep]} onPress={onPress} activeOpacity={0.7}
-      accessibilityRole="button" accessibilityLabel={`${k}: ${v}. Change it.`}>
-      <Text style={s.rk}>{k}</Text>
-      <Text style={s.rv} numberOfLines={1}>{v || '—'}</Text>
-      <Text style={s.re}>Edit</Text>
-    </TouchableOpacity>
+    <>
+      <TouchableOpacity style={s.rrow} onPress={onPress} activeOpacity={0.7}
+        accessibilityRole="button" accessibilityLabel={`${k}: ${v}. Change it.`}>
+        <Text style={s.rk}>{k}</Text>
+        <Text style={s.rv} numberOfLines={1}>{v || '—'}</Text>
+        <Text style={s.re}>Edit</Text>
+      </TouchableOpacity>
+      {!last && <View style={s.lsep} />}
+    </>
   );
 }
 
-// Sizes, spacing and colour below are the comp's, converted from its units:
-// em letter-spacing × font-size, unitless line-height × font-size.
+// A focus point as DO-Ready draws it: eyebrow, title, drills · minutes.
+function FpCard({ f, warm, veiled }) {
+  return (
+    <DomeCard tone={warm ? 'warm' : 'cool'} radius={26} contentStyle={s.fpc}>
+      <Veil on={veiled}>
+        <Text style={s.fpEb}>{[f.dance, f.tier === 'critical' ? 'critical' : 'this week'].filter(Boolean).join(' · ')}</Text>
+        <Text style={s.fpB}>{f.name}</Text>
+        <Text style={s.fpS}>{f.drills} drills · {f.minutes} min{f.subtitle ? ` · ${f.subtitle}` : ''}</Text>
+      </Veil>
+    </DomeCard>
+  );
+}
+
+// Sizes, spacing and colour below are the artboards' (1 CSS px = 1pt).
 const s = StyleSheet.create({
-  phone: { flex: 1, backgroundColor: T.screen },
-  phoneDark: { backgroundColor: T.dark },
-  scroll: { flexGrow: 1, paddingHorizontal: 24, paddingBottom: 34 },
+  phone: { flex: 1, backgroundColor: Dome.bg },
+  scroll: { flexGrow: 1, paddingBottom: 22 },
+  scrollFade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 22 },
 
-  // .top / .back / .shelf
-  top: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 24, paddingTop: 8 },
-  back: { width: 38, height: 38, borderRadius: 12, backgroundColor: T.card, alignItems: 'center', justifyContent: 'center',
-    shadowColor: '#0A0A0A', shadowOpacity: 0.08, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
-  shelf: { flex: 1, height: 6, borderRadius: 3, backgroundColor: 'rgba(10,10,10,0.10)', overflow: 'hidden' },
-  shelfFill: { height: '100%', borderRadius: 3, overflow: 'hidden' },
+  // the bar: back button, step dots, a 44pt spacer
+  top: { height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
+  dots: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dot: { width: 6, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.28)' },
+  dotDone: { backgroundColor: 'rgba(255,255,255,0.7)' },
+  dotNow: { width: 22, height: 3, borderRadius: 2 },
 
-  // .plan / h1 / .sub
-  plan: { marginTop: 14, fontFamily: Fonts.regular, fontSize: 12, lineHeight: 17, color: T.ink2 },
-  h1: { marginTop: 22, fontFamily: Fonts.bold, fontSize: 33, lineHeight: 35, letterSpacing: -1.16, color: T.ink },
-  h1Big: { fontSize: 29, lineHeight: 32, letterSpacing: -1, textAlign: 'center' },
-  sub: { marginTop: 10, fontFamily: Fonts.regular, fontSize: 14.5, lineHeight: 21, color: T.ink2 },
-  qbody: { marginTop: 22 },
+  // the question
+  qhead: { paddingTop: 26, paddingHorizontal: Dome.textSide },
+  plan: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: T.ink2 },
+  h1: { fontFamily: Fonts.medium, fontSize: 29, lineHeight: 34, letterSpacing: -0.4, color: T.ink },
+  h1AfterPlan: { marginTop: 6 },
+  h1Large: { fontSize: 34, lineHeight: 40 },
+  h1Big: { textAlign: 'center' },
+  sub: { marginTop: 10, fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: T.ink2 },
+  subBig: { textAlign: 'center' },
+  qbody: { paddingHorizontal: Dome.side },
   grow: { flex: 1, minHeight: 0 },
-  promptBackdrop: { flex: 1, backgroundColor: 'rgba(10,10,10,0.45)', justifyContent: 'center', paddingHorizontal: 24 },
-  prompt: { backgroundColor: T.screen, borderRadius: 20, padding: 22 },
-  promptTitle: { fontFamily: Fonts.bold, fontSize: 22, letterSpacing: -0.6, color: T.ink },
-  promptSub: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: T.ink2, marginTop: 6 },
+  whyIn: { marginTop: 4, marginHorizontal: Dome.textSide, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: T.ink2 },
+
+  promptBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', paddingHorizontal: 16 },
+  prompt: { padding: 23 },
+  promptTitle: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: T.ink },
+  promptSub: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: T.ink2, marginTop: 6 },
   promptField: { marginTop: 16 },
   promptActs: { flexDirection: 'row', gap: 10, marginTop: 18 },
-  promptCancel: { flex: 1, height: 50, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(10,10,10,0.22)',
-    alignItems: 'center', justifyContent: 'center' },
-  promptCancelT: { fontFamily: Fonts.semiBold, fontSize: 15, color: T.ink },
-  promptOk: { flex: 1, height: 50, borderRadius: 999, backgroundColor: T.gold, alignItems: 'center', justifyContent: 'center' },
-  promptOkT: { fontFamily: Fonts.semiBold, fontSize: 15, color: T.ink },
-  para: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 23, color: T.ink2 },
-  fieldNote: { marginTop: 14, fontFamily: Fonts.regular, fontSize: 13, lineHeight: 19, color: T.ink2 },
+
+  para: { marginHorizontal: 6, fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: T.ink2 },
+  fieldNote: { marginTop: 14, marginHorizontal: 6, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: T.ink2 },
   youBlock: { marginTop: 22, paddingTop: 20, borderTopWidth: 1, borderTopColor: T.line },
-  youNote: { marginTop: 8, fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 17, color: T.ink3 },
-  waitActs: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 22 },
-  bullet: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 12,
+  youNote: { marginTop: 8, paddingLeft: 6, fontFamily: Fonts.regular, fontSize: 13, lineHeight: 17, color: T.ink2 },
+  waitActs: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 22, marginHorizontal: 6 },
+  bullet: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 13, marginHorizontal: 6,
     borderBottomWidth: 1, borderBottomColor: T.line },
-  bulletDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: T.gold, marginTop: 8 },
-  bulletT: { flex: 1, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 22, color: T.ink },
-  check: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, backgroundColor: T.card, borderRadius: 14,
-    borderWidth: 1, borderColor: T.line2, paddingVertical: 16, paddingHorizontal: 16, marginBottom: 10 },
-  checkOn: { borderWidth: 2, borderColor: T.gold, paddingVertical: 15, paddingHorizontal: 15 },
-  box: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: 'rgba(10,10,10,0.30)',
+  bulletDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: T.gold, marginTop: 8.5 },
+  bulletT: { flex: 1, fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: T.ink },
+  check: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, paddingTop: 15, paddingBottom: 15, paddingLeft: 20, paddingRight: 18 },
+  box: { width: 24, height: 24, borderRadius: 8, borderWidth: 1.5, borderColor: T.ink3,
     alignItems: 'center', justifyContent: 'center', marginTop: 1 },
-  boxOn: { backgroundColor: T.gold, borderColor: T.gold },
-  checkT: { flex: 1, fontFamily: Fonts.regular, fontSize: 14.5, lineHeight: 21, color: T.ink },
-  lead: { marginTop: 14, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 20, color: T.ink2, textAlign: 'center' },
-  err: { marginTop: 14, fontFamily: Fonts.medium, fontSize: 13, lineHeight: 19, color: '#A3281B' },
-  checkFail: { alignItems: 'center', marginBottom: 12, gap: 6 },
-  checkFailT: { fontFamily: Fonts.medium, fontSize: 13, lineHeight: 18, color: '#A3281B', textAlign: 'center', maxWidth: 300 },
-  checkContactT: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: T.ink2, textAlign: 'center' },
-  checkContactL: { fontFamily: Fonts.semiBold, color: T.ink, textDecorationLine: 'underline' },
+  boxOn: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
+  checkT: { flex: 1, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: T.ink },
+  lead: { marginTop: 14, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: T.ink2, textAlign: 'center' },
+  err: { marginTop: 14, marginHorizontal: 6, fontFamily: Fonts.medium, fontSize: 13.5, lineHeight: 19, color: Dome.danger },
+  checkFail: { alignItems: 'center', marginBottom: 6, gap: 6 },
+  checkFailT: { fontFamily: Fonts.medium, fontSize: 13.5, lineHeight: 19, color: Dome.danger, textAlign: 'center', maxWidth: 300 },
+  checkContactT: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: T.ink2, textAlign: 'center' },
+  checkContactL: { fontFamily: Fonts.medium, color: T.ink, textDecorationLine: 'underline' },
 
-  // .opt — selection is an inset 2px ring in the comp, so the padding gives the
-  // pixel back and the row never resizes under the finger
-  opt: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: T.card, borderRadius: 14,
-    borderWidth: 1, borderColor: T.line2, paddingVertical: 16, paddingHorizontal: 18, marginBottom: 10 },
-  optOn: { borderWidth: 2, borderColor: T.gold, paddingVertical: 15, paddingHorizontal: 17 },
-  optTxt: { flex: 1, minWidth: 0, gap: 4 },
-  optB: { fontFamily: Fonts.semiBold, fontSize: 17, letterSpacing: -0.26, color: T.ink },
-  optS: { fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 17, color: T.ink2 },
-  tick: { width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  tickOn: { backgroundColor: T.gold },
-  tickRing: { position: 'absolute', right: 18, width: 22, height: 22, borderRadius: 11,
-    borderWidth: 1.5, borderColor: 'rgba(10,10,10,0.18)' },
+  // a choice (DO-Role / DO-Level): card 26, padding 16 18 16 22 inside its 1pt rim
+  optWrap: { marginBottom: 10 },
+  opt: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingTop: 17, paddingBottom: 17, paddingLeft: 23, paddingRight: 19 },
+  optRimOn: { ...StyleSheet.absoluteFillObject, borderRadius: 26, borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)' },
+  optTxt: { flex: 1, minWidth: 0 },
+  optB: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: T.ink },
+  optS: { marginTop: 3, fontFamily: Fonts.regular, fontSize: 14, lineHeight: 19, color: T.ink2 },
+  tick: { width: 24, height: 24 },
+  tickOn: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  tickRing: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: T.ink3 },
 
-  // .rung — the pips carry the level, so they lead the row
-  rung: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: T.card, borderRadius: 14,
-    borderWidth: 1, borderColor: T.line2, paddingVertical: 14, paddingHorizontal: 18, marginBottom: 8 },
-  rungOn: { borderWidth: 2, borderColor: T.gold, paddingVertical: 13, paddingHorizontal: 17 },
-  pips: { flexDirection: 'row', gap: 3 },
-  pip: { width: 7, height: 20, borderRadius: 2, backgroundColor: 'rgba(10,10,10,0.12)' },
-  pipOn: { backgroundColor: T.gold },
-  rungTxt: { flex: 1, minWidth: 0, gap: 3 },
-  rungB: { fontFamily: Fonts.semiBold, fontSize: 15.5, lineHeight: 19, letterSpacing: -0.23, color: T.ink },
-  rungS: { fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 17, color: T.ink2 },
+  // a list card (DO-Studio): rows 54pt, hairlines from 22pt
+  list: { paddingVertical: 5, paddingHorizontal: 1 },
+  lrow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingTop: 10, paddingBottom: 10, paddingLeft: 22, paddingRight: 18, minHeight: 54 },
+  lrowOn: { backgroundColor: 'rgba(255,255,255,0.05)' },
+  lrowTxt: { flex: 1, minWidth: 0 },
+  lrowT: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 21, color: T.ink },
+  lrowTOn: { fontFamily: Fonts.medium },
+  lrowS: { marginTop: 2, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: T.ink2 },
+  lsep: { height: 1, marginLeft: 22, backgroundColor: Dome.hairline },
 
-  // .count
-  count: { alignItems: 'center', gap: 20, paddingTop: 10 },
-  ctl: { flexDirection: 'row', alignItems: 'center', gap: 26 },
-  rnd: { width: 60, height: 60, borderRadius: 30, backgroundColor: T.card, alignItems: 'center', justifyContent: 'center',
-    shadowColor: '#0A0A0A', shadowOpacity: 0.07, shadowRadius: 18, shadowOffset: { width: 0, height: 6 }, elevation: 2 },
-  rndOff: { opacity: 0.4 },
-  rndT: { fontFamily: Fonts.regular, fontSize: 26, lineHeight: 32, color: T.ink },
-  countN: { fontFamily: Fonts.extraBold, fontSize: 88, letterSpacing: -4.4, color: T.ink,
-    minWidth: 116, textAlign: 'center', includeFontPadding: false },
-  cons: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: T.ink2, textAlign: 'center' },
-  consB: { fontFamily: Fonts.semiBold, color: T.ink },
+  // the lesson count (DO-Lessons)
+  ctl: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 34 },
+  rndT: { fontFamily: DomeType.light, fontSize: 28, lineHeight: 34, color: T.ink },
+  countBox: { minWidth: 96, height: 96, alignItems: 'center', justifyContent: 'center' },
+  countN: { fontFamily: DomeType.numeric, fontSize: 96, lineHeight: 120, letterSpacing: -4, color: T.ink,
+    textAlign: 'center', includeFontPadding: false, marginTop: -4, marginBottom: -20 },
+  cons: { alignSelf: 'center', marginTop: 14, fontFamily: Fonts.regular, fontSize: 16, lineHeight: 20, color: T.link },
+  consNote: { marginTop: 30, marginHorizontal: 6, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: T.ink2 },
 
-  // .search / .later
-  search: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: T.line3,
-    borderRadius: 10, backgroundColor: T.card, paddingHorizontal: 14, height: 50 },
-  searchIn: { flex: 1, fontFamily: Fonts.regular, fontSize: 15, color: T.ink, padding: 0 },
-  later: { alignSelf: 'center', borderWidth: 1, borderColor: 'rgba(10,10,10,0.22)', borderRadius: 999,
-    paddingVertical: 10, paddingHorizontal: 15, marginTop: 6 },
-  laterT: { fontFamily: Fonts.semiBold, fontSize: 12.5, color: T.ink },
+  // the studio search (DO-Studio)
+  search: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 52, borderRadius: 26, borderWidth: 1,
+    borderColor: T.line3, backgroundColor: T.field, paddingHorizontal: 18, marginBottom: 12 },
+  searchIn: { flex: 1, fontFamily: Fonts.regular, fontSize: 16, color: T.ink, padding: 0 },
+  later: { alignSelf: 'center', borderWidth: 1, borderColor: Dome.ghostBorder, backgroundColor: Dome.ghostFill, borderRadius: 22,
+    height: 44, justifyContent: 'center', paddingHorizontal: 18, marginTop: 10 },
+  laterT: { fontFamily: Fonts.medium, fontSize: 15, color: T.ink },
   // Start over deletes the invitation and the profile — the same red as errors.
-  laterDanger: { borderColor: 'rgba(163,40,27,0.45)' },
-  laterDangerT: { color: '#A3281B' },
+  laterDanger: { borderColor: Dome.danger },
+  laterDangerT: { color: Dome.danger },
 
-  // .recap
-  recap: { backgroundColor: T.card, borderWidth: 1, borderColor: T.line2, borderRadius: 14, overflow: 'hidden' },
-  rrow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 18, minHeight: 52 },
-  rrowSep: { borderTopWidth: 1, borderTopColor: T.line },
-  rk: { width: 92, fontFamily: Fonts.medium, fontSize: 11, letterSpacing: 1.1, textTransform: 'uppercase', color: T.ink2 },
-  rv: { flex: 1, fontFamily: Fonts.semiBold, fontSize: 15, letterSpacing: -0.15, color: T.ink },
-  re: { fontFamily: Fonts.semiBold, fontSize: 12.5, color: T.goldInk },
+  // the recap card
+  rrow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingLeft: 22, paddingRight: 18, minHeight: 54 },
+  rk: { width: 84, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: T.ink2 },
+  rv: { flex: 1, fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: T.ink },
+  re: { fontFamily: Fonts.regular, fontSize: 15, color: T.link },
 
-  // .ta / .pick / .alloc
+  // the parked coach card's questions
   picks: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  pick: { borderWidth: 1, borderColor: T.line3, backgroundColor: T.card, borderRadius: 999,
-    paddingVertical: 11, paddingHorizontal: 15 },
-  pickOn: { borderWidth: 2, borderColor: T.gold, paddingVertical: 10, paddingHorizontal: 14 },
-  pickT: { fontFamily: Fonts.regular, fontSize: 13.5, color: T.ink },
-  pickTOn: { fontFamily: Fonts.semiBold },
-  alloc: { gap: 17 },
+  pick: { borderWidth: 1, borderColor: T.line3, backgroundColor: Dome.ghostFill, borderRadius: 22,
+    height: 44, justifyContent: 'center', paddingHorizontal: 16 },
+  pickOn: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
+  pickT: { fontFamily: Fonts.regular, fontSize: 15, color: T.ink },
+  pickTOn: { fontFamily: Fonts.medium, color: '#000000' },
+  alloc: { gap: 17, paddingHorizontal: 6 },
   allocRow: { gap: 8 },
   al: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
-  alB: { fontFamily: Fonts.semiBold, fontSize: 14.5, letterSpacing: -0.15, color: T.ink },
-  alI: { fontFamily: Fonts.bold, fontSize: 17, color: T.goldInk },
+  alB: { fontFamily: Fonts.medium, fontSize: 16, color: T.ink },
+  alI: { fontFamily: DomeType.numeric, fontSize: 16, color: T.gold },
 
-  // .fields / .lbl / .field
-  fields: { gap: 13 },
+  // fields (DO-Register1): label 13.5 over a 56pt well
+  fields: { gap: 16 },
   perm: { marginTop: 26 },
-  permT: { marginBottom: 11, fontFamily: Fonts.medium, fontSize: 10, letterSpacing: 1.4,
-    textTransform: 'uppercase', color: T.ink2 },
-  field: {},
-  lbl: { marginBottom: 9, fontFamily: Fonts.medium, fontSize: 10, letterSpacing: 1.4,
-    textTransform: 'uppercase', color: T.ink2 },
-  fieldIn: { borderWidth: 1, borderColor: T.line3, borderRadius: 10, backgroundColor: T.card,
-    height: 50, paddingHorizontal: 14, justifyContent: 'center' },
-  fieldOn: { borderColor: T.gold },
-  input: { fontFamily: Fonts.regular, fontSize: 15, color: T.ink, padding: 0 },
+  permT: { marginBottom: 10, marginHorizontal: 6, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: T.ink2 },
+  field: { gap: 7 },
+  lbl: { paddingLeft: 6, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: T.ink2 },
+  fieldIn: { borderWidth: 1, borderColor: T.line3, borderRadius: 20, backgroundColor: T.field,
+    height: 56, paddingHorizontal: 18, justifyContent: 'center' },
+  fieldOn: { borderColor: 'rgba(255,255,255,0.5)' },
+  input: { fontFamily: Fonts.regular, fontSize: 16, color: T.ink, padding: 0 },
 
-  // .card — the student's plan
-  pcard: { backgroundColor: T.card, borderWidth: 1, borderColor: T.line2, borderRadius: 14, padding: 17, gap: 11 },
+  // the weekly target (planReady)
+  pcard: { paddingTop: 19, paddingBottom: 19, paddingLeft: 23, paddingRight: 21, gap: 12 },
   peb: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 10 },
-  pebT: { fontFamily: Fonts.medium, fontSize: 10, letterSpacing: 1.4, textTransform: 'uppercase', color: T.ink2 },
+  pebT: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: T.ink2 },
   pd1: { flexDirection: 'row', alignItems: 'baseline', gap: 9 },
-  pd1B: { fontFamily: Fonts.extraBold, fontSize: 29, lineHeight: 30, letterSpacing: -0.87, color: T.ink },
-  pd1S: { fontFamily: Fonts.regular, fontSize: 13, color: T.ink2 },
-  meter: { height: 3, borderRadius: 2, backgroundColor: 'rgba(10,10,10,0.12)' },
+  pd1B: { fontFamily: DomeType.numeric, fontSize: 34, lineHeight: 44, letterSpacing: -1, color: T.ink },
+  pd1S: { fontFamily: Fonts.regular, fontSize: 15, color: T.ink2 },
+  meter: { height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.12)' },
   meterFill: { height: '100%', width: '100%', borderRadius: 2, backgroundColor: T.gold },
-  pp: { fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 18, color: T.ink2 },
-  ppB: { fontFamily: Fonts.semiBold, color: T.ink },
+  pp: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 19, color: T.ink2 },
+  ppB: { fontFamily: Fonts.medium, color: T.ink },
 
-  // the glimpse
+  // the coach card glimpse (parked)
   peek: { height: 392, borderTopLeftRadius: 18, borderTopRightRadius: 18, overflow: 'hidden' },
   peekFade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 112 },
   peekScroll: { paddingBottom: 90 },
-  lockbar: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 12, backgroundColor: T.lockbar,
-    paddingVertical: 12, paddingHorizontal: 14, marginTop: 16 },
-  lockT: { flex: 1, fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: T.ink },
-  link: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', backgroundColor: T.card,
-    borderWidth: 1, borderColor: T.line2, borderRadius: 12, paddingVertical: 13, marginBottom: 13 },
-  linkPre: { fontFamily: Fonts.regular, fontSize: 13.5, color: T.ink2 },
-  linkSlug: { fontFamily: Fonts.semiBold, fontSize: 13.5, color: T.ink },
+  lockbar: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 20, backgroundColor: Dome.goldWash,
+    paddingVertical: 13, paddingHorizontal: 16, marginTop: 16 },
+  lockT: { flex: 1, fontFamily: Fonts.regular, fontSize: 14, lineHeight: 19, color: T.ink },
+  link: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', backgroundColor: T.field,
+    borderWidth: 1, borderColor: T.line3, borderRadius: 20, height: 52, marginBottom: 13 },
+  linkPre: { fontFamily: Fonts.regular, fontSize: 15, color: T.ink2 },
+  linkSlug: { fontFamily: Fonts.medium, fontSize: 15, color: T.ink },
 
-  // .foot / .cta / .ghost
-  foot: { paddingHorizontal: 24, paddingTop: 14, gap: 10 },
-  footFade: { position: 'absolute', left: 0, right: 0, top: -26, height: 26 },
-  cta: { width: '100%', height: 56, borderRadius: 999, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  ctaGold: { backgroundColor: T.gold },
-  ctaInk: { backgroundColor: T.ink },
-  ctaOff: { opacity: 0.38 },
-  ctaT: { fontFamily: Fonts.semiBold, fontSize: 15.5, letterSpacing: -0.16, color: T.ink },
-  ctaTInk: { color: '#fff' },
-  why: { fontFamily: Fonts.regular, fontSize: 12, lineHeight: 17, color: T.ink2, textAlign: 'center', maxWidth: 280, alignSelf: 'center' },
-  ghost: { paddingVertical: 6, paddingHorizontal: 4, alignSelf: 'center' },
-  ghostT: { fontFamily: Fonts.regular, fontSize: 13.5, color: T.ink2 },
+  // the foot: gutter 16, 6 between its parts
+  foot: { paddingHorizontal: Dome.side, gap: 6 },
+  cta: { width: '100%', height: 58, borderRadius: 29,
+    shadowColor: '#000', shadowOpacity: 0.45, shadowRadius: 15, shadowOffset: { width: 0, height: 14 }, elevation: 8 },
+  ctaFace: { flex: 1, borderRadius: 29, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  ctaOff: { opacity: 0.45 },
+  ctaT: { fontFamily: Fonts.semiBold, fontSize: 18, color: Dome.onGold },
+  why: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: T.ink2, textAlign: 'center',
+    paddingHorizontal: 24, paddingBottom: 6 },
+  ghost: { height: 44, alignItems: 'center', justifyContent: 'center', alignSelf: 'center', paddingHorizontal: 8 },
+  ghostT: { fontFamily: Fonts.medium, fontSize: 15, color: T.ink },
 
-  // .opt .av.add / .notice / .invite
-  addRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: T.card, borderRadius: 14,
-    borderWidth: 1, borderColor: T.line2, paddingVertical: 11, paddingHorizontal: 16, minHeight: 48, marginBottom: 10 },
-  avAdd: { width: 24, height: 24, borderRadius: 12, backgroundColor: T.tile, alignItems: 'center', justifyContent: 'center' },
-  avAddT: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 19, color: 'rgba(10,10,10,0.55)' },
-  addRowT: { flex: 1, fontFamily: Fonts.semiBold, fontSize: 14.5, letterSpacing: -0.2, color: T.ink },
-  notice: { marginTop: 4, marginBottom: 10, gap: 12 },
-  noticeP: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 19, color: T.ink2 },
-  noticeB: { fontFamily: Fonts.semiBold, color: T.ink },
+  // "Can't find …" and its notice
+  addRow: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 54, paddingLeft: 22, paddingRight: 18 },
+  addRowT: { flex: 1, fontFamily: Fonts.regular, fontSize: 16, color: T.link },
+  notice: { marginTop: 14, marginHorizontal: 6, gap: 12 },
+  noticeP: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: T.ink2 },
+  noticeB: { fontFamily: Fonts.medium, color: T.ink },
   // Two pills of one size, side by side: the way forward, and the way past.
   noticeActs: { flexDirection: 'row', gap: 8 },
-  invite: {
-    flex: 1, height: 42, borderRadius: 999, backgroundColor: T.ink, borderWidth: 1, borderColor: T.ink,
-    alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14,
-  },
-  skip: {
-    flex: 1, height: 42, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(10,10,10,0.22)',
-    alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14,
-  },
-  inviteDone: { backgroundColor: 'rgba(10,10,10,0.55)', borderColor: 'transparent' },
-  inviteT: { fontFamily: Fonts.semiBold, fontSize: 12.5, color: '#fff' },
+  invite: { flex: 1, height: 44, borderRadius: 22, backgroundColor: '#FFFFFF',
+    alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
+  inviteDone: { backgroundColor: 'rgba(255,255,255,0.55)' },
+  inviteT: { fontFamily: Fonts.medium, fontSize: 15, color: '#000000' },
+  skip: { flex: 1, height: 44, borderRadius: 22, borderWidth: 1, borderColor: Dome.ghostBorder, backgroundColor: Dome.ghostFill,
+    alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
+  skipT: { fontFamily: Fonts.medium, fontSize: 15, color: T.ink },
 
-  // screen 09/10/11
-  taTall: { flex: 1, minHeight: 150, borderWidth: 1, borderColor: T.line3, borderRadius: 12, backgroundColor: T.card,
-    padding: 15, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 22, color: T.ink },
+  // the recall, the wait, the focus points
+  taTall: { flex: 1, minHeight: 160, borderWidth: 1, borderColor: T.line3, borderRadius: 20, backgroundColor: T.field,
+    paddingTop: 16, paddingBottom: 16, paddingHorizontal: 18, fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: T.ink },
   load: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 30, paddingTop: 90 },
   orb: { width: 72, height: 72, borderRadius: 36, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-  orbHole: { width: 52, height: 52, borderRadius: 26, backgroundColor: T.screen },
+  orbHole: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#0c1220' },
   loadSteps: { gap: 14 },
   loadRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
-  bx: { width: 20, height: 20, borderRadius: 6, backgroundColor: 'rgba(10,10,10,0.08)', alignItems: 'center', justifyContent: 'center' },
-  bxOn: { backgroundColor: T.gold },
-  loadT: { fontFamily: Fonts.regular, fontSize: 14, color: T.ink3 },
-  loadTOn: { fontFamily: Fonts.medium, color: T.ink },
-  fpc: { backgroundColor: T.card, borderWidth: 1, borderColor: T.line2, borderRadius: 14,
-    paddingVertical: 16, paddingHorizontal: 18, gap: 6, marginBottom: 10 },
-  fpEb: { fontFamily: Fonts.medium, fontSize: 10, letterSpacing: 1.4, textTransform: 'uppercase', color: T.goldInk },
-  fpB: { fontFamily: Fonts.semiBold, fontSize: 16.5, lineHeight: 21, letterSpacing: -0.25, color: T.ink },
-  fpS: { fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 18, color: T.ink2 },
-  ghostOnDark: { color: T.onDark },
-  // ≥6:1 on the welcome's black; the links are underlined, not just lighter
-  legal0: { fontFamily: Fonts.regular, fontSize: 11.5, lineHeight: 17, color: 'rgba(255,255,255,0.56)',
-    textAlign: 'center', paddingHorizontal: 12 },
-  legal0Link: { color: 'rgba(255,255,255,0.86)', textDecorationLine: 'underline' },
+  bx: { width: 20, height: 20, borderRadius: 6, backgroundColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center' },
+  bxOn: { backgroundColor: '#FFFFFF' },
+  loadT: { fontFamily: Fonts.regular, fontSize: 15, color: T.ink3 },
+  loadTOn: { color: T.ink },
 
-  // ── screen 00 ──
-  w0: { flex: 1, paddingHorizontal: 24, paddingBottom: 8 },
-  glow: { position: 'absolute', left: '-42%', top: '26%', width: '160%', height: '60%' },
-  wordmark: { fontFamily: Fonts.extraBold, fontSize: 30, letterSpacing: -0.9, color: '#fff', paddingTop: 34 },
-  mass: { flex: 1, justifyContent: 'center', gap: 22, paddingBottom: 26 },
-  span: { gap: 9 },
-  ends: { flexDirection: 'row', justifyContent: 'space-between' },
-  endT: { fontFamily: Fonts.medium, fontSize: 10, letterSpacing: 1.6, textTransform: 'uppercase', color: T.onDark2 },
-  rail: { height: 7, justifyContent: 'center' },
-  railBase: { position: 'absolute', left: 3, right: 3, height: 1, backgroundColor: 'rgba(255,255,255,0.18)' },
-  railFill: { position: 'absolute', left: 3, height: 1, overflow: 'hidden' },
-  spark: { position: 'absolute', left: 3, width: 5, height: 5, borderRadius: 2.5, backgroundColor: T.gold300,
-    shadowColor: T.gold, shadowOpacity: 0.85, shadowRadius: 7, shadowOffset: { width: 0, height: 0 } },
-  dot: { position: 'absolute', width: 7, height: 7, borderRadius: 3.5 },
-  dotA: { left: 0, backgroundColor: T.gold },
-  dotB: { right: 0 },
-  mid: { fontFamily: Fonts.regular, fontSize: 12, letterSpacing: 0.12, color: T.gold },
+  // DO-Ready: the count, the minutes and drills, the cards
+  ready: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16,
+    paddingTop: 30, paddingLeft: 22, paddingRight: 24, paddingBottom: 6 },
+  readyN: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 104, letterSpacing: -4, color: T.ink,
+    includeFontPadding: false, marginTop: -7, marginBottom: -21 },
+  readyL: { marginTop: 4, marginLeft: 5, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: T.ink2 },
+  readyStats: { gap: 10, paddingBottom: 2 },
+  readyStat: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'flex-end', gap: 8 },
+  readyStatN: { top: 1.5, fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: T.ink },
+  readyStatU: { top: 1.5, fontFamily: Fonts.regular, fontSize: 15, color: T.ink2 },
+  readyRule: { height: 1, backgroundColor: 'rgba(255,255,255,0.16)' },
+  readySub: { marginTop: 14, marginBottom: 18, marginHorizontal: 22, fontFamily: Fonts.regular, fontSize: 16, lineHeight: 22, color: T.ink2 },
+  fpList: { gap: 10, paddingHorizontal: Dome.side },
+  fpc: { paddingTop: 17, paddingBottom: 17, paddingLeft: 23, paddingRight: 21 },
+  fpEb: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: T.ink2 },
+  fpB: { marginTop: 3, fontFamily: Fonts.medium, fontSize: 18, lineHeight: 23, color: T.ink },
+  fpS: { marginTop: 5, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 17, color: T.ink2 },
+
+  // legal under the welcome's buttons
+  legal0: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: T.ink2,
+    textAlign: 'center', paddingTop: 2, paddingHorizontal: 20 },
+  legal0Link: { color: T.ink, textDecorationLine: 'underline' },
+
+  // ── screen 00 (DO-Hook) ──
+  w0: { flex: 1 },
+  w0Body: { flex: 1, paddingBottom: 22, overflow: 'hidden' },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 14, paddingHorizontal: Dome.textSide },
+  brandMark: { width: 40, height: 40 },
+  brandT: { fontFamily: Fonts.medium, fontSize: 19, color: T.ink },
+  w0Gap1: { flexGrow: 1, flexShrink: 1, flexBasis: 110, minHeight: 30, maxHeight: 130 },
+  w0Gap2: { flexGrow: 1, flexShrink: 1, flexBasis: 70, minHeight: 30, maxHeight: 90 },
+  span: { marginHorizontal: Dome.textSide, gap: 12 },
+  rail: { flexDirection: 'row', alignItems: 'center', height: 11 },
+  railDot: { width: 11, height: 11, borderRadius: 5.5, backgroundColor: '#FFFFFF' },
+  railLine: { flex: 1, height: 11, justifyContent: 'center' },
+  railFill: { height: 2, overflow: 'hidden' },
+  railRing: { width: 11, height: 11, borderRadius: 5.5, borderWidth: 2 },
+  spark: { position: 'absolute', left: 0, width: 5, height: 5, borderRadius: 2.5, backgroundColor: Dome.goldSoft,
+    shadowColor: Dome.gold, shadowOpacity: 0.85, shadowRadius: 7, shadowOffset: { width: 0, height: 0 } },
+  ends: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
+  endT: { fontFamily: Fonts.regular, fontSize: 13.5, color: T.ink2 },
+  mid: { flexDirection: 'row', alignItems: 'baseline' },
+  midN: { fontFamily: DomeType.numeric, fontSize: 20, color: T.ink, marginRight: 6 },
+  midT: { fontFamily: Fonts.regular, fontSize: 15, color: T.ink },
+  w0Copy: { paddingHorizontal: Dome.textSide },
   lineMask: { overflow: 'hidden' },
-  w0h2: { fontFamily: Fonts.bold, fontSize: 42, lineHeight: 44, letterSpacing: -1.76, color: '#fff' },
-  w0p: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 23, color: T.onDark, maxWidth: 300 },
-  acts0: { gap: 12 },
+  // Outfit sits ~2pt higher in its line on iOS than in the CSS box
+  w0h2: { top: 2, fontFamily: Fonts.medium, fontSize: 40, lineHeight: 45, letterSpacing: -0.7, color: T.ink },
+  w0p: { marginTop: 16, fontFamily: Fonts.regular, fontSize: 17, lineHeight: 24, color: T.ink2 },
+  acts0: { gap: 6, paddingHorizontal: Dome.side },
 });
