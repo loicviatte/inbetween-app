@@ -4,14 +4,26 @@
 
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { StatusBar } from 'expo-status-bar';
 import OnboardingScreen from '../screens/OnboardingScreen';
 
 const AuthStack = createNativeStackNavigator();
 
+// Onboarding is always the bottom of this stack, so it carries the dev-only
+// design-review jump files (src/dev/devJump.js) for every auth screen.
+function OnboardingEntry(props) {
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  if (__DEV__) require('../dev/devJump').useJumpFile(props.navigation, null, []);
+  return <OnboardingScreen {...props} />;
+}
+
 export default function AuthNavigator() {
   return (
-    <AuthStack.Navigator screenOptions={{ headerShown: false }}>
-      <AuthStack.Screen name="Onboarding" component={OnboardingScreen} />
+    <>
+    {/* The Dome redesign is dark: light status bar over it. */}
+    <StatusBar style="light" />
+    <AuthStack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#05070b' } }}>
+      <AuthStack.Screen name="Onboarding" component={OnboardingEntry} />
       <AuthStack.Screen
         name="Login"
         getComponent={() => require('../screens/LoginScreen').default}
@@ -31,5 +43,6 @@ export default function AuthNavigator() {
         getComponent={() => require('../screens/RegisterScreen').default}
       />
     </AuthStack.Navigator>
+    </>
   );
 }
