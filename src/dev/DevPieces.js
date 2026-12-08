@@ -7,7 +7,7 @@ import CoachCardModal from '../components/CoachCardModal';
 import StyleTitle, { StyleMenu } from '../components/StyleTitle';
 import RootErrorBoundary from '../components/RootErrorBoundary';
 import { Text } from 'react-native';
-import { ShimmerText } from '../components/dome/AssistantSheet';
+import { ThinkingLabel } from '../components/dome/AssistantSheet';
 import { Fonts } from '../theme';
 
 function Thrower() { throw new Error('preview'); }
@@ -20,7 +20,7 @@ export default function DevPieces({ route }) {
       <View style={{ flex: 1, backgroundColor: '#05070b', paddingTop: top + 80, paddingHorizontal: 22 }}>
         <DomeBackground />
         <Text style={{ fontFamily: Fonts.regular, fontSize: 17, lineHeight: 25, color: '#fff', marginBottom: 18 }}>Remind me what Marius said</Text>
-        <ShimmerText style={{ fontFamily: Fonts.regular, fontSize: 15, color: '#b5b5b5' }}>Thinking…</ShimmerText>
+        <ThinkingLabel style={{ fontFamily: Fonts.regular, fontSize: 15, color: '#b5b5b5' }} />
       </View>
     );
   }

@@ -138,6 +138,22 @@ export function ShimmerText({ children, style }) {
   );
 }
 
+// The word under the shimmer changes every 5 s, in a random order (never the
+// same twice in a row), so a long wait still feels alive.
+const THINKING_WORDS = ['Thinking', 'Looking', 'Digging', 'Assessing', 'Mulling', 'Pondering', 'Weighing', 'Connecting', 'Recalling', 'Sorting'];
+function pickWord(prev) {
+  const pool = THINKING_WORDS.filter((w) => w !== prev);
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+export function ThinkingLabel({ style }) {
+  const [word, setWord] = useState(() => pickWord(null));
+  useEffect(() => {
+    const id = setInterval(() => setWord((w) => pickWord(w)), 5000);
+    return () => clearInterval(id);
+  }, []);
+  return <ShimmerText key={word} style={style}>{`${word}…`}</ShimmerText>;
+}
+
 // The conversation. Memoized: typing in the field re-renders the sheet on every
 // key, and a long conversation used to re-render with it.
 const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate }) {
@@ -156,7 +172,7 @@ const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate }
           onRate={(r) => onRate(i, r)}
         />
       )))}
-      {sending ? <ShimmerText style={st.typing}>Thinking…</ShimmerText> : null}
+      {sending ? <ThinkingLabel style={st.typing} /> : null}
     </>
   );
 });
