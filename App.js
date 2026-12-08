@@ -84,7 +84,7 @@ function ColdStartOverlay({ done }) {
 
 const AppTheme = {
   ...DefaultTheme,
-  colors: { ...DefaultTheme.colors, background: '#FFFFFF' },
+  colors: { ...DefaultTheme.colors, background: '#05070b' }, // the Dome ground: no white flash behind transparent scenes
 };
 
 const COACH_ACTION_TYPES = new Set([
@@ -423,7 +423,7 @@ export default function App() {
             } catch {}
           }}
         >
-          <StatusBar style="dark" />
+          <StatusBar style="light" />
           {activeNavigator}
         </NavigationContainer>
         {/* The navigator mounts + loads underneath; the logo overlay covers it

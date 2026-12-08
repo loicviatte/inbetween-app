@@ -1681,7 +1681,7 @@ export default function OnboardingScreen({ navigation, route }) {
                     const others = AXES.reduce((t, x) => (x === k ? t : t + p.alloc[x]), 0);
                     return { ...p, alloc: { ...p.alloc, [k]: Math.min(Math.round(v), 100 - others) } };
                   })}
-                  minimumTrackTintColor={T.gold} maximumTrackTintColor="rgba(10,10,10,0.12)" thumbTintColor={T.gold} />
+                  minimumTrackTintColor={T.gold} maximumTrackTintColor="rgba(255,255,255,0.18)" thumbTintColor={T.gold} />
               </View>
             ))}
           </View></Rise>
@@ -1744,7 +1744,7 @@ export default function OnboardingScreen({ navigation, route }) {
               <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={false} contentContainerStyle={s.peekScroll}>
                 <CoachCard card={toCard(a)} observed={NO_LESSONS_YET} locked preview />
               </ScrollView>
-              <LinearGradient colors={['rgba(10,10,10,0)', 'rgba(10,10,10,0.74)', D.bg]} locations={[0, 0.58, 1]}
+              <LinearGradient colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.74)', Dome.bg]} locations={[0, 0.58, 1]}
                 style={s.peekFade} pointerEvents="none" />
             </View>
           </Rise>

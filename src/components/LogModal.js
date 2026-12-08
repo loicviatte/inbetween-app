@@ -183,12 +183,11 @@ function VoiceInput({ value, onChangeText, placeholder, numberOfLines = 3, style
 
 // ─── Urgency slider ───────────────────────────────────────────────────────────
 
+// Dome: one gold, warming from soft to full as the urgency rises.
 function urgencyColor(v) {
-  if (v <= 2) return '#A8D5A2';
-  if (v <= 4) return '#F4D03F';
-  if (v <= 6) return '#F0A500';
-  if (v <= 8) return '#E87C3E';
-  return '#E84040';
+  if (v <= 3) return Dome.goldSoft;
+  if (v <= 7) return Dome.gold;
+  return Dome.goldDeep;
 }
 
 function UrgencySlider({ value, onChange }) {
