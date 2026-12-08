@@ -4,7 +4,9 @@
 -- role, no email, no login. The guest's own focus points are kept for them
 -- (focus_points.guest_id); the couple's shared points stay in
 -- couple_focus_points but are only readable by the dancers once BOTH have an
--- account (can_see_couple_points). The coach always sees everything.
+-- account (can_see_couple_points). The coach sees a guest's points (their own
+-- and the couple's) only while validating them; once validated they are kept
+-- out of sight for everyone until the guest joins.
 -- When the guest signs up with their invite code, claim_guest_invite hands
 -- them everything that was kept: their points, the couple, its history.
 --
@@ -116,7 +118,8 @@ as $$
 $$;
 
 -- Dancers (and their guardians) read the shared points only when both have an
--- account; the couple's coaches and the admin always do.
+-- account. The couple's coaches read them always when both have an account;
+-- with a guest, only while validating (pending_coach). The admin always does.
 drop policy if exists couple_focus_points_style_boundary on public.couple_focus_points;
 create policy couple_focus_points_style_boundary on public.couple_focus_points
   as restrictive for select to authenticated
@@ -127,7 +130,8 @@ create policy couple_focus_points_style_boundary on public.couple_focus_points
                      and (select auth.uid()) in (c.user_a_id, c.user_b_id)))
       and can_see_couple_points(couple_id))
     or ((select auth.jwt()) ->> 'email') = admin_email()
-    or coach_sees_couple_focus(couple_id, dance)
+    or (coach_sees_couple_focus(couple_id, dance)
+        and (can_see_couple_points(couple_id) or status = 'pending_coach'))
   );
 
 -- Couple practice is on shared points: same gate for the dancers.
@@ -140,17 +144,18 @@ create policy couple_practice_logs_insert on public.couple_practice_logs
     and can_see_couple_points(couple_id)
   );
 
--- A guest's own points: their couple's coach and the admin, nobody else (the
--- partner who added them never sees them, not even as a count).
+-- A guest's own points: the couple's coach only while validating them
+-- (pending_coach) — then nobody but the admin until the guest joins. The
+-- partner who added them never sees them, not even as a count.
 drop policy if exists focus_points_guest_coach_select on public.focus_points;
 create policy focus_points_guest_coach_select on public.focus_points
   for select to authenticated
-  using (guest_id is not null and is_guest_coach(guest_id));
+  using (guest_id is not null and status = 'pending_coach' and is_guest_coach(guest_id));
 
 drop policy if exists focus_points_guest_coach_update on public.focus_points;
 create policy focus_points_guest_coach_update on public.focus_points
   for update to authenticated
-  using (guest_id is not null and is_guest_coach(guest_id))
+  using (guest_id is not null and status = 'pending_coach' and is_guest_coach(guest_id))
   with check (guest_id is not null and is_guest_coach(guest_id));
 
 drop policy if exists focus_points_style_boundary on public.focus_points;
@@ -161,7 +166,7 @@ create policy focus_points_style_boundary on public.focus_points
     or is_guardian_of(user_id)
     or ((select auth.jwt()) ->> 'email') = admin_email()
     or coach_sees_focus(user_id, dance, class_input_id)
-    or (guest_id is not null and is_guest_coach(guest_id))
+    or (guest_id is not null and status = 'pending_coach' and is_guest_coach(guest_id))
   );
 
 -- Guests: the dancer who added them and the couple's coaches see the name/role.
