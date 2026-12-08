@@ -295,6 +295,9 @@ export default function NotificationsScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [respondedAttendances, setRespondedAttendances] = useState(new Map());
   const [pendingClassInputIds, setPendingClassInputIds] = useState(new Set());
+  // "Focus point to review" (merge_request_student) asks for an answer only
+  // while its duplicate still waits on the dancer; decided or gone, it's news.
+  const [pendingMergeIds, setPendingMergeIds] = useState(new Set());
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const [activeNotif, setActiveNotif] = useState(null);
   // What was unread when the screen opened: it keeps its dot (the rows are
@@ -307,6 +310,8 @@ export default function NotificationsScreen({ navigation }) {
   const [coachName, setCoachName] = useState(null);
 
   const scrollRef = useRef(null);
+  const notificationsRef = useRef([]);
+  notificationsRef.current = notifications;
   const pull = usePullRefresh({
     refreshing,
     onRefresh: () => handleRefresh(),
@@ -323,6 +328,14 @@ export default function NotificationsScreen({ navigation }) {
       .eq('status', 'pending_coach')
       .eq('is_deleted', false);
     setPendingClassInputIds(new Set((data ?? []).map(r => r.source_class_input_id).filter(Boolean)));
+  }
+
+  async function refreshMergePending(list) {
+    const ids = [...new Set((list || []).filter((n) => n.type === 'merge_request_student')
+      .map((n) => n.data?.merge_request_id).filter(Boolean))];
+    if (!ids.length) { setPendingMergeIds(new Set()); return; }
+    const { data } = await supabase.from('merge_requests').select('id, status').in('id', ids);
+    setPendingMergeIds(new Set((data ?? []).filter((r) => r.status === 'pending_student').map((r) => r.id)));
   }
 
   function handleDelete(id) {
@@ -456,6 +469,7 @@ export default function NotificationsScreen({ navigation }) {
     if (first) setUnreadIds(new Set(data.filter(n => !n.read).map(n => n.id)));
     else setUnreadIds((prev) => new Set([...prev, ...data.filter(n => !n.read).map(n => n.id)]));
     setNotifications(data);
+    refreshMergePending(data).catch(() => {});
     const map = new Map();
     for (const r of (responsesRes.data ?? [])) map.set(r.class_input_id, r.attended);
     setRespondedAttendances(map);
@@ -491,6 +505,7 @@ export default function NotificationsScreen({ navigation }) {
     const unsub = navigation.addListener('focus', () => {
       refreshResponded();
       refreshCoachPending();
+      refreshMergePending(notificationsRef.current).catch(() => {});
     });
     return unsub;
   }, [navigation]);
@@ -522,7 +537,9 @@ export default function NotificationsScreen({ navigation }) {
         respondedAttendances.has(notif.data?.class_input_id) ||
         locallyRespondedAttendance.has(notif.data?.class_input_id)
       );
-    const isActionable = ACTIONABLE_TYPES.has(notif.type) && !alreadyResponded;
+    const mergeDecided = notif.type === 'merge_request_student'
+      && !pendingMergeIds.has(notif.data?.merge_request_id);
+    const isActionable = ACTIONABLE_TYPES.has(notif.type) && !alreadyResponded && !mergeDecided;
     // Coach-action notifs stay "unread" until the coach actually resolves the
     // action; once the linked class has no more pending_coach FPs, they fade.
     // (A dancer's "New focus point ready" shares the type but is just news.)
