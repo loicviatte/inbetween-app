@@ -238,6 +238,10 @@ function shortDay(iso) {
 // Pull the trailing [[L2]] / [[S3]] tag out of an answer.
 export function splitRef(text) {
   const m = /\[\[\s*([LS]\d+)\s*\]\]/.exec(text || '');
-  const clean = (text || '').replace(/\[\[\s*[LS]\d+\s*\]\]/g, '').trim();
+  const clean = (text || '')
+    .replace(/\[\[\s*[LS]\d+\s*\]\]/g, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1') // the model sometimes bolds in markdown
+    .replace(/^#+\s*/gm, '')
+    .trim();
   return { text: cap(clean), ref: m ? m[1] : null };
 }

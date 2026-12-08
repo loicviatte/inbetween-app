@@ -109,7 +109,6 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
   const TOP_HALF = Math.round(H * (430 / 844));
 
   const y = useRef(new Animated.Value(H)).current;
-  const pos = useRef(H);
   const start = useRef(H);
   const [full, setFull] = useState(false);
   const [ctx, setCtx] = useState(null);
@@ -123,7 +122,10 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
 
-  useEffect(() => { const id = y.addListener(({ value }) => { pos.current = value; }); return () => y.removeListener(id); }, [y]);
+  // Where the sheet is: read from the value itself when a drag starts. (A
+  // listener isn't enough: closing unmounts the Modal's view, which detaches
+  // the value and drops its listeners, so after one close the sheet thought it
+  // was still off screen and an upward drag read as "dragged low" → closed.)
 
   const snap = (to, cb) => {
     setFull(to === TOP_FULL);
@@ -173,7 +175,7 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 4,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: () => { y.stopAnimation(); start.current = pos.current; },
+    onPanResponderGrant: () => { y.stopAnimation((v) => { start.current = v; }); },
     onPanResponderMove: (_, g) => { y.setValue(Math.max(TOP_FULL - 20, start.current + g.dy)); },
     onPanResponderRelease: (_, g) => settleRef.current(kind, g),
     onPanResponderTerminate: (_, g) => settleRef.current(kind, g),
@@ -185,7 +187,8 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
       else snap(at <= TOP_FULL + 10 ? TOP_HALF : TOP_FULL);
       return;
     }
-    if (g.vy > 1.1 || at > TOP_HALF + 90) { close(); return; }
+    // Only a real downward drag closes (or a tap on the veil above): sliding up never does.
+    if (g.dy > 40 && (g.vy > 1.1 || at > TOP_HALF + 90)) { close(); return; }
     if (g.vy < -0.3 || at < (TOP_FULL + TOP_HALF) / 2) snap(TOP_FULL);
     else { Keyboard.dismiss(); snap(TOP_HALF); }
   }
