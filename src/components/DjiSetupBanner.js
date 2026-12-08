@@ -765,7 +765,7 @@ const s = StyleSheet.create({
   introMicImg: { width: '100%', height: '100%' },
   introTileApp: {
     width: 96, height: 96, borderRadius: 28, backgroundColor: Dome.cardMid,
-    borderWidth: 1, borderColor: Dome.border, borderTopColor: Dome.borderTop,
+    borderWidth: 1, borderColor: Dome.border,
     alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
   },
   introLogoImg: { width: '70%', height: '70%' },

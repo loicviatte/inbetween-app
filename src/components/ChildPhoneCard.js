@@ -250,7 +250,7 @@ const st = StyleSheet.create({
 
   err: { fontFamily: Fonts.medium, fontSize: 13.5, lineHeight: 18, color: RED, marginTop: 12 },
   acts: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', marginTop: 14, gap: 8 },
-  btn: { flexGrow: 1, minHeight: 48, borderRadius: 999, backgroundColor: Dome.gold, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.5)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20, marginTop: 14 },
+  btn: { flexGrow: 1, minHeight: 48, borderRadius: 999, backgroundColor: Dome.gold, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20, marginTop: 14 },
   btnT: { fontFamily: Fonts.semiBold, fontSize: 16, color: Dome.onGold },
   textBtn: { minHeight: 44, justifyContent: 'center' },
   textBtnT: { fontFamily: Fonts.medium, fontSize: 15, color: INK },

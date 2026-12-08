@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { Dome } from '../theme/dome';
+import { TopSheen } from './dome';
 
 const SCREEN_H = Dimensions.get('window').height;
 
@@ -102,6 +103,11 @@ export default function BottomSheet({
       {/* Sheet — slides up; tap inside is swallowed so it doesn't close */}
       <Animated.View style={{ transform: [{ translateY: ty }] }}>
         <Pressable style={dome ? [sheetStyle, styles.domeSheet] : sheetStyle} onPress={() => {}}>
+          {dome ? (
+            <View pointerEvents="none" style={styles.domeSheen}>
+              <TopSheen radius={Dome.radiusCard} inset={1} opacity={0.16} />
+            </View>
+          ) : null}
           {children}
         </Pressable>
       </Animated.View>
@@ -143,8 +149,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderBottomWidth: 0,
     borderColor: Dome.border,
-    borderTopColor: Dome.borderTop, // the glass rim's top highlight
   },
+  domeSheen: { position: 'absolute', top: 0, left: 0, right: 0, height: Dome.radiusCard * 2 },
   handle: { width: 32, height: 3, borderRadius: 2, alignSelf: 'center', backgroundColor: 'rgba(13,13,18,0.1)' },
   handleDome: { width: 36, height: 4, backgroundColor: 'rgba(255,255,255,0.25)' },
 });

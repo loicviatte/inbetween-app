@@ -1146,7 +1146,6 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderBottomWidth: 0,
     borderColor: Dome.border,
-    borderTopColor: Dome.borderTop,
     paddingHorizontal: Dome.side,
     paddingTop: 10,
     paddingBottom: 34,

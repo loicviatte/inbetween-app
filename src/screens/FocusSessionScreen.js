@@ -47,7 +47,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { Fonts } from '../theme';
 import { Dome, DomeType, DomeText } from '../theme/dome';
-import { DomeBackground, Glass, DomeCard, BackPill, GoldButton, GhostButton, useDomeTop } from '../components/dome';
+import { DomeBackground, Glass, DomeCard, BackPill, GoldButton, GhostButton, useDomeTop, TopSheen } from '../components/dome';
 import { PlayIcon } from '../components/dome/icons';
 
 // Sessions shorter than this don't count as a real practice — the prompt
@@ -294,7 +294,7 @@ function GoldBar({ label, icon, onPress, disabled, height = 60, style, accessibi
       style={[styles.goldBar, { height, borderRadius: height / 2 }, disabled && { opacity: 0.45 }, style]}
     >
       <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={[styles.goldBarFill, { height, borderRadius: height / 2 }]}>
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.goldBarRim, { borderRadius: height / 2 }]} />
+        <TopSheen radius={height / 2} opacity={0.5} />
         {icon || null}
         <Text style={styles.goldBarText} numberOfLines={1}>{label}</Text>
       </LinearGradient>
@@ -383,7 +383,7 @@ function SessionControls({ paused, onPause, onResume, holdAnim, onHoldEnd, showA
           {paused ? (
             <TouchableOpacity onPress={onResume} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Resume" style={styles.ctlMainShadowGold}>
               <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={[styles.ctlMain, { paddingLeft: 3 }]}>
-                <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.ctlGoldRim]} />
+                <TopSheen radius={42} opacity={0.5} />
                 <Svg width={30} height={30} viewBox="0 0 24 24">
                   <SvgPath d="M8 5.2v13.6a1 1 0 0 0 1.5.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 8 5.2Z" fill={Dome.onGold} />
                 </Svg>

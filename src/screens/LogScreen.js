@@ -23,7 +23,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Fonts } from '../theme';
 import { Dome, DomeText, DomeType } from '../theme/dome';
-import { DomeBackground, DomeCard, Glass, GlassIconButton, BackPill, GoldButton, useDomeTop } from '../components/dome';
+import { DomeBackground, DomeCard, Glass, GlassIconButton, BackPill, GoldButton, useDomeTop, TopSheen } from '../components/dome';
 import { ArrowUpRight } from '../components/dome/icons';
 import { getClassInputs, getNotes, getUser, getLessonMinutes } from '../storage/storage';
 import {
@@ -1024,7 +1024,7 @@ export default function LogScreen({ navigation }) {
               accessibilityLabel="Log a lesson"
             >
               <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={s.fabFill}>
-                <View pointerEvents="none" style={s.fabRim} />
+                <TopSheen radius={28} opacity={0.5} />
                 <PlusIcon />
               </LinearGradient>
             </TouchableOpacity>
@@ -1115,7 +1115,7 @@ const s = StyleSheet.create({
   fabRim: { ...StyleSheet.absoluteFillObject, borderRadius: 28, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.5)' },
 
   reminderOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 },
-  reminderSheet: { width: '100%', backgroundColor: Dome.glassBottom, borderRadius: Dome.radiusCard, borderWidth: 1, borderColor: Dome.border, borderTopColor: Dome.borderTop, padding: 24, alignItems: 'center' },
+  reminderSheet: { width: '100%', backgroundColor: Dome.glassBottom, borderRadius: Dome.radiusCard, borderWidth: 1, borderColor: Dome.border, padding: 24, alignItems: 'center' },
   reminderIconWrap: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
   reminderTitle: { fontFamily: Fonts.medium, fontSize: 20, lineHeight: 25, color: Dome.fg1, textAlign: 'center', marginBottom: 8 },
   reminderBody: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, textAlign: 'center', marginBottom: 16 },

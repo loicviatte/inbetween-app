@@ -26,6 +26,7 @@ import {
   BackPill,
   GhostButton,
   useDomeTop,
+  TopSheen,
 } from '../components/dome';
 import { PlayIcon, ReplayIcon, ArrowUpRight, Caret } from '../components/dome/icons';
 import {
@@ -99,7 +100,7 @@ function GoldPill({ label, icon, onPress, disabled, accessibilityLabel }) {
       style={[c.goldWrap, disabled && { opacity: 0.45 }]}
     >
       <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={c.gold}>
-        <View pointerEvents="none" style={c.goldRim} />
+        <TopSheen radius={24} opacity={0.5} />
         {icon}
         <Text style={c.goldT} numberOfLines={1}>{label}</Text>
       </LinearGradient>

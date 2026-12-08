@@ -16,7 +16,7 @@ import MaskedView from '@react-native-masked-view/masked-view';
 import Svg, { Path, G, Line, Circle, Defs, Stop, Filter, FeGaussianBlur, LinearGradient as SvgLinear, Text as SvgText } from 'react-native-svg';
 import { Fonts } from '../../theme';
 import { Dome, DomeType, DomeText } from '../../theme/dome';
-import { DomeBackground, DomeCard, Glass, GlassIconButton, useDomeTop } from '../../components/dome';
+import { DomeBackground, DomeCard, Glass, GlassIconButton, useDomeTop, TopSheen } from '../../components/dome';
 import { useDomeTabBarSpace } from '../../components/dome/DomeTabBar';
 import { ArrowUpRight, PlayIcon } from '../../components/dome/icons';
 import { useCoachData } from '../../context/CoachDataContext';
@@ -263,7 +263,7 @@ function BigGold({ label, icon, onPress, accessibilityLabel }) {
       style={st.cta}
     >
       <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={st.ctaFill}>
-        <View pointerEvents="none" style={st.ctaRim} />
+        <TopSheen radius={29} opacity={0.5} />
         {icon}
         <Text style={st.ctaT} numberOfLines={1}>{label}</Text>
       </LinearGradient>

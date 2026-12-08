@@ -960,7 +960,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderBottomWidth: 0,
     borderColor: Dome.border,
-    borderTopColor: Dome.borderTop,
     height: '92%',
     paddingBottom: 0,
     overflow: 'hidden',
@@ -1038,7 +1037,6 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     borderWidth: 1,
     borderColor: Dome.border,
-    borderTopColor: Dome.borderTop,
     paddingHorizontal: 18,
     paddingVertical: 2,
   },
@@ -1325,7 +1323,6 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     borderWidth: 1,
     borderColor: Dome.border,
-    borderTopColor: Dome.borderTop,
   },
   reviewBlockHeader: {
     flexDirection: 'row',

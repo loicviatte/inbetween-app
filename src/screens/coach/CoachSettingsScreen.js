@@ -363,7 +363,7 @@ const em = StyleSheet.create({
   sheet: {
     backgroundColor: Dome.glassBottom,
     borderTopLeftRadius: Dome.radiusCard, borderTopRightRadius: Dome.radiusCard,
-    borderWidth: 1, borderBottomWidth: 0, borderColor: Dome.border, borderTopColor: Dome.borderTop,
+    borderWidth: 1, borderBottomWidth: 0, borderColor: Dome.border,
     paddingHorizontal: 22, paddingTop: 12, paddingBottom: 40,
   },
   handle: { width: 36, height: 4, backgroundColor: 'rgba(255,255,255,0.22)', borderRadius: 2, alignSelf: 'center', marginBottom: 22 },

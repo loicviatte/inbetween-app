@@ -11,7 +11,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Fonts } from '../../theme';
 import { Dome } from '../../theme/dome';
-import { Glass, DomeCard, BackPill } from '../dome';
+import { Glass, DomeCard, BackPill, TopSheen } from '../dome';
 
 export const L = {
   INK: Dome.fg1, // text
@@ -309,7 +309,7 @@ export function StartFoot({ label = 'Start', icon = 'play', disabled, onPress, b
       <LinearGradient colors={['rgba(5,7,11,0)', Dome.bg]} locations={[0, 0.34]} style={StyleSheet.absoluteFill} pointerEvents="none" />
       <TouchableOpacity style={[st.goWrap, disabled && { opacity: 0.45 }]} onPress={onPress} disabled={disabled} activeOpacity={0.88} accessibilityRole="button">
         <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={st.go}>
-          <View pointerEvents="none" style={st.goRim} />
+          <TopSheen radius={999} opacity={0.5} />
           {!!icon && <Ionicons name={icon} size={17} color={Dome.onGold} />}
           <Text style={st.goT}>{label}</Text>
         </LinearGradient>
@@ -366,7 +366,7 @@ export function PopupButton({ label, tone = 'gold', onPress, style }) {
     return (
       <TouchableOpacity style={[st.popBtnGoldWrap, style]} onPress={onPress} activeOpacity={0.85} accessibilityRole="button">
         <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={st.popBtn}>
-          <View pointerEvents="none" style={st.goRim} />
+          <TopSheen radius={999} opacity={0.5} />
           <Text style={st.popBtnT}>{label}</Text>
         </LinearGradient>
       </TouchableOpacity>
@@ -516,7 +516,7 @@ const st = StyleSheet.create({
   popCard: {
     paddingTop: 22, paddingBottom: 18, paddingHorizontal: 20, gap: 8,
     backgroundColor: Dome.glassBottom, borderRadius: Dome.radiusCard,
-    borderWidth: 1, borderColor: Dome.border, borderTopColor: Dome.borderTop,
+    borderWidth: 1, borderColor: Dome.border,
     shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 17, shadowOffset: { width: 0, height: 14 },
   },
   popIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },

@@ -12,7 +12,7 @@ import Svg, { Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
 import BottomSheet from './BottomSheet';
 import { Fonts } from '../theme';
 import { Dome } from '../theme/dome';
-import { GoldButton } from './dome';
+import { GoldButton, TopSheen } from './dome';
 
 // The Dome sheet surface (DC-Approval): a cool card — blue light top-left over
 // the card gradient — with rounded top corners and the glass rim. The coach
@@ -40,13 +40,9 @@ export function SheetSurface({ radius = 32 }) {
         <Rect x="0" y="0" width="100" height="100" fill="url(#sheetCool)" />
       </Svg>
       <View style={[StyleSheet.absoluteFill, top, { borderWidth: 1, borderBottomWidth: 0, borderColor: Dome.border }]} />
-      <View
-        style={{
-          position: 'absolute', top: 1, left: 1, right: 1, height: radius,
-          borderTopLeftRadius: radius - 1, borderTopRightRadius: radius - 1,
-          borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.16)',
-        }}
-      />
+      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: radius * 2 }} pointerEvents="none">
+        <TopSheen radius={radius} inset={1} opacity={0.16} />
+      </View>
     </View>
   );
 }

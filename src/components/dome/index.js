@@ -14,7 +14,7 @@
 //   DomeScreen      background + safe area, the frame of every redesigned screen
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, useWindowDimensions } from 'react-native';
-import Svg, { Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
+import Svg, { Defs, RadialGradient, LinearGradient as SvgLinear, Stop, Rect } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -79,15 +79,61 @@ export function DomeScreen({ children, edges = ['top', 'left', 'right'], style }
 // The edge of glass and cards: a 1px border at 13% white, and inside it the
 // 1px top highlight (CSS inset 0 1px 0 rgba(255,255,255,.16)); cards also get
 // the 1px dark line at the bottom (inset 0 -1px 0 rgba(0,0,0,.5)).
+// The 1px rim (rgba 255,.13) and the inset light along the top edge (CSS
+// `inset 0 1px 0 rgba(255,255,255,.16)`; cards add a dark one at the bottom).
+// The inset is an SVG stroke following the exact rounded shape and fading out
+// down the sides — a top-only border bends wrongly on circles and pills.
 export function Rim({ radius, bottom = false }) {
   return (
     <>
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, k.rim, { borderRadius: radius }]} />
-      <View
-        pointerEvents="none"
-        style={[k.rimIn, { borderRadius: Math.max(0, radius - 1) }, bottom && k.rimInBottom]}
-      />
+      <TopSheen radius={radius} inset={1} opacity={0.16} bottom={bottom} />
     </>
+  );
+}
+
+// A 1px light along the top edge of any rounded shape (CSS `inset 0 1px 0
+// rgba(255,255,255,a)`), drawn as an SVG stroke that follows the exact curve
+// and fades out down the sides. Use it instead of `borderTopWidth` on rounded
+// views — iOS draws a top-only border on a circle or pill as a flat segment.
+// inset: how far inside the shape's edge (1 when sitting inside a 1px rim).
+// bottom: also a dark line along the bottom (cards).
+export function TopSheen({ radius, opacity = 0.16, inset = 0, bottom = false }) {
+  const [size, setSize] = React.useState(null);
+  const id = React.useMemo(() => `sheen${Math.random().toString(36).slice(2, 8)}`, []);
+  const o = inset + 0.5;
+  return (
+    <View
+      pointerEvents="none"
+      style={StyleSheet.absoluteFill}
+      onLayout={(e) => {
+        const { width, height } = e.nativeEvent.layout;
+        if (!size || size.w !== width || size.h !== height) setSize({ w: width, h: height });
+      }}
+    >
+      {size && size.w > 2 && size.h > 2 ? (
+        <Svg width={size.w} height={size.h}>
+          <Defs>
+            <SvgLinear id={id} x1="0" y1="0" x2="0" y2={size.h} gradientUnits="userSpaceOnUse">
+              {[
+                <Stop key="a" offset="0" stopColor="#ffffff" stopOpacity={String(opacity)} />,
+                <Stop key="b" offset={String(Math.min(0.5, 10 / size.h))} stopColor="#ffffff" stopOpacity="0" />,
+                ...(bottom ? [
+                  <Stop key="c" offset={String(Math.max(0.5, 1 - 10 / size.h))} stopColor="#000000" stopOpacity="0" />,
+                  <Stop key="d" offset="1" stopColor="#000000" stopOpacity="0.5" />,
+                ] : []),
+              ]}
+            </SvgLinear>
+          </Defs>
+          <Rect
+            x={o} y={o}
+            width={size.w - 2 * o} height={size.h - 2 * o}
+            rx={Math.max(0, Math.min(radius, size.h / 2, size.w / 2) - o)}
+            fill="none" stroke={`url(#${id})`} strokeWidth={1}
+          />
+        </Svg>
+      ) : null}
+    </View>
   );
 }
 
@@ -226,7 +272,7 @@ export function GoldButton({ label, icon, onPress, disabled, style, height = 48,
         colors={[Dome.goldTop, Dome.gold]}
         style={[k.btn, { height, borderRadius: height / 2 }, full && { justifyContent: 'center' }]}
       >
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: height / 2, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.5)' }]} />
+        <TopSheen radius={height / 2} opacity={0.5} />
         {typeof icon === 'string' ? <Ionicons name={icon} size={16} color={Dome.onGold} /> : icon || null}
         <Text style={[k.goldTxt, textStyle]} numberOfLines={1}>{label}</Text>
       </LinearGradient>

@@ -2131,7 +2131,6 @@ const SHEET = {
   borderWidth: 1,
   borderBottomWidth: 0,
   borderColor: Dome.border,
-  borderTopColor: Dome.borderTop,
 };
 // A dark text field.
 const FIELD = {
@@ -2143,8 +2142,6 @@ const FIELD = {
 // The gold pill (a solid stand-in for GoldButton where a spinner sits inside).
 const GOLD_PILL = {
   backgroundColor: Dome.gold,
-  borderTopWidth: 1,
-  borderTopColor: 'rgba(255,255,255,0.5)',
   borderRadius: 999,
   alignItems: 'center',
   justifyContent: 'center',
@@ -2152,7 +2149,7 @@ const GOLD_PILL = {
 
 const ac = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', paddingHorizontal: 20 },
-  sheet: { backgroundColor: Dome.glassBottom, borderRadius: Dome.radiusCard, borderWidth: 1, borderColor: Dome.border, borderTopColor: Dome.borderTop, padding: 22 },
+  sheet: { backgroundColor: Dome.glassBottom, borderRadius: Dome.radiusCard, borderWidth: 1, borderColor: Dome.border, padding: 22 },
   title: { fontFamily: Fonts.medium, fontSize: 24, lineHeight: 29, letterSpacing: -0.3, color: Dome.fg1 },
   sub: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, marginTop: 6 },
   label: { fontFamily: Fonts.medium, fontSize: 13, letterSpacing: 0.6, color: Dome.fg2, marginTop: 20, marginBottom: 8 },

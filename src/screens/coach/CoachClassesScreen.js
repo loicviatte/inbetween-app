@@ -7,7 +7,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Fonts } from '../../theme';
 import { Dome, DomeText, DomeType } from '../../theme/dome';
-import { DomeCard, Glass, GlassIconButton, BackPill, GoldButton } from '../../components/dome';
+import { DomeCard, Glass, GlassIconButton, BackPill, GoldButton, TopSheen } from '../../components/dome';
 import { ArrowUpRight, ChevronLeft } from '../../components/dome/icons';
 import { useDomeTabBarSpace } from '../../components/dome/DomeTabBar';
 import { useCoachData } from '../../context/CoachDataContext';
@@ -710,7 +710,7 @@ export default function CoachClassesScreen({ navigation }) {
           accessibilityLabel="Start a lesson"
         >
           <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={s.fabFill}>
-            <View pointerEvents="none" style={s.fabRim} />
+            <TopSheen radius={28} opacity={0.5} />
             <PlusIcon />
           </LinearGradient>
         </TouchableOpacity>

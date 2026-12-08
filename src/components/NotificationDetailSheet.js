@@ -362,7 +362,6 @@ const d = StyleSheet.create({
     borderWidth: 1,
     borderBottomWidth: 0,
     borderColor: Dome.border,
-    borderTopColor: Dome.borderTop,
     paddingBottom: 40,
   },
   handle: { width: 36, height: 4, backgroundColor: 'rgba(255,255,255,0.25)' },

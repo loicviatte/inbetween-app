@@ -804,7 +804,6 @@ const picker = StyleSheet.create({
     borderWidth: 1,
     borderBottomWidth: 0,
     borderColor: Dome.border,
-    borderTopColor: Dome.borderTop,
     maxHeight: '75%',
     paddingBottom: 32,
   },

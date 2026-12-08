@@ -1010,7 +1010,6 @@ const s = StyleSheet.create({
     backgroundColor: Dome.cardMid,
     borderWidth: 1,
     borderColor: Dome.border,
-    borderTopColor: Dome.borderTop,
     paddingHorizontal: 18,
   },
   pendHead: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 12 },
