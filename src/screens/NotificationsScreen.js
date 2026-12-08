@@ -403,11 +403,12 @@ export default function NotificationsScreen({ navigation }) {
     } else if (notif.type === 'coach_reply') {
       navigation.navigate('ChildQuestions', { openId: notif.data?.message_id ?? null });
     } else if (notif.type === 'merge_request_student') {
-      // No dedicated merge-review screen exists; TrainerReview surfaces the
-      // student's focus points with the merge-request badge, so it's the
-      // actionable landing spot. (Was navigating to an unregistered
-      // 'MergeReview' route → dead no-op.)
-      navigation.navigate('TrainerReview');
+      // "Same idea?": the dancer decides the duplicate their coach didn't.
+      if (notif.data?.merge_request_id) {
+        navigation.navigate('MergeDecision', { mergeRequestId: notif.data.merge_request_id });
+      } else {
+        navigation.navigate('AllFocusPoints');
+      }
     } else if (notif.type === 'age_review_requested' && notif.data?.student_id) {
       // The coach answers right here; the student unlocks on their phone.
       showAgeReviewPopup({ id: notif.data.student_id, name: notif.data.student_name });

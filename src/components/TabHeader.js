@@ -99,15 +99,18 @@ export default function TabHeader({ navigation, onProfilePress, editMode = false
 
       // Load DB-persisted attendance responses to avoid false positives after app restart
       let respondedIds = new Set();
+      // Duplicates still waiting on the dancer ("Same idea?").
+      let openMerges = null;
       try {
         const { supabase: sb } = await import('../services/supabase/client');
         const { data: { session } } = await sb.auth.getSession();
         if (session?.user?.id) {
-          const { data } = await sb
-            .from('attendance_responses')
-            .select('class_input_id')
-            .eq('student_id', session.user.id);
+          const [{ data }, { data: merges }] = await Promise.all([
+            sb.from('attendance_responses').select('class_input_id').eq('student_id', session.user.id),
+            sb.from('merge_requests').select('id').eq('student_id', session.user.id).eq('status', 'pending_student'),
+          ]);
           respondedIds = new Set((data ?? []).map(r => r.class_input_id));
+          openMerges = new Set((merges ?? []).map(m => m.id));
         }
       } catch {}
 
@@ -117,7 +120,10 @@ export default function TabHeader({ navigation, onProfilePress, editMode = false
           return !respondedIds.has(n.data?.class_input_id) &&
                  !locallyRespondedAttendance.has(n.data?.class_input_id);
         }
-        if (n.type === 'merge_request_student') return true;
+        // Counts until the dancer (or the coach) decides it.
+        if (n.type === 'merge_request_student') {
+          return openMerges ? openMerges.has(n.data?.merge_request_id) : !n.read;
+        }
         return !n.read;
       }).length;
       setUnreadCount(count);
