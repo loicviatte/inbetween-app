@@ -1,28 +1,31 @@
-// Start a lesson (docs/design/start-lesson.html): the pieces every step of it is
-// built from — top bar, the dark readiness hero, section heads, the check card
-// (focus rows, question rows), the activity timeline, the list rows of the
-// picker, and the foot: gold Start, then the running timer with End lesson.
+// Start a lesson: the pieces every step of it is built from — top bar, the
+// readiness hero, section heads, the check card (focus rows, question rows),
+// the activity timeline, the list rows of the picker, the foot (gold Start,
+// then the running timer with End lesson) and the popups. Dome (dark) look:
+// glass and cool cards over the near-black ground.
 
 import React, { useEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, Pressable, StyleSheet, Animated, Easing } from 'react-native';
 import { Image } from 'expo-image';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Fonts, Spacing } from '../../theme';
+import { Fonts } from '../../theme';
+import { Dome } from '../../theme/dome';
+import { Glass, DomeCard, BackPill } from '../dome';
 
 export const L = {
-  INK: '#0A0A0A',
-  INK_62: 'rgba(10,10,10,0.62)',
-  LINE: 'rgba(10,10,10,0.12)',
-  PAGE: '#F2F0EB',
-  GOLD: '#E8B530',
-  GOLD_INK: '#8A6414',
-  CREAM: '#FCEFC9',
-  RED: '#A8412F',
-  RED_DOT: '#D06A5A',
-  RED_BTN: '#C0442D', // reads as red on the black running bar
-  GREEN: '#7FB77E',
-  NAVY: '#22314D',
+  INK: Dome.fg1, // text
+  INK_62: Dome.fg2,
+  LINE: Dome.hairline,
+  PAGE: Dome.bg,
+  GOLD: Dome.gold,
+  GOLD_INK: Dome.goldSoft,
+  CREAM: Dome.goldWash,
+  RED: Dome.danger,
+  RED_DOT: Dome.danger,
+  RED_BTN: '#C0442D', // reads as red on the dark running bar
+  GREEN: Dome.success,
+  NAVY: Dome.blueSoft,
 };
 
 export function initialsOf(name) {
@@ -58,16 +61,16 @@ export function Avatar({ name, photoUrl, size = 36, dim }) {
       {photoUrl ? (
         <Image source={{ uri: photoUrl }} style={StyleSheet.absoluteFill} />
       ) : (
-        <LinearGradient colors={['#F6D27A', L.GOLD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={st.avFill}>
-          <Text style={[st.avT, { fontSize: Math.round(size * 0.35) }]}>{initialsOf(name)}</Text>
-        </LinearGradient>
+        <View style={st.avFill}>
+          <Text style={[st.avT, { fontSize: Math.round(size * 0.33) }]}>{initialsOf(name)}</Text>
+        </View>
       )}
     </View>
   );
 }
 
 // ring: the colour behind the pair (white in a card, the page in the top bar).
-export function PairAvatars({ a, b, size = 36, ring = '#FFFFFF' }) {
+export function PairAvatars({ a, b, size = 36, ring = '#171a21' }) {
   return (
     <View style={{ flexDirection: 'row' }}>
       <Avatar name={a?.name} photoUrl={a?.avatarUrl || a?.photoUrl} size={size} />
@@ -83,9 +86,15 @@ export function TopBar({ icon = 'chevron-back', onBack, title, sub, right, backL
   return (
     <View style={st.top}>
       {onBack ? (
-        <TouchableOpacity style={st.ib} onPress={onBack} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={backLabel}>
-          <Ionicons name={icon} size={18} color={L.INK} />
-        </TouchableOpacity>
+        icon === 'chevron-back' ? (
+          <BackPill label={backLabel} onPress={onBack} />
+        ) : (
+          <TouchableOpacity onPress={onBack} activeOpacity={0.75} accessibilityRole="button" accessibilityLabel={backLabel}>
+            <Glass radius={22} style={st.ib}>
+              <Ionicons name={icon} size={20} color={Dome.fg1} />
+            </Glass>
+          </TouchableOpacity>
+        )
       ) : null}
       <View style={st.hd}>
         {!!title && <Text style={st.hdT} numberOfLines={1}>{title}</Text>}
@@ -113,7 +122,7 @@ export function Gauge({ percent, dark }) {
 // big: the gold figure ('50' + '%'), or null for a dash. figures: [{ value, unit, label }].
 export function Hero({ big, unit = '%', title, label, gauge, children, figures }) {
   return (
-    <View style={st.hero}>
+    <DomeCard tone="warm" style={st.heroWrap} contentStyle={st.hero}>
       <View style={st.heroL1}>
         <View style={st.heroPc}>
           <Text style={st.heroPcN}>{big == null ? '—' : big}</Text>
@@ -139,7 +148,7 @@ export function Hero({ big, unit = '%', title, label, gauge, children, figures }
           ))}
         </View>
       )}
-    </View>
+    </DomeCard>
   );
 }
 export const HeroStrong = ({ children }) => <Text style={st.heroStrong}>{children}</Text>;
@@ -156,7 +165,7 @@ export function SectionHead({ title, right }) {
 }
 
 export function Card({ children, style }) {
-  return <View style={[st.card, style]}>{children}</View>;
+  return <DomeCard tone="cool" style={style} contentStyle={st.card}>{children}</DomeCard>;
 }
 
 // ── A focus to check ─────────────────────────────────────────────────────────
@@ -176,14 +185,14 @@ export function CheckRow({ first, name, tier, meta, done, onPress, disabled, ver
     <Pressable
       onPress={onPress}
       disabled={disabled}
-      style={({ pressed }) => [st.it, !first && st.itLine, pressed && !disabled && { backgroundColor: '#FBFAF7' }]}
+      style={({ pressed }) => [st.it, !first && st.itLine, pressed && !disabled && { backgroundColor: 'rgba(255,255,255,0.04)' }]}
       accessibilityRole="checkbox"
       accessibilityState={{ checked: !!done, disabled: !!disabled }}
     >
       <View style={[st.tk, done && st.tkDone, notYet && st.tkNotYet]}>
         {notYet
           ? <Ionicons name="refresh" size={11} color="#FFFFFF" />
-          : <Ionicons name="checkmark" size={12} color={done ? '#FFFFFF' : 'rgba(10,10,10,0.28)'} />}
+          : <Ionicons name="checkmark" size={12} color={done ? '#FFFFFF' : 'rgba(255,255,255,0.3)'} />}
       </View>
       <View style={st.itBd}>
         <Text style={[st.itT, done && st.itTDone]} numberOfLines={2}>{name}</Text>
@@ -198,7 +207,7 @@ export function CheckRow({ first, name, tier, meta, done, onPress, disabled, ver
 
 export function QuestionRow({ first, text, meta, answered, onPress, onAnswer, disabled }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [st.it, st.itQ, !first && st.itLine, pressed && { backgroundColor: '#FBFAF7' }]}
+    <Pressable onPress={onPress} style={({ pressed }) => [st.it, st.itQ, !first && st.itLine, pressed && { backgroundColor: 'rgba(255,255,255,0.04)' }]}
       accessibilityRole="button" accessibilityLabel={`Question: ${text}`}>
       <Text style={st.qm}>“</Text>
       <View style={st.itBd}>
@@ -208,7 +217,7 @@ export function QuestionRow({ first, text, meta, answered, onPress, onAnswer, di
       {onAnswer ? (
         <TouchableOpacity onPress={onAnswer} disabled={disabled} style={[st.vb, answered && st.vbDone, disabled && { opacity: 0.4 }]}
           activeOpacity={0.75} accessibilityRole="button" accessibilityState={{ checked: !!answered, disabled: !!disabled }}>
-          <Text style={[st.vbT, answered && { color: '#3F6B3E' }]}>{answered ? 'Answered' : 'Answer'}</Text>
+          <Text style={[st.vbT, answered && { color: Dome.success }]}>{answered ? 'Answered' : 'Answer'}</Text>
         </TouchableOpacity>
       ) : null}
     </Pressable>
@@ -239,7 +248,7 @@ export function TimelineRow({ first, last, label, title, detail, lesson, onPress
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [st.tlRow, pressed && { opacity: 0.7 }]} accessibilityRole="button">
       {body}
-      <Ionicons name="chevron-forward" size={13} color="rgba(10,10,10,0.28)" style={{ alignSelf: 'center' }} />
+      <Ionicons name="chevron-forward" size={13} color={Dome.muted} style={{ alignSelf: 'center' }} />
     </Pressable>
   );
 }
@@ -247,7 +256,7 @@ export function TimelineRow({ first, last, label, title, detail, lesson, onPress
 // ── Picker rows ──────────────────────────────────────────────────────────────
 export function PickRow({ first, avatar, name, meta, metaTone, right, dim, onPress }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [st.pr, !first && st.itLine, dim && { opacity: 0.5 }, pressed && { backgroundColor: '#FBFAF7' }]}
+    <Pressable onPress={onPress} style={({ pressed }) => [st.pr, !first && st.itLine, dim && { opacity: 0.5 }, pressed && { backgroundColor: 'rgba(255,255,255,0.04)' }]}
       accessibilityRole="button">
       {avatar}
       <View style={st.itBd}>
@@ -255,13 +264,13 @@ export function PickRow({ first, avatar, name, meta, metaTone, right, dim, onPre
         {!!meta && <Text style={[st.itMeta, metaTone === 'gold' && { color: L.GOLD_INK, fontFamily: Fonts.semiBold }]} numberOfLines={1}>{meta}</Text>}
       </View>
       {right}
-      <Ionicons name="chevron-forward" size={13} color="rgba(10,10,10,0.28)" />
+      <Ionicons name="chevron-forward" size={13} color={Dome.muted} />
     </Pressable>
   );
 }
 
 export function Percent({ value }) {
-  if (value == null) return <Text style={[st.prPct, { color: 'rgba(10,10,10,0.34)' }]}>—</Text>;
+  if (value == null) return <Text style={[st.prPct, { color: Dome.muted }]}>—</Text>;
   return <Text style={st.prPct}>{value}<Text style={st.prPctU}>%</Text></Text>;
 }
 
@@ -297,10 +306,13 @@ function PulseDot() {
 export function StartFoot({ label = 'Start', icon = 'play', disabled, onPress, bottom = 0 }) {
   return (
     <View style={[st.foot, { paddingBottom: 14 + bottom }]} pointerEvents="box-none">
-      <LinearGradient colors={['rgba(242,240,235,0)', L.PAGE]} locations={[0, 0.34]} style={StyleSheet.absoluteFill} pointerEvents="none" />
-      <TouchableOpacity style={[st.go, disabled && { opacity: 0.45 }]} onPress={onPress} disabled={disabled} activeOpacity={0.88} accessibilityRole="button">
-        {!!icon && <Ionicons name={icon} size={17} color={L.INK} />}
-        <Text style={st.goT}>{label}</Text>
+      <LinearGradient colors={['rgba(5,7,11,0)', Dome.bg]} locations={[0, 0.34]} style={StyleSheet.absoluteFill} pointerEvents="none" />
+      <TouchableOpacity style={[st.goWrap, disabled && { opacity: 0.45 }]} onPress={onPress} disabled={disabled} activeOpacity={0.88} accessibilityRole="button">
+        <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={st.go}>
+          <View pointerEvents="none" style={st.goRim} />
+          {!!icon && <Ionicons name={icon} size={17} color={Dome.onGold} />}
+          <Text style={st.goT}>{label}</Text>
+        </LinearGradient>
       </TouchableOpacity>
     </View>
   );
@@ -309,8 +321,8 @@ export function StartFoot({ label = 'Start', icon = 'play', disabled, onPress, b
 export function RunningFoot({ time, source, onEnd, bottom = 0 }) {
   return (
     <View style={[st.foot, { paddingBottom: 14 + bottom }]} pointerEvents="box-none">
-      <LinearGradient colors={['rgba(242,240,235,0)', L.PAGE]} locations={[0, 0.34]} style={StyleSheet.absoluteFill} pointerEvents="none" />
-      <View style={st.live} accessibilityRole="timer" accessibilityLabel={`Lesson running, ${time}`}>
+      <LinearGradient colors={['rgba(5,7,11,0)', Dome.bg]} locations={[0, 0.34]} style={StyleSheet.absoluteFill} pointerEvents="none" />
+      <Glass radius={30} style={st.live} accessibilityRole="timer" accessibilityLabel={`Lesson running, ${time}`}>
         <PulseDot />
         <Text style={st.liveTime}>{time}</Text>
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -321,7 +333,7 @@ export function RunningFoot({ time, source, onEnd, bottom = 0 }) {
           <View style={st.liveEndIcon} />
           <Text style={st.liveEndT}>End</Text>
         </TouchableOpacity>
-      </View>
+      </Glass>
     </View>
   );
 }
@@ -331,30 +343,43 @@ export function RunningFoot({ time, source, onEnd, bottom = 0 }) {
 export function Popup({ icon, title, children, actions, onDismiss }) {
   return (
     <Pressable style={st.popBackdrop} onPress={onDismiss || undefined} accessibilityViewIsModal>
-      <Pressable style={st.popCard} onPress={() => {}}>
-        {!!icon && (
-          <View style={st.popIcon}>
-            <Ionicons name={icon} size={20} color={L.GOLD} />
-          </View>
-        )}
-        <Text style={st.popTitle}>{title}</Text>
-        {!!children && <Text style={st.popBody}>{children}</Text>}
-        <View style={st.popActions}>{actions}</View>
+      <Pressable style={st.popWrap} onPress={() => {}}>
+        <View style={st.popCard}>
+          {!!icon && (
+            <Glass radius={22} style={st.popIcon}>
+              <Ionicons name={icon} size={20} color={Dome.gold} />
+            </Glass>
+          )}
+          <Text style={st.popTitle}>{title}</Text>
+          {!!children && <Text style={st.popBody}>{children}</Text>}
+          <View style={st.popActions}>{actions}</View>
+        </View>
       </Pressable>
     </Pressable>
   );
 }
 export const PopupStrong = ({ children }) => <Text style={st.popStrong}>{children}</Text>;
 
+// tone: gold (the one action), dark (an outlined choice), ghost (a quiet way out).
 export function PopupButton({ label, tone = 'gold', onPress, style }) {
+  if (tone === 'gold') {
+    return (
+      <TouchableOpacity style={[st.popBtnGoldWrap, style]} onPress={onPress} activeOpacity={0.85} accessibilityRole="button">
+        <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={st.popBtn}>
+          <View pointerEvents="none" style={st.goRim} />
+          <Text style={st.popBtnT}>{label}</Text>
+        </LinearGradient>
+      </TouchableOpacity>
+    );
+  }
   return (
     <TouchableOpacity
       style={[st.popBtn, tone === 'dark' && st.popBtnDark, tone === 'ghost' && st.popBtnGhost, style]}
       onPress={onPress}
-      activeOpacity={0.85}
+      activeOpacity={0.75}
       accessibilityRole="button"
     >
-      <Text style={[st.popBtnT, tone === 'dark' && { color: '#FFFFFF' }, tone === 'ghost' && { color: 'rgba(10,10,10,0.7)' }]}>{label}</Text>
+      <Text style={[st.popBtnT, tone === 'dark' && st.popBtnTDark, tone === 'ghost' && st.popBtnTGhost]}>{label}</Text>
     </TouchableOpacity>
   );
 }
@@ -365,12 +390,12 @@ export function VerdictPills({ value, onGood, onNotYet }) {
     <View style={st.vps}>
       <TouchableOpacity onPress={onGood} activeOpacity={0.8} accessibilityRole="button" accessibilityState={{ selected: value === 'good' }}
         style={[st.vp, value === 'good' && st.vpGood]}>
-        <Ionicons name="checkmark" size={12} color={value === 'good' ? '#FFFFFF' : '#3F6B3E'} />
-        <Text style={[st.vpT, { color: value === 'good' ? '#FFFFFF' : '#3F6B3E' }]}>Good</Text>
+        <Ionicons name="checkmark" size={12} color={value === 'good' ? '#000000' : Dome.success} />
+        <Text style={[st.vpT, { color: value === 'good' ? '#000000' : Dome.success }]}>Good</Text>
       </TouchableOpacity>
       <TouchableOpacity onPress={onNotYet} activeOpacity={0.8} accessibilityRole="button" accessibilityState={{ selected: value === 'not_yet' }}
         style={[st.vp, value === 'not_yet' && st.vpNotYet]}>
-        <Text style={[st.vpT, { color: value === 'not_yet' ? '#FFFFFF' : '#9A5B1E' }]}>Not yet</Text>
+        <Text style={[st.vpT, { color: value === 'not_yet' ? '#000000' : Dome.warning }]}>Not yet</Text>
       </TouchableOpacity>
     </View>
   );
@@ -381,128 +406,137 @@ export function Empty({ children }) {
 }
 
 export const lessonStyles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: L.PAGE },
-  scroll: { paddingHorizontal: Spacing.side },
+  page: { flex: 1, backgroundColor: Dome.bg },
+  scroll: { paddingHorizontal: Dome.side },
 });
 
 const st = StyleSheet.create({
-  avFill: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
-  avT: { fontFamily: Fonts.bold, color: L.INK },
+  avFill: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: Dome.avatar, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
+  avT: { fontFamily: Fonts.medium, color: Dome.fg1 },
 
-  top: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: Spacing.side, paddingTop: 6, paddingBottom: 6 },
-  ib: {
-    width: 36, height: 36, borderRadius: 11, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center',
-    shadowColor: L.INK, shadowOpacity: 0.07, shadowOffset: { width: 0, height: 1 }, shadowRadius: 2, elevation: 1,
-  },
+  top: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: Dome.side, minHeight: 44 },
+  ib: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   hd: { flex: 1, minWidth: 0 },
-  hdT: { fontFamily: Fonts.semiBold, fontSize: 17, letterSpacing: -0.34, color: L.INK },
-  hdS: { fontFamily: Fonts.regular, fontSize: 11.5, color: 'rgba(10,10,10,0.65)', marginTop: 1 },
+  hdT: { fontFamily: Fonts.medium, fontSize: 18, lineHeight: 22, color: Dome.fg1 },
+  hdS: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, marginTop: 1 },
 
-  gauge: { height: 11, borderRadius: 4, overflow: 'hidden', backgroundColor: 'rgba(10,10,10,0.09)' },
+  gauge: { height: 11, borderRadius: 4, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.12)' },
   gaugeDark: { height: 8, backgroundColor: 'rgba(255,255,255,0.16)' },
-  gaugeFill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: L.GOLD, borderRadius: 4 },
-  gaugeNotch: { position: 'absolute', top: 0, bottom: 0, width: 4, marginLeft: -2, backgroundColor: L.PAGE },
+  gaugeFill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: Dome.gold, borderRadius: 4 },
+  gaugeNotch: { position: 'absolute', top: 0, bottom: 0, width: 4, marginLeft: -2, backgroundColor: Dome.cardMid },
 
-  hero: { marginTop: 14, borderRadius: 19, backgroundColor: L.INK, paddingVertical: 16, paddingHorizontal: 17, gap: 13 },
+  heroWrap: { marginTop: 14 },
+  hero: { paddingVertical: 18, paddingHorizontal: 20, gap: 13 },
   heroL1: { flexDirection: 'row', alignItems: 'flex-end', gap: 14 },
   heroPc: { flexDirection: 'row', alignItems: 'flex-start' },
-  heroPcN: { fontFamily: Fonts.extraBold, fontSize: 52, letterSpacing: -3.1, lineHeight: 46, color: L.GOLD, fontVariant: ['tabular-nums'] },
-  heroPcU: { fontFamily: Fonts.bold, fontSize: 20, lineHeight: 22, color: 'rgba(232,181,48,0.75)', paddingLeft: 2, marginTop: 1 },
+  heroPcN: { fontFamily: 'Michroma-Regular', fontSize: 44, letterSpacing: -2, lineHeight: 56, marginVertical: -6, color: Dome.fg1, fontVariant: ['tabular-nums'] },
+  heroPcU: { fontFamily: Fonts.regular, fontSize: 18, lineHeight: 22, color: Dome.link, paddingLeft: 2, marginTop: 1 },
   heroNm: { flex: 1, minWidth: 0, paddingBottom: 1 },
-  heroT: { fontFamily: Fonts.bold, fontSize: 20, letterSpacing: -0.7, lineHeight: 23, color: '#FFFFFF' },
-  heroLb: { fontFamily: Fonts.semiBold, fontSize: 9, letterSpacing: 1.35, textTransform: 'uppercase', color: 'rgba(255,255,255,0.7)', marginTop: 5 },
-  heroP: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 20, color: 'rgba(255,255,255,0.8)' },
-  heroStrong: { fontFamily: Fonts.semiBold, color: '#FFFFFF' },
-  heroAlert: { fontFamily: Fonts.semiBold, color: '#F0A08C' },
-  heroFig: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.14)', paddingTop: 12 },
+  heroT: { fontFamily: Fonts.medium, fontSize: 20, lineHeight: 25, color: Dome.fg1 },
+  heroLb: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2, marginTop: 3 },
+  heroP: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2 },
+  heroStrong: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  heroAlert: { fontFamily: Fonts.medium, color: '#FF6B5E' },
+  heroFig: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: Dome.hairline, paddingTop: 12 },
   heroFigCell: { flex: 1 },
-  heroFigLine: { paddingLeft: 13, borderLeftWidth: 1, borderLeftColor: 'rgba(255,255,255,0.14)' },
-  heroFigN: { fontFamily: Fonts.bold, fontSize: 18, letterSpacing: -0.7, lineHeight: 20, color: '#FFFFFF', fontVariant: ['tabular-nums'] },
-  heroFigU: { fontFamily: Fonts.regular, fontSize: 11, color: 'rgba(255,255,255,0.62)' },
-  heroFigL: { fontFamily: Fonts.semiBold, fontSize: 8.5, letterSpacing: 0.95, textTransform: 'uppercase', color: 'rgba(255,255,255,0.7)', marginTop: 5 },
+  heroFigLine: { paddingLeft: 13, borderLeftWidth: 1, borderLeftColor: Dome.hairline },
+  heroFigN: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 26, color: Dome.fg1, fontVariant: ['tabular-nums'] },
+  heroFigU: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.link },
+  heroFigL: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, marginTop: 2 },
 
-  sh: { flexDirection: 'row', alignItems: 'baseline', gap: 10, paddingTop: 19, paddingBottom: 9, paddingHorizontal: 2 },
-  shT: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.6, textTransform: 'uppercase', color: L.INK_62 },
-  shR: { flex: 1, textAlign: 'right', fontFamily: Fonts.regular, fontSize: 11, color: L.INK_62 },
+  sh: { flexDirection: 'row', alignItems: 'baseline', gap: 10, paddingTop: 26, paddingBottom: 10, paddingHorizontal: 6 },
+  shT: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1 },
+  shR: { flex: 1, textAlign: 'right', fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
 
-  card: { backgroundColor: '#FFFFFF', borderRadius: 17, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(10,10,10,0.06)' },
+  card: { paddingVertical: 5 },
   qh: {
-    paddingTop: 13, paddingBottom: 7, paddingHorizontal: 15, borderTopWidth: 1, borderTopColor: 'rgba(10,10,10,0.07)',
-    fontFamily: Fonts.bold, fontSize: 9, letterSpacing: 1.35, textTransform: 'uppercase', color: L.INK_62,
+    paddingTop: 14, paddingBottom: 6, paddingHorizontal: 20, borderTopWidth: 1, borderTopColor: Dome.hairline,
+    fontFamily: Fonts.medium, fontSize: 13.5, color: Dome.fg2,
   },
-  it: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 15 },
+  it: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14, paddingHorizontal: 20, minHeight: 44 },
   itQ: { alignItems: 'flex-start' },
-  itLine: { borderTopWidth: 1, borderTopColor: 'rgba(10,10,10,0.07)' },
-  tk: { width: 23, height: 23, borderRadius: 11.5, borderWidth: 1.5, borderColor: 'rgba(10,10,10,0.22)', alignItems: 'center', justifyContent: 'center' },
-  tkDone: { backgroundColor: L.GREEN, borderColor: L.GREEN },
-  tkNotYet: { backgroundColor: '#D68A3C', borderColor: '#D68A3C' },
+  itLine: { borderTopWidth: 1, borderTopColor: Dome.hairline },
+  tk: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.3)', alignItems: 'center', justifyContent: 'center' },
+  tkDone: { backgroundColor: Dome.success, borderColor: Dome.success },
+  tkNotYet: { backgroundColor: Dome.warning, borderColor: Dome.warning },
   itBd: { flex: 1, minWidth: 0, gap: 3 },
-  itT: { fontFamily: Fonts.semiBold, fontSize: 14, letterSpacing: -0.25, lineHeight: 18, color: L.INK },
-  itTDone: { color: 'rgba(10,10,10,0.45)', textDecorationLine: 'line-through' },
-  itMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  itMeta: { flexShrink: 1, fontFamily: Fonts.regular, fontSize: 10.5, color: L.INK_62 },
-  chip: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, backgroundColor: L.CREAM },
-  chipCrit: { backgroundColor: 'rgba(168,65,47,0.1)' },
-  chipSupp: { backgroundColor: 'rgba(10,10,10,0.06)' },
-  chipT: { fontFamily: Fonts.bold, fontSize: 9, letterSpacing: 0.8, textTransform: 'uppercase', color: L.GOLD_INK },
-  qm: { width: 17, fontFamily: Fonts.bold, fontSize: 24, lineHeight: 24, color: L.GOLD },
-  vb: { height: 28, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(10,10,10,0.16)', alignItems: 'center', justifyContent: 'center', alignSelf: 'center' },
-  vbDone: { backgroundColor: '#EAF3E9', borderColor: '#EAF3E9' },
-  vbT: { fontFamily: Fonts.semiBold, fontSize: 11, color: 'rgba(10,10,10,0.68)' },
+  itT: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  itTDone: { color: Dome.fg3, textDecorationLine: 'line-through' },
+  itMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  itMeta: { flexShrink: 1, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  chip: { paddingHorizontal: 8, height: 22, justifyContent: 'center', borderRadius: 11, backgroundColor: Dome.goldWash },
+  chipCrit: { backgroundColor: 'rgba(208,106,90,0.16)' },
+  chipSupp: { backgroundColor: 'rgba(255,255,255,0.08)' },
+  chipT: { fontFamily: Fonts.medium, fontSize: 12, color: Dome.goldSoft },
+  qm: { width: 17, fontFamily: Fonts.medium, fontSize: 26, lineHeight: 26, color: Dome.gold },
+  vb: { height: 34, paddingHorizontal: 14, borderRadius: 17, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: Dome.ghostFill, alignItems: 'center', justifyContent: 'center', alignSelf: 'center' },
+  vbDone: { backgroundColor: 'rgba(127,183,126,0.14)', borderColor: 'rgba(127,183,126,0.5)' },
+  vbT: { fontFamily: Fonts.medium, fontSize: 13.5, color: Dome.fg1 },
 
   tlRow: { flexDirection: 'row', gap: 13 },
   tlLine: { width: 22, alignItems: 'center' },
-  tlSeg: { width: 1, flex: 1, backgroundColor: 'rgba(10,10,10,0.14)' },
-  tlDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: L.GOLD, marginVertical: 5 },
-  tlHalo: { width: 17, height: 17, borderRadius: 8.5, backgroundColor: 'rgba(10,10,10,0.1)', alignItems: 'center', justifyContent: 'center', marginVertical: 2 },
-  tlDotLesson: { width: 11, height: 11, borderRadius: 5.5, backgroundColor: L.INK },
+  tlSeg: { width: 1, flex: 1, backgroundColor: 'rgba(255,255,255,0.16)' },
+  tlDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Dome.gold, marginVertical: 5 },
+  tlHalo: { width: 17, height: 17, borderRadius: 8.5, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center', marginVertical: 2 },
+  tlDotLesson: { width: 11, height: 11, borderRadius: 5.5, backgroundColor: Dome.fg1 },
   tlBody: { flex: 1, minWidth: 0, gap: 3, paddingTop: 2, paddingBottom: 16 },
-  tlLabel: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.2, textTransform: 'uppercase', color: L.INK_62 },
-  tlTitle: { fontFamily: Fonts.semiBold, fontSize: 14, letterSpacing: -0.25, lineHeight: 18, color: L.INK },
-  tlTitleLesson: { fontFamily: Fonts.bold, fontSize: 15, letterSpacing: -0.4, lineHeight: 19, color: L.INK },
-  tlDetail: { fontFamily: Fonts.regular, fontSize: 11, color: L.INK_62 },
+  tlLabel: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2 },
+  tlTitle: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  tlTitleLesson: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1 },
+  tlDetail: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
 
-  pr: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14 },
-  prName: { fontFamily: Fonts.semiBold, fontSize: 14.5, letterSpacing: -0.3, color: L.INK },
-  prPct: { fontFamily: Fonts.bold, fontSize: 17, letterSpacing: -0.7, color: L.INK, fontVariant: ['tabular-nums'] },
-  prPctU: { fontFamily: Fonts.semiBold, fontSize: 11, color: 'rgba(10,10,10,0.45)' },
+  pr: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 13, paddingHorizontal: 20, minHeight: 44 },
+  prName: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  prPct: { fontFamily: Fonts.medium, fontSize: 18, color: Dome.fg1, fontVariant: ['tabular-nums'] },
+  prPctU: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.link },
 
-  tabs: { flexDirection: 'row', alignItems: 'flex-end', gap: 22, marginTop: 16, borderBottomWidth: 1, borderBottomColor: L.LINE },
+  tabs: { flexDirection: 'row', alignItems: 'flex-end', gap: 22, marginTop: 16, borderBottomWidth: 1, borderBottomColor: Dome.hairline },
   tab: { paddingBottom: 9, marginBottom: -1, borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  tabOn: { borderBottomColor: L.GOLD },
-  tabT: { fontFamily: Fonts.semiBold, fontSize: 15, letterSpacing: -0.3, color: 'rgba(10,10,10,0.6)' },
-  tabsR: { marginLeft: 'auto', paddingBottom: 11, fontFamily: Fonts.regular, fontSize: 11.5, color: L.INK_62 },
+  tabOn: { borderBottomColor: Dome.gold },
+  tabT: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.link },
+  tabsR: { marginLeft: 'auto', paddingBottom: 11, fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
 
-  foot: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 22, paddingHorizontal: Spacing.side },
-  go: { height: 58, borderRadius: 999, backgroundColor: L.GOLD, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 11 },
-  goT: { fontFamily: Fonts.bold, fontSize: 19, letterSpacing: -0.4, color: L.INK },
-  live: { minHeight: 58, borderRadius: 999, backgroundColor: L.INK, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 20, paddingRight: 7 },
-  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: L.RED_DOT },
-  liveTime: { fontFamily: Fonts.bold, fontSize: 24, letterSpacing: -1, color: '#FFFFFF', fontVariant: ['tabular-nums'] },
-  liveLabel: { fontFamily: Fonts.semiBold, fontSize: 9, letterSpacing: 1.3, textTransform: 'uppercase', color: 'rgba(255,255,255,0.62)' },
-  liveSource: { fontFamily: Fonts.regular, fontSize: 11, color: 'rgba(255,255,255,0.8)', marginTop: 2 },
-  // Red on the black bar: ending the lesson is the one irreversible tap here.
-  liveEnd: { height: 44, borderRadius: 999, paddingHorizontal: 18, backgroundColor: L.RED_BTN, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  foot: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 22, paddingHorizontal: Dome.side },
+  goWrap: { height: 58, borderRadius: 29, shadowColor: '#000', shadowOpacity: 0.45, shadowRadius: 15, shadowOffset: { width: 0, height: 14 } },
+  go: { height: 58, borderRadius: 29, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  goRim: { ...StyleSheet.absoluteFillObject, borderRadius: 999, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.5)' },
+  goT: { fontFamily: Fonts.semiBold, fontSize: 18, color: Dome.onGold },
+  live: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 20, paddingRight: 8 },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Dome.danger },
+  liveTime: { fontFamily: 'Michroma-Regular', fontSize: 20, color: Dome.fg1, fontVariant: ['tabular-nums'] },
+  liveLabel: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2 },
+  liveSource: { fontFamily: Fonts.regular, fontSize: 12.5, color: Dome.link, marginTop: 1 },
+  // Red on the dark bar: ending the lesson is the one irreversible tap here.
+  liveEnd: { height: 44, borderRadius: 22, paddingHorizontal: 18, backgroundColor: L.RED_BTN, flexDirection: 'row', alignItems: 'center', gap: 8 },
   liveEndIcon: { width: 10, height: 10, borderRadius: 2, backgroundColor: '#FFFFFF' },
-  liveEndT: { fontFamily: Fonts.bold, fontSize: 14, color: '#FFFFFF' },
+  liveEndT: { fontFamily: Fonts.semiBold, fontSize: 15, color: '#FFFFFF' },
 
-  popBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(10,10,10,0.5)', alignItems: 'center', justifyContent: 'center', padding: 24, zIndex: 999 },
-  popCard: { width: '100%', maxWidth: 360, backgroundColor: L.PAGE, borderRadius: 22, padding: 20, gap: 8 },
-  popIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: L.INK, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
-  popTitle: { fontFamily: Fonts.bold, fontSize: 20, letterSpacing: -0.6, lineHeight: 24, color: L.INK },
-  popBody: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 20, color: 'rgba(10,10,10,0.7)' },
-  popStrong: { fontFamily: Fonts.semiBold, color: L.INK },
-  popActions: { gap: 8, marginTop: 10 },
-  popBtn: { height: 50, borderRadius: 999, backgroundColor: L.GOLD, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
-  popBtnDark: { backgroundColor: L.INK },
-  popBtnGhost: { backgroundColor: 'transparent', height: 42 },
-  popBtnT: { fontFamily: Fonts.bold, fontSize: 15, letterSpacing: -0.3, color: L.INK },
+  popBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(3,5,9,0.66)', alignItems: 'center', justifyContent: 'center', padding: 20, zIndex: 999 },
+  popWrap: { width: '100%', maxWidth: 380 },
+  popCard: {
+    paddingTop: 22, paddingBottom: 18, paddingHorizontal: 20, gap: 8,
+    backgroundColor: Dome.glassBottom, borderRadius: Dome.radiusCard,
+    borderWidth: 1, borderColor: Dome.border, borderTopColor: Dome.borderTop,
+    shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 17, shadowOffset: { width: 0, height: 14 },
+  },
+  popIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
+  popTitle: { fontFamily: Fonts.medium, fontSize: 20, lineHeight: 25, color: Dome.fg1 },
+  popBody: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2 },
+  popStrong: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  popActions: { gap: 8, marginTop: 12 },
+  popBtnGoldWrap: { height: 52, borderRadius: 26 },
+  popBtn: { height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
+  popBtnDark: { backgroundColor: Dome.ghostFill, borderWidth: 1, borderColor: Dome.ghostBorder },
+  popBtnGhost: { backgroundColor: 'transparent', height: 44 },
+  popBtnT: { fontFamily: Fonts.semiBold, fontSize: 16, color: Dome.onGold },
+  popBtnTDark: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  popBtnTGhost: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
 
   vps: { flexDirection: 'row', gap: 6 },
-  vp: { height: 30, paddingHorizontal: 11, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(10,10,10,0.14)', flexDirection: 'row', alignItems: 'center', gap: 4 },
-  vpGood: { backgroundColor: L.GREEN, borderColor: L.GREEN },
-  vpNotYet: { backgroundColor: '#D68A3C', borderColor: '#D68A3C' },
-  vpT: { fontFamily: Fonts.semiBold, fontSize: 11.5 },
+  vp: { height: 34, paddingHorizontal: 12, borderRadius: 17, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', backgroundColor: 'rgba(0,0,0,0.32)', flexDirection: 'row', alignItems: 'center', gap: 4 },
+  vpGood: { backgroundColor: Dome.success, borderColor: Dome.success },
+  vpNotYet: { backgroundColor: Dome.warning, borderColor: Dome.warning },
+  vpT: { fontFamily: Fonts.medium, fontSize: 13.5 },
 
-  empty: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 19, color: L.INK_62, paddingVertical: 12, paddingHorizontal: 2 },
+  empty: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, paddingVertical: 12, paddingHorizontal: 6 },
 });

@@ -3,7 +3,9 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import BottomSheet from '../BottomSheet';
 import { Fonts } from '../../theme';
-import HeroCardGradient from '../HeroCardGradient';
+import { Dome } from '../../theme/dome';
+import { DomeCard, GoldButton } from '../dome';
+import { SheetSurface, sheetFrame, SHEET_OVERLAY } from '../FocusPointEditSheet';
 
 // Coach reconciliation sheet — shown (from Action Needed) when a new private
 // class leaves a student with 4 focus points and the carried-over one was a
@@ -21,16 +23,15 @@ import HeroCardGradient from '../HeroCardGradient';
 //   onConfirm(removedIds[])  onClose()  — coach keeps 1–3 (critical always kept)
 
 const C = {
-  sheet: '#FBFAF6',
-  ink: '#0A0A0A',
-  ink2: 'rgba(10,10,10,0.62)',
-  ink3: 'rgba(10,10,10,0.42)',
-  line: 'rgba(10,10,10,0.10)',
-  gold: '#E8B530',
-  gold300: '#F6D27A',
-  crit: '#BC4B36',
-  critTint: 'rgba(188,75,54,0.05)',
-  critLine: 'rgba(188,75,54,0.5)',
+  ink: Dome.fg1,
+  ink2: Dome.fg2,
+  ink3: Dome.muted,
+  line: 'rgba(255,255,255,0.13)',
+  gold: Dome.gold,
+  gold300: Dome.goldSoft,
+  crit: Dome.danger,
+  critTint: 'rgba(208,106,90,0.08)',
+  critLine: 'rgba(208,106,90,0.5)',
 };
 
 export default function ReconcileFocusSheet({
@@ -75,8 +76,9 @@ export default function ReconcileFocusSheet({
   }
 
   return (
-    <BottomSheet visible={visible} onClose={onClose} overlayColor="rgba(10,10,10,0.42)" sheetStyle={s.sheet}>
+    <BottomSheet visible={visible} onClose={onClose} overlayColor={SHEET_OVERLAY} sheetStyle={s.sheet}>
       <>
+        <SheetSurface />
         <View style={s.grab} />
 
         {/* Header */}
@@ -98,8 +100,7 @@ export default function ReconcileFocusSheet({
         </Text>
 
         {/* Always-kept hero */}
-        <View style={s.hero}>
-          <HeroCardGradient />
+        <DomeCard tone="warm" style={s.hero} contentStyle={s.heroIn} radius={24}>
           <View style={s.kheadrow}>
             <Text style={s.keyebrow}>Critical focus point for the next lesson</Text>
             <View style={s.klock}>
@@ -110,11 +111,11 @@ export default function ReconcileFocusSheet({
           <View style={s.kmeta}>
             <Text style={s.ktrained}>{kept.done}/{kept.target} trained</Text>
           </View>
-        </View>
+        </DomeCard>
 
         {/* Tap to remove — keep up to 3 */}
         <View style={s.dropk}>
-          <Text style={s.dropkLabel}>TAP TO REMOVE</Text>
+          <Text style={s.dropkLabel}>Tap to remove</Text>
           <Text style={[s.dropkN, !valid && { color: C.crit }]}>keeping {keptCount}</Text>
         </View>
 
@@ -132,7 +133,7 @@ export default function ReconcileFocusSheet({
                 <View style={s.fmid}>
                   <Text style={[s.name, isRemoved && s.nameRemoved]} numberOfLines={1}>{c.name}</Text>
                   <Text style={[s.stt, isRemoved && s.sttRemoved]}>
-                    {c.carried ? 'CARRIED OVER' : 'NEW'}
+                    {c.carried ? 'Carried over' : 'New'}
                   </Text>
                 </View>
                 {!!c.concept && (
@@ -147,7 +148,7 @@ export default function ReconcileFocusSheet({
                 {isRemoved ? (
                   <View style={s.remWrap}>
                     <Ionicons name="close" size={11} color={C.crit} />
-                    <Text style={s.remText}>REMOVED</Text>
+                    <Text style={s.remText}>Removed</Text>
                   </View>
                 ) : (
                   <Text style={s.frac}>{c.done}/{c.carried ? c.target + 2 : c.target}</Text>
@@ -173,14 +174,15 @@ export default function ReconcileFocusSheet({
                 : `Remove ${keptCount - 3} more to keep 3 or fewer.`}
             </Text>
           )}
-          <TouchableOpacity
-            style={[s.confirm, (!valid || submitting) && s.confirmDisabled]}
-            activeOpacity={0.85}
+          <GoldButton
+            label={submitting ? 'Saving…' : 'Confirm'}
             onPress={handleConfirm}
             disabled={submitting}
-          >
-            <Text style={s.confirmText}>{submitting ? 'Saving…' : 'Confirm'}</Text>
-          </TouchableOpacity>
+            height={58}
+            full
+            style={!valid && s.confirmDisabled}
+            textStyle={{ fontSize: 18 }}
+          />
         </View>
       </>
 
@@ -201,67 +203,58 @@ export default function ReconcileFocusSheet({
 }
 
 const s = StyleSheet.create({
-  overlay: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(10,10,10,0.42)' },
-
-  sheet: {
-    backgroundColor: C.sheet,
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
-    paddingBottom: 28,
-  },
-  grab: { width: 40, height: 5, borderRadius: 3, backgroundColor: 'rgba(10,10,10,0.16)', alignSelf: 'center', marginTop: 11, marginBottom: 5 },
+  sheet: { ...sheetFrame, paddingHorizontal: 0, paddingBottom: 34 },
+  grab: { width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)', alignSelf: 'center', marginBottom: 8 },
 
   shead: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 14 },
-  aw: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#F0C24A', alignItems: 'center', justifyContent: 'center' },
-  awText: { fontFamily: Fonts.semiBold, fontSize: 14, color: C.ink },
+  aw: { width: 44, height: 44, borderRadius: 22, backgroundColor: Dome.avatar, borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
+  awText: { fontFamily: Fonts.medium, fontSize: 14, color: C.ink },
   fmid: { flex: 1, minWidth: 0 },
-  nm: { fontFamily: Fonts.semiBold, fontSize: 18, color: C.ink, letterSpacing: -0.2 },
-  mt: { fontFamily: Fonts.regular, fontSize: 12, color: C.ink3, marginTop: 1 },
-  closeb: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(10,10,10,0.05)', alignItems: 'center', justifyContent: 'center' },
+  nm: { fontFamily: Fonts.medium, fontSize: 18, lineHeight: 22, color: C.ink },
+  mt: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 16, color: C.ink2, marginTop: 1 },
+  closeb: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' },
 
-  intro: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 20, color: C.ink2, paddingHorizontal: 20 },
-  introB: { fontFamily: Fonts.semiBold, color: C.ink },
+  intro: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: C.ink2, paddingHorizontal: 22 },
+  introB: { fontFamily: Fonts.medium, color: C.ink },
 
-  hero: { marginHorizontal: 20, marginTop: 14, borderRadius: 18, padding: 16, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(240,194,74,0.3)' },
+  hero: { marginHorizontal: 16, marginTop: 16 },
+  heroIn: { padding: 19 },
   kheadrow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  keyebrow: { fontFamily: Fonts.medium, fontSize: 10.5, letterSpacing: 0.3, color: C.gold300 },
-  klock: { width: 24, height: 24, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
-  kname: { fontFamily: Fonts.semiBold, fontSize: 27, color: '#FFFFFF', letterSpacing: -0.6, marginTop: 9 },
-  kmeta: { flexDirection: 'row', alignItems: 'center', gap: 11, marginTop: 14 },
-  ktrained: { fontFamily: Fonts.medium, fontSize: 12, color: 'rgba(247,246,243,0.62)' },
+  keyebrow: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: C.gold },
+  klock: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center' },
+  kname: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: '#FFFFFF', marginTop: 6 },
+  kmeta: { flexDirection: 'row', alignItems: 'center', gap: 11, marginTop: 8 },
+  ktrained: { fontFamily: Fonts.regular, fontSize: 13.5, color: C.ink2 },
 
-  dropk: { flexDirection: 'row', alignItems: 'baseline', paddingHorizontal: 22, paddingTop: 18, paddingBottom: 9 },
-  dropkLabel: { fontFamily: Fonts.medium, fontSize: 10, letterSpacing: 1.6, color: C.ink3 },
-  dropkN: { marginLeft: 'auto', fontFamily: Fonts.medium, fontSize: 11, color: C.ink3 },
+  dropk: { flexDirection: 'row', alignItems: 'baseline', paddingHorizontal: 22, paddingTop: 22, paddingBottom: 10 },
+  dropkLabel: { fontFamily: Fonts.medium, fontSize: 17, color: C.ink },
+  dropkN: { marginLeft: 'auto', fontFamily: Fonts.regular, fontSize: 13.5, color: C.ink2 },
 
-  list: { paddingHorizontal: 20, gap: 8 },
-  fp: { flexDirection: 'row', alignItems: 'center', gap: 13, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingVertical: 13, paddingHorizontal: 14 },
+  list: { paddingHorizontal: 16, gap: 8 },
+  fp: { flexDirection: 'row', alignItems: 'center', gap: 13, backgroundColor: 'rgba(255,255,255,0.04)', borderWidth: 1, borderColor: C.line, borderRadius: 20, paddingVertical: 13, paddingLeft: 18, paddingRight: 14 },
   fpRemoved: { borderColor: C.critLine, backgroundColor: C.critTint },
-  dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: C.gold },
+  dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: '#FFFFFF' },
   dotRemoved: { backgroundColor: C.crit },
-  name: { fontFamily: Fonts.semiBold, fontSize: 16, color: C.ink, letterSpacing: -0.2 },
+  name: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: C.ink },
   nameRemoved: { color: C.ink3, textDecorationLine: 'line-through' },
-  stt: { fontFamily: Fonts.medium, fontSize: 10, letterSpacing: 1.1, color: C.ink3, marginTop: 3 },
+  stt: { fontFamily: Fonts.regular, fontSize: 13, color: C.ink2, marginTop: 2 },
   sttRemoved: { textDecorationLine: 'line-through' },
-  frac: { fontFamily: Fonts.semiBold, fontSize: 15, color: C.ink },
+  frac: { fontFamily: Fonts.regular, fontSize: 15, color: C.ink },
   remWrap: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  remText: { fontFamily: Fonts.medium, fontSize: 10, letterSpacing: 0.5, color: C.crit },
+  remText: { fontFamily: Fonts.medium, fontSize: 13, color: C.crit },
 
-  note: { fontFamily: Fonts.regular, fontSize: 12, lineHeight: 18, color: C.ink3, paddingHorizontal: 20, paddingTop: 13 },
-  noteB: { fontFamily: Fonts.medium, color: C.ink2 },
+  note: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: C.ink2, paddingHorizontal: 22, paddingTop: 14 },
+  noteB: { fontFamily: Fonts.medium, color: C.ink },
 
-  sfoot: { paddingHorizontal: 20, paddingTop: 15 },
-  errMsg: { fontFamily: Fonts.medium, fontSize: 12, color: C.crit, marginBottom: 8, textAlign: 'center' },
-  confirm: { backgroundColor: C.ink, borderRadius: 15, paddingVertical: 16, alignItems: 'center' },
+  sfoot: { paddingHorizontal: 16, paddingTop: 20 },
+  errMsg: { fontFamily: Fonts.regular, fontSize: 13.5, color: C.crit, marginBottom: 10, textAlign: 'center' },
   confirmDisabled: { opacity: 0.45 },
-  confirmText: { fontFamily: Fonts.semiBold, fontSize: 16, color: '#FFFFFF' },
 
-  infoBtn: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(10,10,10,0.05)' },
-  infoOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(10,10,10,0.5)', alignItems: 'center', justifyContent: 'center', padding: 28 },
-  infoCard: { backgroundColor: C.sheet, borderRadius: 18, padding: 18, maxWidth: 320, width: '100%' },
-  infoTitle: { fontFamily: Fonts.semiBold, fontSize: 18, color: C.ink, letterSpacing: -0.3 },
-  infoBody: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 21, color: C.ink2, marginTop: 8 },
-  infoClose: { marginTop: 16, alignSelf: 'flex-end', backgroundColor: C.ink, borderRadius: 12, paddingVertical: 10, paddingHorizontal: 20 },
-  infoCloseText: { fontFamily: Fonts.semiBold, fontSize: 14, color: '#FFFFFF' },
+  infoBtn: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)' },
+  infoOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(3,5,9,0.7)', alignItems: 'center', justifyContent: 'center', padding: 28 },
+  infoCard: { backgroundColor: Dome.glassBottom, borderRadius: 24, borderWidth: 1, borderColor: Dome.border, padding: 20, maxWidth: 320, width: '100%' },
+  infoTitle: { fontFamily: Fonts.medium, fontSize: 18, lineHeight: 22, color: C.ink },
+  infoBody: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: C.ink2, marginTop: 8 },
+  infoClose: { marginTop: 16, alignSelf: 'flex-end', backgroundColor: '#FFFFFF', borderRadius: 22, height: 44, justifyContent: 'center', paddingHorizontal: 20 },
+  infoCloseText: { fontFamily: Fonts.semiBold, fontSize: 15, color: '#000000' },
 });

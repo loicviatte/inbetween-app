@@ -7,8 +7,83 @@ import {
   ScrollView,
   StyleSheet,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
 import BottomSheet from './BottomSheet';
-import { Colors, Fonts } from '../theme';
+import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
+import { GoldButton } from './dome';
+
+// The Dome sheet surface (DC-Approval): a cool card — blue light top-left over
+// the card gradient — with rounded top corners and the glass rim. The coach
+// sheets (edit, decline, reconcile) sit on it.
+export const SHEET_OVERLAY = 'rgba(3,5,9,0.66)';
+export function SheetSurface({ radius = 32 }) {
+  const top = { borderTopLeftRadius: radius, borderTopRightRadius: radius };
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, top, { overflow: 'hidden' }]}>
+      <LinearGradient
+        colors={[Dome.glassTop, Dome.cardMid, Dome.cardBottom]}
+        locations={[0, 0.55, 1]}
+        start={{ x: 0.37, y: 0 }}
+        end={{ x: 0.63, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+      <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
+        <Defs>
+          <RadialGradient id="sheetCool" gradientUnits="userSpaceOnUse" cx="0" cy="0" rx="120" ry="120" fx="0" fy="0">
+            <Stop offset="0" stopColor="#4a6a9a" stopOpacity="0.42" />
+            <Stop offset="0.42" stopColor="#2e4670" stopOpacity="0.14" />
+            <Stop offset="0.7" stopColor="#2e4670" stopOpacity="0" />
+          </RadialGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100" height="100" fill="url(#sheetCool)" />
+      </Svg>
+      <View style={[StyleSheet.absoluteFill, top, { borderWidth: 1, borderBottomWidth: 0, borderColor: Dome.border }]} />
+      <View
+        style={{
+          position: 'absolute', top: 1, left: 1, right: 1, height: radius,
+          borderTopLeftRadius: radius - 1, borderTopRightRadius: radius - 1,
+          borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.16)',
+        }}
+      />
+    </View>
+  );
+}
+
+// The sheet frame every coach sheet passes to BottomSheet as sheetStyle.
+export const sheetFrame = {
+  borderTopLeftRadius: 32,
+  borderTopRightRadius: 32,
+  backgroundColor: Dome.cardMid,
+  paddingHorizontal: 20,
+  paddingTop: 10,
+  paddingBottom: 40,
+  shadowColor: '#000',
+  shadowOpacity: 0.6,
+  shadowRadius: 25,
+  shadowOffset: { width: 0, height: -20 },
+};
+
+// A dark input field (DC-Approval): label above, recessed box.
+export const field = StyleSheet.create({
+  wrap: { gap: 6 },
+  label: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, paddingLeft: 4 },
+  input: {
+    minHeight: 48,
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingTop: 13,
+    paddingBottom: 13,
+    backgroundColor: 'rgba(0,0,0,0.34)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    lineHeight: 21,
+    color: Dome.fg1,
+  },
+});
 
 // Reusable edit sheet for a focus point. Caller supplies onSave(fpId, updates)
 // and controls what persistence to run (e.g. updateFocusPoint vs
@@ -35,25 +110,31 @@ export default function FocusPointEditSheet({ visible, fp, onSave, onClose, save
   ];
 
   return (
-    <BottomSheet visible={visible} onClose={onClose} avoidKeyboard overlayColor="rgba(10,10,10,0.45)" sheetStyle={es.sheet}>
+    <BottomSheet visible={visible} onClose={onClose} avoidKeyboard overlayColor={SHEET_OVERLAY} sheetStyle={es.sheet}>
       <>
+        <SheetSurface />
         <View style={es.handle} />
-        <Text style={es.title}>Edit Focus Point</Text>
-        <ScrollView showsVerticalScrollIndicator={false}>
+        <Text style={es.title}>Edit focus point</Text>
+        <ScrollView showsVerticalScrollIndicator={false} style={es.scroll} contentContainerStyle={es.fields} keyboardShouldPersistTaps="handled">
           {fields.map(([label, val, set]) => (
-            <View key={label} style={es.field}>
-              <Text style={es.label}>{label}</Text>
+            <View key={label} style={field.wrap}>
+              <Text style={field.label}>{label}</Text>
               <TextInput
-                style={[es.input, label === 'Context' && { minHeight: 80 }]}
+                style={[field.input, label === 'Context' && { minHeight: 84 }]}
                 value={val}
                 onChangeText={set}
-                multiline={label === 'Context'}
-                placeholderTextColor="rgba(13,13,18,0.3)"
+                multiline
+                scrollEnabled={false}
+                textAlignVertical="top"
+                placeholder={label === 'Context' || label === 'Drill' ? 'Optional' : undefined}
+                placeholderTextColor={Dome.muted}
+                keyboardAppearance="dark"
+                selectionColor={Dome.gold}
               />
             </View>
           ))}
-          <View style={es.field}>
-            <Text style={es.label}>Tier</Text>
+          <View style={field.wrap}>
+            <Text style={field.label}>Tier</Text>
             <View style={es.pillRow}>
               {['critical', 'important', 'supporting'].map((t) => (
                 <TouchableOpacity
@@ -61,22 +142,25 @@ export default function FocusPointEditSheet({ visible, fp, onSave, onClose, save
                   style={[es.pill, tier === t && es.pillActive]}
                   onPress={() => setTier(t)}
                   activeOpacity={0.8}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: tier === t }}
                 >
-                  <Text style={[es.pillText, tier === t && es.pillTextActive]}>{t}</Text>
+                  <Text style={[es.pillText, tier === t && es.pillTextActive]}>{t[0].toUpperCase() + t.slice(1)}</Text>
                 </TouchableOpacity>
               ))}
             </View>
           </View>
         </ScrollView>
-        <TouchableOpacity
-          style={es.saveBtn}
+        <GoldButton
+          label={saving ? 'Saving…' : saveLabel}
           onPress={handleSave}
           disabled={saving}
-          activeOpacity={0.85}
-        >
-          <Text style={es.saveBtnText}>{saving ? 'Saving…' : saveLabel}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={es.cancelBtn} onPress={onClose} activeOpacity={0.7}>
+          height={58}
+          full
+          style={es.save}
+          textStyle={es.saveText}
+        />
+        <TouchableOpacity style={es.cancelBtn} onPress={onClose} activeOpacity={0.7} accessibilityRole="button">
           <Text style={es.cancelText}>Cancel</Text>
         </TouchableOpacity>
       </>
@@ -85,71 +169,24 @@ export default function FocusPointEditSheet({ visible, fp, onSave, onClose, save
 }
 
 const es = StyleSheet.create({
-  sheet: {
-    backgroundColor: Colors.white,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingHorizontal: 24,
-    paddingTop: 12,
-    paddingBottom: 44,
-    maxHeight: '90%',
-  },
-  handle: {
-    width: 32,
-    height: 3,
-    backgroundColor: 'rgba(13,13,18,0.1)',
-    borderRadius: 2,
-    alignSelf: 'center',
-    marginBottom: 20,
-  },
+  sheet: { ...sheetFrame, maxHeight: '92%' },
+  handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)' },
   title: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 17,
-    color: Colors.black,
-    textAlign: 'center',
-    marginBottom: 20,
-    letterSpacing: -0.2,
+    marginTop: 18, marginBottom: 16,
+    fontFamily: Fonts.medium, fontSize: 18, lineHeight: 22, color: Dome.fg1, textAlign: 'center',
   },
-  field: { marginBottom: 16 },
-  label: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 10,
-    color: Colors.secondary,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-    marginBottom: 6,
-  },
-  input: {
-    backgroundColor: Colors.statCardBg,
-    borderWidth: 0.5,
-    borderColor: Colors.statCardBorder,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontFamily: Fonts.regular,
-    fontSize: 14,
-    color: Colors.black,
-  },
+  scroll: { flexGrow: 0 },
+  fields: { gap: 14 },
   pillRow: { flexDirection: 'row', gap: 8 },
   pill: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 16,
-    borderWidth: 0.5,
-    borderColor: Colors.statCardBorder,
-    backgroundColor: Colors.statCardBg,
+    height: 38, paddingHorizontal: 16, borderRadius: 19, justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.04)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
   },
-  pillActive: { backgroundColor: Colors.black, borderColor: Colors.black },
-  pillText: { fontFamily: Fonts.medium, fontSize: 13, color: Colors.secondary },
-  pillTextActive: { color: Colors.white },
-  saveBtn: {
-    backgroundColor: Colors.black,
-    borderRadius: 14,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  saveBtnText: { fontFamily: Fonts.semiBold, fontSize: 15, color: Colors.white },
-  cancelBtn: { paddingVertical: 14, alignItems: 'center' },
-  cancelText: { fontFamily: Fonts.regular, fontSize: 14, color: Colors.secondary },
+  pillActive: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
+  pillText: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  pillTextActive: { fontFamily: Fonts.semiBold, color: '#000000' },
+  save: { marginTop: 22, shadowColor: '#000', shadowOpacity: 0.45, shadowRadius: 15, shadowOffset: { width: 0, height: 14 } },
+  saveText: { fontSize: 18 },
+  cancelBtn: { alignSelf: 'center', height: 44, marginTop: 6, marginBottom: -14, paddingHorizontal: 16, justifyContent: 'center' },
+  cancelText: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
 });

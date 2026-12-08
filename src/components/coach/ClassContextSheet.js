@@ -1,17 +1,21 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Pressable } from 'react-native';
-import HeroCardGradient from '../HeroCardGradient';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import BottomSheet from '../BottomSheet';
+import BottomSheet, { SheetHandle } from '../BottomSheet';
 import { Fonts } from '../../theme';
+import { Dome, DomeText } from '../../theme/dome';
 
-const GOLD = '#F6D27A';
+// The lesson a focus point came from: its date, kind and coach over its title,
+// then the lesson's summary. Dome sheet (dark glass, rim, grab handle).
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function formatDate(iso) {
   if (!iso) return '';
   const d = new Date(iso);
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+  const y = d.getFullYear() !== new Date().getFullYear() ? ` ${d.getFullYear()}` : '';
+  return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}${y}`;
 }
 
 export default function ClassContextSheet({ visible, fp, onClose }) {
@@ -19,110 +23,67 @@ export default function ClassContextSheet({ visible, fp, onClose }) {
   if (!src) return null;
 
   const title = src.title || src.ai_primary_focus || 'Lesson';
-  const dateLabel = formatDate(src.created_at).toUpperCase();
   const isGroup = src.lesson_type === 'public' || src.lesson_type === 'group';
-  const kindLabel = isGroup ? 'Group lesson' : 'Private lesson';
-  const subtitle = src.teacher_name ? `${kindLabel} · ${src.teacher_name}` : kindLabel;
+  const meta = [
+    'From the lesson',
+    formatDate(src.created_at),
+    isGroup ? 'Group' : 'Private',
+    src.teacher_name || null,
+  ].filter(Boolean).join(' · ');
 
   return (
-    <BottomSheet visible={visible} onClose={onClose} overlayColor="rgba(10,10,10,0.45)" sheetStyle={s.sheet}>
-      <>
-        <HeroCardGradient />
-        <View style={s.handle} />
+    <BottomSheet visible={visible} onClose={onClose} overlayColor="rgba(3,5,9,0.66)" sheetStyle={s.sheet} dome>
+      <SheetHandle dome style={s.handle} />
 
-        <View style={s.header}>
-          <Text style={s.metaLabel} numberOfLines={1}>
-            FROM CLASS{dateLabel ? ` · ${dateLabel}` : ''}
-          </Text>
-          <TouchableOpacity onPress={onClose} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }} activeOpacity={0.7}>
-            <Ionicons name="close" size={22} color="rgba(255,255,255,0.85)" />
-          </TouchableOpacity>
-        </View>
+      <View style={s.header}>
+        <Text style={[DomeText.meta, { flex: 1 }]} numberOfLines={1}>{meta}</Text>
+        <TouchableOpacity
+          onPress={onClose}
+          style={s.close}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+        >
+          <Ionicons name="close" size={22} color={Dome.fg2} />
+        </TouchableOpacity>
+      </View>
 
-        <Text style={s.title}>{title}</Text>
-        <Text style={s.subtitle}>{subtitle}</Text>
+      <Text style={s.title}>{title}</Text>
 
-        {!!src.class_summary && (
-          <ScrollView style={s.scroll} contentContainerStyle={s.scrollContent} showsVerticalScrollIndicator={false}>
-            <Text style={s.summaryLabel}>CLASS SUMMARY</Text>
-            <Text style={s.summaryText}>{src.class_summary}</Text>
-          </ScrollView>
-        )}
-      </>
+      {!!src.class_summary && (
+        <ScrollView style={s.scroll} contentContainerStyle={s.scrollContent} showsVerticalScrollIndicator={false}>
+          <Text style={s.summaryLabel}>Summary</Text>
+          <Text style={DomeText.body}>{src.class_summary}</Text>
+        </ScrollView>
+      )}
     </BottomSheet>
   );
 }
 
 const s = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'flex-end',
-  },
   sheet: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 36,
-    borderTopWidth: 1,
-    borderColor: 'rgba(240,194,74,0.28)',
-    overflow: 'hidden',
+    paddingHorizontal: Dome.textSide,
+    paddingTop: 10,
+    paddingBottom: 40,
     maxHeight: '85%',
   },
-  handle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    alignSelf: 'center',
-    marginBottom: 18,
-  },
+  handle: { marginBottom: 10 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
+    gap: 10,
+    marginRight: -12,
   },
-  metaLabel: {
-    flex: 1,
-    fontFamily: Fonts.semiBold,
-    fontSize: 10,
-    color: GOLD,
-    letterSpacing: 1.2,
-  },
+  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   title: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 24,
-    color: '#FFFFFF',
-    letterSpacing: -0.6,
-    lineHeight: 28,
-    marginTop: 4,
-  },
-  subtitle: {
     fontFamily: Fonts.medium,
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.6)',
-    marginTop: 6,
-    marginBottom: 20,
+    fontSize: 22,
+    lineHeight: 27,
+    color: Dome.fg1,
+    marginTop: 2,
+    marginBottom: 18,
   },
-  scroll: {
-    flexGrow: 0,
-  },
-  scrollContent: {
-    paddingBottom: 8,
-  },
-  summaryLabel: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 10,
-    color: 'rgba(255,255,255,0.55)',
-    letterSpacing: 1.2,
-    marginBottom: 10,
-  },
-  summaryText: {
-    fontFamily: Fonts.regular,
-    fontSize: 14,
-    color: 'rgba(255,255,255,0.88)',
-    lineHeight: 21,
-  },
+  scroll: { flexGrow: 0 },
+  scrollContent: { paddingBottom: 8 },
+  summaryLabel: { ...DomeText.h2, marginBottom: 8 },
 });

@@ -30,11 +30,15 @@ const EXPAND_ANIMATION = {
   },
 };
 import { Pressable } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import MaskedView from '@react-native-masked-view/masked-view';
+import Svg, { Defs, LinearGradient as SvgLinearGradient, Stop, Circle, Path } from 'react-native-svg';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Fonts, Spacing } from '../../theme';
+import { Fonts } from '../../theme';
+import { Dome, DomeType, DomeText } from '../../theme/dome';
+import { DomeBackground, DomeCard, BackPill, GoldButton, GhostButton, SectionHead, Initials, useDomeTop } from '../../components/dome';
+import { ArrowUpRight } from '../../components/dome/icons';
+import { Pulse, Bone } from '../../components/GroupSwitchSkeleton';
 import { useCoachData } from '../../context/CoachDataContext';
 import {
   getPendingFocusPoints,
@@ -54,15 +58,12 @@ import {
 } from '../../storage/coupleStorage';
 import FocusPointEditSheet from '../../components/FocusPointEditSheet';
 import QuestionSheet, { splitFocusTag } from '../../components/coach/QuestionSheet';
-import { dateLabel } from '../../components/coach/LessonUI';
+import { dateLabel, dayLabel } from '../../components/coach/LessonUI';
 import { getQuestionContext } from '../../storage/coachStorage';
 import ClassContextSheet from '../../components/coach/ClassContextSheet';
 import ApproveConfirmSheet from '../../components/coach/ApproveConfirmSheet';
-import MergeCompareCard from '../../components/coach/MergeCompareCard';
-import PendingFocusCard from '../../components/coach/PendingFocusCard';
 import RejectFocusSheet from '../../components/coach/RejectFocusSheet';
 import ReconcileFocusSheet from '../../components/coach/ReconcileFocusSheet';
-import { SkeletonBox } from '../../components/Skeleton';
 import { supabase } from '../../services/supabase/client';
 
 function daysAgoLabel(date) {
@@ -70,18 +71,11 @@ function daysAgoLabel(date) {
   return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`;
 }
 
-// ── Palette ────────────────────────────────────────────────────────────────
-const INK = '#0A0A0A';
-const INK_62 = 'rgba(10,10,10,0.62)';
-const PAGE = '#F2F0EB';
-const GOLD = '#E8B530';
-const RED = '#A8412F';
-// How far the list dissolves as it passes under the header and off the bottom.
-const EDGE_FADE = 14;
-
 // ════════════════════════════════════════════════════════════════════════════
 export default function ActionNeededScreen({ navigation, route }) {
   const { students, refresh } = useCoachData();
+  const top = useDomeTop();
+  const insets = useSafeAreaInsets();
   const [expandedId, setExpandedId] = useState(null);
 
   // Focus points
@@ -399,222 +393,271 @@ export default function ActionNeededScreen({ navigation, route }) {
     setExpandedId(expandedId === key ? null : key);
   };
 
-  const Marker = ({ title, count }) => (
-    <View style={s.mk}>
-      <Text style={s.mkT}>{title}</Text>
-      <View style={s.mkLine} />
-      <Text style={s.mkN}>{count}</Text>
-    </View>
-  );
+  // The two counts beside the big number: what's waiting, at most two kinds
+  // (to validate and questions when nothing else is).
+  const otherCount = mergeRequests.length + reconcileGroups.length;
+  const allStats = [
+    [toValidate, 'to validate'],
+    [questions.length, questions.length === 1 ? 'question' : 'questions'],
+    [otherCount, 'to tidy up'],
+  ];
+  const nonZero = allStats.filter(([n]) => n > 0);
+  const heroStats = nonZero.length >= 2 ? nonZero.slice(0, 2) : allStats.slice(0, 2);
 
   return (
-    <SafeAreaView style={s.safe} edges={['top']}>
-      <View style={s.top}>
-        <TouchableOpacity style={s.ib} onPress={() => navigation.goBack()} activeOpacity={0.7}
-          accessibilityRole="button" accessibilityLabel="Back">
-          <Ionicons name="chevron-back" size={18} color={INK} />
-        </TouchableOpacity>
-        <Text style={s.h1} numberOfLines={1}>Action needed</Text>
-      </View>
-
-      {!allClear && (
-        <View style={s.count}>
-          <Text style={s.countN}>{fpLoading && totalCount === 0 ? '—' : totalCount}</Text>
-          <Text style={s.countL}>things waiting{'\n'}on you</Text>
-        </View>
-      )}
-
-      <MaskedView
-        style={{ flex: 1 }}
-        maskElement={
-          <View style={{ flex: 1 }}>
-            <LinearGradient colors={['transparent', '#000']} style={{ height: EDGE_FADE }} />
-            <View style={{ flex: 1, backgroundColor: '#000' }} />
-            <LinearGradient colors={['#000', 'rgba(0,0,0,0.5)', 'transparent']} locations={[0, 0.55, 1]} style={{ height: 34 }} />
-          </View>
-        }
-      >
-      <ScrollView contentContainerStyle={s.feed} showsVerticalScrollIndicator={false}>
-        {fpLoading && totalCount === 0 && (
-          <View style={{ gap: 10, paddingTop: 18 }}>
-            {[0, 1].map((i) => (
-              <View key={i} style={s.skel}>
-                <SkeletonBox width="45%" height={10} borderRadius={4} />
-                <SkeletonBox width="80%" height={22} borderRadius={6} style={{ marginTop: 12 }} />
-                <SkeletonBox width="60%" height={12} borderRadius={4} style={{ marginTop: 10 }} />
-                <SkeletonBox width="100%" height={48} borderRadius={24} style={{ marginTop: 16 }} />
+    <View style={s.page}>
+      <DomeBackground />
+      <View style={{ flex: 1 }}>
+        {allClear ? (
+          /* ── Nothing left ── */
+          <View style={[s.clear, { paddingTop: top, paddingBottom: Math.max(insets.bottom, 34) + 16 }]}>
+            <View style={s.top}>
+              <BackPill label="Home" onPress={() => navigation.goBack()} />
+            </View>
+            <View style={s.clearMid}>
+              <Svg width={132} height={132} viewBox="0 0 132 132">
+                <Defs>
+                  <SvgLinearGradient id="acG" x1="0" y1="1" x2="1" y2="0">
+                    <Stop offset="0" stopColor="#e8b530" stopOpacity="0.05" />
+                    <Stop offset="1" stopColor="#f9df9b" />
+                  </SvgLinearGradient>
+                </Defs>
+                <Circle cx="66" cy="66" r="62" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
+                <Circle cx="66" cy="66" r="62" fill="none" stroke="url(#acG)" strokeWidth="3" strokeLinecap="round" />
+                <Path d="M44 68l15 15 30-33" fill="none" stroke="#ffffff" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+              </Svg>
+              <Text style={s.clearH}>All clear</Text>
+              <Text style={s.clearP}>Your students have everything.</Text>
+            </View>
+            {(done.approved > 0 || done.answered > 0 || done.merged > 0) && (
+              <View style={s.nums}>
+                {[['approved', done.approved], ['answered', done.answered], ['merged', done.merged]]
+                  .filter(([, n]) => n > 0)
+                  .map(([label, n]) => (
+                    <DomeCard key={label} tone="cool" style={s.numCard} contentStyle={s.numIn}>
+                      <Text style={s.numN}>{n}</Text>
+                      <Text style={s.numL}>{label}</Text>
+                    </DomeCard>
+                  ))}
               </View>
-            ))}
-          </View>
-        )}
-
-        {/* ── Focus points to validate ── */}
-        {toValidate > 0 && (
-          <>
-            <Marker title="To validate" count={toValidate} />
-            {groupAggregates.map((agg) => {
-              const key = agg.shared_group_id || agg.id;
-              return (
-                <PendingFocusCard
-                  key={`g-${key}`}
-                  fp={agg}
-                  isExpanded={expandedId === `group-${key}`}
-                  onToggle={() => expand(`group-${key}`)}
-                  studentName={agg._students.length === 1 ? agg._students[0].name : `${agg._students.length} students`}
-                  onApprove={() => openApproveForGroup(agg)}
-                  onEdit={() => setEditingFp(agg)}
-                  onDelete={() => handleReject(agg)}
-                  onShowContext={setContextFp}
-                />
-              );
-            })}
-            {soloFPs.map((fp) => (
-              <PendingFocusCard
-                key={fp.id}
-                fp={fp}
-                isExpanded={expandedId === `fp-${fp.id}`}
-                onToggle={() => expand(`fp-${fp.id}`)}
-                studentName={studentMap[fp.user_id]?.name || 'Student'}
-                onApprove={() => openApproveForSolo(fp)}
-                onEdit={setEditingFp}
-                onDelete={handleReject}
-                onShowContext={setContextFp}
-              />
-            ))}
-            {pendingCoupleFPs.map((fp) => (
-              <PendingFocusCard
-                key={`c-${fp.id}`}
-                fp={{ ...fp, group_fp: false }}
-                isExpanded={expandedId === `couple-${fp.id}`}
-                onToggle={() => expand(`couple-${fp.id}`)}
-                studentName={fp.coupleName || 'The couple'}
-                onApprove={() => handleApproveCouple(fp)}
-                onEdit={() => setEditingFp(fp)}
-                onDelete={() => handleRejectCouple(fp)}
-              />
-            ))}
-            {toValidate > 1 && (
-              <TouchableOpacity style={s.bulk} activeOpacity={0.8} onPress={handleApproveAll} accessibilityRole="button">
-                <Text style={s.bulkT}>Approve all {toValidate}</Text>
-              </TouchableOpacity>
             )}
-          </>
-        )}
+            <GoldButton
+              label="Back to your students"
+              onPress={() => navigation.goBack()}
+              full
+              height={58}
+              style={s.cta}
+              textStyle={s.ctaT}
+            />
+          </View>
+        ) : (
+          <ScrollView
+            contentContainerStyle={{ paddingTop: top, paddingBottom: insets.bottom + 76 }}
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={s.top}>
+              <BackPill label="Home" onPress={() => navigation.goBack()} />
+            </View>
+            {/* Hero: everything waiting, then what it is */}
+            <View style={s.hero}>
+              <View style={{ flexShrink: 1 }}>
+                <Text style={s.heroN} allowFontScaling={false}>{fpLoading && totalCount === 0 ? '–' : totalCount}</Text>
+                <Text style={s.heroL}>need you</Text>
+              </View>
+              <View style={s.heroSide}>
+                {heroStats.map(([n, label], i) => (
+                  <React.Fragment key={label}>
+                    {i > 0 && <View style={s.heroLine} />}
+                    <View style={s.heroStat}>
+                      <Text style={s.heroStatN}>{n}</Text>
+                      <Text style={s.heroStatL}>{label}</Text>
+                    </View>
+                  </React.Fragment>
+                ))}
+              </View>
+            </View>
 
-        {/* ── Questions students asked ── */}
-        {questions.length > 0 && (
-          <>
-            <Marker title="Questions" count={questions.length} />
-            {questions.map((q) => {
-              const { text, focusName } = splitFocusTag(q.message);
-              return (
-                <View key={q.id} style={s.qCard}>
-                  <View style={s.q}>
-                    <Text style={s.qT}>{text || q.message}</Text>
-                    <Text style={s.qS}>{q.studentName} · {daysAgoLabel(q.created_at)}</Text>
-                  </View>
-                  {!!focusName && (
-                    <Pressable
-                      style={({ pressed }) => [s.fpx, pressed && { backgroundColor: '#F4F2EC' }]}
-                      onPress={() => openQuestionFocus(q, focusName)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`About ${focusName}`}
-                    >
-                      <View style={s.fpxDot} />
-                      <Text style={s.fpxT} numberOfLines={1}>{focusName}</Text>
-                      <Ionicons name="chevron-forward" size={13} color="rgba(10,10,10,0.3)" />
-                    </Pressable>
-                  )}
-                  <View style={s.act}>
-                    <TouchableOpacity
-                      style={s.ok}
-                      activeOpacity={0.88}
-                      accessibilityRole="button"
-                      accessibilityLabel={`See ${q.studentName}'s question`}
-                      onPress={() => {
-                        if (q.id !== activeQuestion?.id) setQuestionReply('');
-                        setActiveQuestion(q);
-                        setQuestionSheetVisible(true);
-                      }}
-                    >
-                      <Text style={s.okT}>See</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              );
-            })}
-          </>
-        )}
-
-        {/* ── Possible duplicates ── */}
-        {mergeRequests.length > 0 && (
-          <>
-            <Marker title="Duplicates" count={mergeRequests.length} />
-            {mergeRequests.map((mr) => (
-              <MergeCompareCard
-                key={mr.id}
-                mr={mr}
-                studentName={studentMap[mr.student_id]?.name || 'Your student'}
-                onMerge={handleMerge}
-                onKeepBoth={handleRejectMerge}
-                onShowContext={(m, pair) => setComparing({ mr: m, ...pair })}
-              />
-            ))}
-          </>
-        )}
-
-        {/* ── Too many focus points at once ── */}
-        {reconcileGroups.length > 0 && (
-          <>
-            <Marker title="Too many focus points" count={reconcileGroups.length} />
-            {reconcileGroups.map((g) => {
-              const st = studentMap[g.userId];
-              const total = 1 + g.candidates.length;
-              return (
-                <TouchableOpacity
-                  key={`${g.userId}:${g.category || 'all'}`}
-                  style={s.rec}
-                  activeOpacity={0.85}
-                  onPress={() => setReconciling(g)}
-                  accessibilityRole="button"
-                >
-                  <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                    <Text style={s.recName} numberOfLines={1}>{st?.name || 'Student'}</Text>
-                    <Text style={s.recSub} numberOfLines={2}>
-                      {total} focus points at once{g.category ? ` in ${g.category}` : ''} — keep three.
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={14} color="rgba(10,10,10,0.3)" />
-                </TouchableOpacity>
-              );
-            })}
-          </>
-        )}
-      </ScrollView>
-      </MaskedView>
-
-      {/* ── Nothing left ── */}
-      {allClear && (
-        <View style={s.clear}>
-          <View style={s.tick}><Ionicons name="checkmark" size={30} color="#FFFFFF" /></View>
-          <Text style={s.clearH}>All clear</Text>
-          <Text style={s.clearP}>Thanks for checking everything — your students have it all.</Text>
-          {(done.approved > 0 || done.answered > 0 || done.merged > 0) && (
-            <View style={s.nums}>
-              {[['Approved', done.approved], ['Answered', done.answered], ['Merged', done.merged]]
-                .filter(([, n]) => n > 0)
-                .map(([label, n]) => (
-                  <View key={label} style={{ gap: 6 }}>
-                    <Text style={s.numsN}>{n}</Text>
-                    <Text style={s.numsL}>{label}</Text>
+            {fpLoading && totalCount === 0 && (
+              <Pulse>
+                {[0, 1].map((i) => (
+                  <View key={i} style={s.skel}>
+                    <Bone w="45%" h={12} r={4} style={BONE} />
+                    <Bone w="75%" h={22} r={6} style={[BONE, { marginTop: 12 }]} />
+                    <Bone w="60%" h={14} r={4} style={[BONE, { marginTop: 10 }]} />
+                    <Bone w={150} h={48} r={24} style={[BONE, { marginTop: 18, alignSelf: 'flex-end' }]} />
                   </View>
                 ))}
-            </View>
-          )}
-          <TouchableOpacity style={s.out} activeOpacity={0.88} onPress={() => navigation.goBack()} accessibilityRole="button">
-            <Text style={s.outT}>Back to your students</Text>
-          </TouchableOpacity>
-        </View>
+              </Pulse>
+            )}
+
+            {/* ── Focus points to validate ── */}
+            {toValidate > 0 && (
+              <>
+                <SectionHead title="To validate" count={toValidate} style={s.sectionHead} />
+                <View style={s.stack}>
+                {groupAggregates.map((agg) => {
+                  const key = agg.shared_group_id || agg.id;
+                  return (
+                    <ValidateCard
+                      key={`g-${key}`}
+                      fp={agg}
+                      isExpanded={expandedId === `group-${key}`}
+                      onToggle={() => expand(`group-${key}`)}
+                      studentName={agg._students.length === 1 ? agg._students[0].name : `${agg._students.length} students`}
+                      onApprove={() => openApproveForGroup(agg)}
+                      onEdit={() => setEditingFp(agg)}
+                      onDelete={() => handleReject(agg)}
+                      onShowContext={setContextFp}
+                    />
+                  );
+                })}
+                {soloFPs.map((fp) => (
+                  <ValidateCard
+                    key={fp.id}
+                    fp={fp}
+                    isExpanded={expandedId === `fp-${fp.id}`}
+                    onToggle={() => expand(`fp-${fp.id}`)}
+                    studentName={studentMap[fp.user_id]?.name || 'Student'}
+                    onApprove={() => openApproveForSolo(fp)}
+                    onEdit={setEditingFp}
+                    onDelete={handleReject}
+                    onShowContext={setContextFp}
+                  />
+                ))}
+                {pendingCoupleFPs.map((fp) => (
+                  <ValidateCard
+                    key={`c-${fp.id}`}
+                    fp={{ ...fp, group_fp: false }}
+                    isExpanded={expandedId === `couple-${fp.id}`}
+                    onToggle={() => expand(`couple-${fp.id}`)}
+                    studentName={fp.coupleName || 'The couple'}
+                    onApprove={() => handleApproveCouple(fp)}
+                    onEdit={() => setEditingFp(fp)}
+                    onDelete={() => handleRejectCouple(fp)}
+                  />
+                ))}
+                </View>
+                {toValidate > 1 && (
+                  <GhostButton
+                    label={`Approve all ${toValidate}`}
+                    onPress={handleApproveAll}
+                    height={44}
+                    style={s.bulk}
+                    textStyle={s.bulkT}
+                  />
+                )}
+              </>
+            )}
+
+            {/* ── Questions students asked ── */}
+            {questions.length > 0 && (
+              <>
+                <SectionHead title="Questions" count={questions.length} style={s.sectionHead} />
+                <DomeCard tone="cool" style={s.card} contentStyle={s.listIn}>
+                  {questions.map((q, i) => {
+                    const { text, focusName } = splitFocusTag(q.message);
+                    return (
+                      <View key={q.id}>
+                        {i > 0 && <View style={s.sep} />}
+                        <Pressable
+                          style={({ pressed }) => [s.qRow, pressed && { opacity: 0.75 }]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`See ${q.studentName}'s question`}
+                          onPress={() => {
+                            if (q.id !== activeQuestion?.id) setQuestionReply('');
+                            setActiveQuestion(q);
+                            setQuestionSheetVisible(true);
+                          }}
+                        >
+                          <Initials name={q.studentName} size={40} fontSize={13} rim={0.14} />
+                          <View style={s.qBody}>
+                            <Text style={s.qT}>{text || q.message}</Text>
+                            <Text style={s.qS}>{q.studentName} · {daysAgoLabel(q.created_at)}</Text>
+                            {!!focusName && (
+                              <Pressable
+                                style={({ pressed }) => [s.fpx, pressed && { opacity: 0.6 }]}
+                                onPress={() => openQuestionFocus(q, focusName)}
+                                hitSlop={{ top: 8, bottom: 8 }}
+                                accessibilityRole="button"
+                                accessibilityLabel={`About ${focusName}`}
+                              >
+                                <View style={s.fpxDot} />
+                                <Text style={s.fpxT} numberOfLines={1}>{focusName}</Text>
+                                <Ionicons name="chevron-forward" size={12} color={Dome.fg3} />
+                              </Pressable>
+                            )}
+                          </View>
+                          <View style={s.go}><ArrowUpRight size={12} color="#FFFFFF" /></View>
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </DomeCard>
+              </>
+            )}
+
+            {/* ── Possible duplicates ── */}
+            {mergeRequests.length > 0 && (
+              <>
+                <SectionHead title="Duplicates" count={mergeRequests.length} style={s.sectionHead} />
+                <View style={s.stack}>
+                {mergeRequests.map((mr) => (
+                  <MergeCard
+                    key={mr.id}
+                    mr={mr}
+                    studentName={studentMap[mr.student_id]?.name || 'Your student'}
+                    onMerge={handleMerge}
+                    onKeepBoth={handleRejectMerge}
+                    onShowContext={(m, pair) => setComparing({ mr: m, ...pair })}
+                  />
+                ))}
+                </View>
+              </>
+            )}
+
+            {/* ── Too many focus points at once ── */}
+            {reconcileGroups.length > 0 && (
+              <>
+                <SectionHead title="Too many focus points" count={reconcileGroups.length} style={s.sectionHead} />
+                <DomeCard tone="cool" style={s.card} contentStyle={s.listIn}>
+                  {reconcileGroups.map((g, i) => {
+                    const st = studentMap[g.userId];
+                    const total = 1 + g.candidates.length;
+                    return (
+                      <View key={`${g.userId}:${g.category || 'all'}`}>
+                        {i > 0 && <View style={s.sep} />}
+                        <Pressable
+                          style={({ pressed }) => [s.qRow, pressed && { opacity: 0.75 }]}
+                          onPress={() => setReconciling(g)}
+                          accessibilityRole="button"
+                        >
+                          <Initials name={st?.name || 'Student'} size={40} fontSize={13} rim={0.14} />
+                          <View style={s.qBody}>
+                            <Text style={s.qT} numberOfLines={1}>{st?.name || 'Student'}</Text>
+                            <Text style={s.qS} numberOfLines={2}>
+                              {total} focus points at once{g.category ? ` in ${g.category}` : ''}. Keep three.
+                            </Text>
+                          </View>
+                          <View style={s.go}><ArrowUpRight size={12} color="#FFFFFF" /></View>
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </DomeCard>
+              </>
+            )}
+          </ScrollView>
+        )}
+      </View>
+
+      {/* The list fades out under the bottom edge */}
+      {!allClear && (
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.9)', Dome.bg]}
+          locations={[0, 0.66, 1]}
+          style={s.fadeBottom}
+        />
       )}
 
       <QuestionSheet
@@ -695,11 +738,199 @@ export default function ActionNeededScreen({ navigation, route }) {
           />
         )}
       </Modal>
-    </SafeAreaView>
+    </View>
+  );
+}
+
+// ─── A focus point waiting on the coach ──────────────────────────────────────
+// Where it came from, whose it is, the cue; the note and drill folded away;
+// reject on the left, edit and approve on the right.
+function lessonLabel(src, groupFp) {
+  const kind = src?.lesson_type === 'group' || src?.lesson_type === 'public' || groupFp
+    ? 'Group'
+    : src?.lesson_type === 'couple' ? 'Couple' : 'Private';
+  const style = Array.isArray(src?.dance) ? src.dance[0] : src?.dance;
+  const when = src?.created_at ? dayLabel(src.created_at) : null;
+  const head = kind === 'Group' && style ? `${style} group` : kind;
+  return [head, when].filter(Boolean).join(' · ');
+}
+
+function ValidateCard({ fp, isExpanded, onToggle, studentName, onApprove, onEdit, onDelete, onShowContext }) {
+  const hoursLeft = fp.coach_review_deadline
+    ? Math.max(0, Math.ceil((new Date(fp.coach_review_deadline) - Date.now()) / 3600000))
+    : null;
+  const left = hoursLeft == null ? null
+    : hoursLeft === 0 ? 'publishing now'
+    : hoursLeft < 24 ? `${hoursLeft}h left`
+    : `${Math.round(hoursLeft / 24)}d left`;
+
+  const src = Array.isArray(fp.source_class_input) ? fp.source_class_input[0] : fp.source_class_input;
+  const isGroup = src?.lesson_type === 'public' || src?.lesson_type === 'group' || !!fp.group_fp;
+
+  // The student's own words on this focus, when the lesson's AI kept them.
+  const fpNameLower = fp.name?.trim().toLowerCase();
+  const studentNote = isGroup
+    ? null
+    : src?.ai_primary_focus && fpNameLower && src.ai_primary_focus.trim().toLowerCase() === fpNameLower
+      ? src?.practice_point_1
+      : src?.ai_secondary_focus && fpNameLower && src.ai_secondary_focus.trim().toLowerCase() === fpNameLower
+        ? src?.practice_point_2
+        : src?.practice_point_1 || null;
+
+  const meta = [(studentName || '').trim(), lessonLabel(src, fp.group_fp)].filter(Boolean).join(' · ');
+  const hasFold = !!studentNote || !!fp.drill || !!fp.context || !!onShowContext;
+
+  return (
+    <DomeCard tone="warm" style={s.vCard} contentStyle={s.vIn}>
+      <Text style={s.vMeta} numberOfLines={2}>
+        {meta}
+        {!!left && <Text style={s.vLeft}>{`  ·  ${left}`}</Text>}
+      </Text>
+      <Text style={s.vName}>{fp.name}</Text>
+      {!!fp.subtitle && <Text style={s.vCue}>{fp.subtitle}</Text>}
+
+      {hasFold && (
+        <View style={s.fold}>
+          <Pressable onPress={onToggle} style={s.foldBtn} hitSlop={{ top: 10, bottom: 10 }} accessibilityRole="button"
+            accessibilityState={{ expanded: !!isExpanded }}>
+            <Ionicons name={isExpanded ? 'chevron-down' : 'chevron-forward'} size={13} color={Dome.link} />
+            <Text style={s.foldT}>Note and drill</Text>
+          </Pressable>
+          {isExpanded && (
+            <View style={s.foldIn}>
+              {!!fp.context && (
+                <View>
+                  <Text style={s.dt}>What happened</Text>
+                  <Text style={s.dd}>{fp.context}</Text>
+                </View>
+              )}
+              {!!studentNote && (
+                <View>
+                  <Text style={s.dt}>Student's note</Text>
+                  <Text style={s.dd}>{studentNote}</Text>
+                </View>
+              )}
+              {!!fp.drill && (
+                <View>
+                  <Text style={s.dt}>Drill</Text>
+                  <Text style={s.dd}>{fp.drill}</Text>
+                </View>
+              )}
+              {!!src && !!onShowContext && (
+                <TouchableOpacity onPress={() => onShowContext(fp)} activeOpacity={0.7} accessibilityRole="button">
+                  <Text style={s.ddLink}>Open the lesson</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+        </View>
+      )}
+
+      <View style={s.vAct}>
+        <TouchableOpacity style={s.reject} activeOpacity={0.7} onPress={() => onDelete(fp)}
+          accessibilityRole="button" accessibilityLabel="Reject this focus point">
+          <Ionicons name="close" size={20} color={Dome.fg1} />
+        </TouchableOpacity>
+        <View style={s.vActR}>
+          <GhostButton label="Edit" onPress={() => onEdit(fp)} height={48} style={s.edit} accessibilityLabel="Edit this focus point" />
+          <GoldButton
+            label="Approve"
+            icon={<CheckIcon />}
+            onPress={() => onApprove(fp.id)}
+            height={48}
+            style={s.approve}
+            textStyle={s.approveT}
+          />
+        </View>
+      </View>
+    </DomeCard>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={Dome.onGold} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M5 12.5l4.5 4.5L19 7.5" />
+    </Svg>
+  );
+}
+
+// ─── Two focus points that may be one ────────────────────────────────────────
+function whereFrom(fp) {
+  if (!fp) return '';
+  const kind = fp.group_fp ? 'Group' : 'Private';
+  const style = Array.isArray(fp.dance) ? fp.dance[0] : fp.dance;
+  const head = fp.group_fp && style ? `${style} group` : kind;
+  return [head, fp.created_at ? dayLabel(fp.created_at) : null].filter(Boolean).join(' · ');
+}
+
+function practiceLine(fp) {
+  const times = fp?.practiceCount ?? 0;
+  const minutes = fp?.practiceMinutes ?? 0;
+  if (!times) return { text: 'Never practised', ratio: 0 };
+  return { text: `Practised ${times}×${minutes ? ` · ${minutes} min` : ''}`, ratio: Math.min(1, times / 3) };
+}
+
+function MergeMini({ fp, isNew }) {
+  const { text, ratio } = practiceLine(fp);
+  return (
+    <View style={s.mini}>
+      <View style={s.miniTop}>
+        <Text style={s.miniTag} numberOfLines={1}>{whereFrom(fp)}</Text>
+        {isNew && <Text style={s.miniNew}>New</Text>}
+      </View>
+      <Text style={s.miniName} numberOfLines={2}>{fp?.name || '–'}</Text>
+      {!!fp?.subtitle && <Text style={s.miniP} numberOfLines={2}>{fp.subtitle}</Text>}
+      <View style={s.track}>
+        <View style={s.trackBar}><View style={[s.trackFill, { width: `${ratio * 100}%` }]} /></View>
+        <Text style={s.trackT}>{text}</Text>
+      </View>
+    </View>
+  );
+}
+
+function MergeCard({ mr, studentName, onMerge, onKeepBoth, onShowContext }) {
+  const a = mr.focusA;
+  const b = mr.focusB;
+  const olderFirst = a && b && new Date(a.created_at) <= new Date(b.created_at);
+  const existing = olderFirst ? a : b;
+  const incoming = olderFirst ? b : a;
+  return (
+    <DomeCard tone="cool" style={s.vCard} contentStyle={s.mIn}>
+      <View style={s.mHead}>
+        <Initials name={studentName} size={28} />
+        <Text style={s.mName} numberOfLines={1}>{studentName || 'Your student'}</Text>
+        {!!onShowContext && (
+          <TouchableOpacity onPress={() => onShowContext(mr, { existing, incoming })} activeOpacity={0.6}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 8 }} accessibilityRole="button">
+            <Text style={DomeText.link}>Context</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+      <Text style={s.mQ}>Two names for one idea?</Text>
+      <View style={{ gap: 8, marginTop: 12 }}>
+        <MergeMini fp={existing} />
+        <MergeMini fp={incoming} isNew />
+      </View>
+      <View style={s.mAct}>
+        <GhostButton label="Keep both" onPress={() => onKeepBoth(mr)} height={48} style={s.edit} />
+        <GoldButton label="Merge" onPress={() => onMerge(mr)} height={48} style={s.approve} textStyle={s.approveT} />
+      </View>
+    </DomeCard>
   );
 }
 
 // ─── The focus point behind a question ──────────────────────────────────────
+function SheetClose({ onPress }) {
+  return (
+    <TouchableOpacity style={s.popCl} onPress={onPress} activeOpacity={0.8}
+      hitSlop={{ top: 7, bottom: 7, left: 7, right: 7 }}
+      accessibilityRole="button" accessibilityLabel="Close">
+      <Ionicons name="close" size={16} color={Dome.fg1} />
+    </TouchableOpacity>
+  );
+}
+
 function FocusPopup({ popup, onClose }) {
   const ctx = popup.ctx;
   const fp = ctx?.focus || null;
@@ -717,20 +948,18 @@ function FocusPopup({ popup, onClose }) {
   return (
     <Pressable style={s.popBack} onPress={onClose}>
       <Pressable style={s.popBox} onPress={() => {}}>
+        <View style={s.handle} />
         <Text style={s.popH}>{fp?.name || popup.name}</Text>
-        <TouchableOpacity style={s.popCl} onPress={onClose} activeOpacity={0.8}
-          accessibilityRole="button" accessibilityLabel="Close">
-          <Ionicons name="close" size={14} color={INK} />
-        </TouchableOpacity>
+        <SheetClose onPress={onClose} />
 
         {!ctx ? (
-          <View style={{ paddingVertical: 30, alignItems: 'center' }}><ActivityIndicator color={GOLD} /></View>
+          <View style={{ paddingVertical: 30, alignItems: 'center' }}><ActivityIndicator color={Dome.gold} /></View>
         ) : !fp ? (
           <Text style={s.popNote}>“{popup.name}” isn’t on their plan any more.</Text>
         ) : (
           <View style={s.sh}>
-            {rows.map(([dt, dd]) => (
-              <View key={dt}>
+            {rows.map(([dt, dd], i) => (
+              <View key={dt} style={i > 0 && s.shRow}>
                 <Text style={s.shDt}>{dt}</Text>
                 <Text style={s.shDd}>{dd}</Text>
               </View>
@@ -751,11 +980,11 @@ function MergeContextSheet({ pair, studentName, onClose, onMerge, onKeepBoth }) 
     <View style={s.sh}>
       <View style={s.hh}>
         <View style={s.hhDot} />
-        <Text style={s.hhT} numberOfLines={2}>{fp?.name || '—'}</Text>
+        <Text style={s.hhT} numberOfLines={2}>{fp?.name || '–'}</Text>
         {isNew && <Text style={s.hhNew}>New</Text>}
       </View>
       {rows.map(([dt, dd]) => (
-        <View key={dt}>
+        <View key={dt} style={s.shRow}>
           <Text style={s.shDt}>{dt}</Text>
           <Text style={s.shDd}>{dd}</Text>
         </View>
@@ -770,140 +999,174 @@ function MergeContextSheet({ pair, studentName, onClose, onMerge, onKeepBoth }) 
   return (
     <Pressable style={s.popBack} onPress={onClose}>
       <Pressable style={s.popBox} onPress={() => {}}>
+        <View style={s.handle} />
         <Text style={s.popH}>Same idea?</Text>
-        <TouchableOpacity style={s.popCl} onPress={onClose} activeOpacity={0.8}
-          accessibilityRole="button" accessibilityLabel="Close">
-          <Ionicons name="close" size={14} color={INK} />
-        </TouchableOpacity>
+        <SheetClose onPress={onClose} />
 
-        <Section
-          fp={existing}
-          rows={[
-            ['Set in', existing?.created_at ? dateLabel(existing.created_at) : '—'],
-            ['Practice', practice(existing)],
-            ...(existing?.subtitle ? [['The cue', existing.subtitle]] : []),
-            ...(existing?.drill ? [['Drill', existing.drill]] : []),
-          ]}
-        />
-        <Section
-          fp={incoming}
-          isNew
-          rows={[
-            ['Set in', incoming?.created_at ? dateLabel(incoming.created_at) : '—'],
-            ['Practice', practice(incoming)],
-            ...(incoming?.subtitle ? [['The cue', incoming.subtitle]] : []),
-            ...(incoming?.drill ? [['Drill', incoming.drill]] : []),
-          ]}
-        />
+        <ScrollView style={{ flexGrow: 0 }} showsVerticalScrollIndicator={false}>
+          <Section
+            fp={existing}
+            rows={[
+              ['Set in', existing?.created_at ? dateLabel(existing.created_at) : '–'],
+              ['Practice', practice(existing)],
+              ...(existing?.subtitle ? [['The cue', existing.subtitle]] : []),
+              ...(existing?.drill ? [['Drill', existing.drill]] : []),
+            ]}
+          />
+          <Section
+            fp={incoming}
+            isNew
+            rows={[
+              ['Set in', incoming?.created_at ? dateLabel(incoming.created_at) : '–'],
+              ['Practice', practice(incoming)],
+              ...(incoming?.subtitle ? [['The cue', incoming.subtitle]] : []),
+              ...(incoming?.drill ? [['Drill', incoming.drill]] : []),
+            ]}
+          />
 
-        <Text style={s.popNote}>
-          {first} keeps <Text style={s.popNoteB}>{existing?.name}</Text>
-          {existing?.practiceMinutes ? ` and its ${existing.practiceMinutes} min of practice` : ''}; the new cue is added to it.
-        </Text>
+          <Text style={s.popNote}>
+            {first} keeps <Text style={s.popNoteB}>{existing?.name}</Text>
+            {existing?.practiceMinutes ? ` and its ${existing.practiceMinutes} min of practice` : ''}; the new cue is added to it.
+          </Text>
+        </ScrollView>
 
         <View style={s.popAct}>
-          <TouchableOpacity style={s.ok} activeOpacity={0.88} onPress={onMerge} accessibilityRole="button">
-            <Text style={s.okT}>Merge</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={s.keep} activeOpacity={0.8} onPress={onKeepBoth} accessibilityRole="button">
-            <Text style={s.keepT}>Keep both</Text>
-          </TouchableOpacity>
+          <GhostButton label="Keep both" onPress={onKeepBoth} height={52} style={{ flex: 1, justifyContent: 'center' }} />
+          <GoldButton label="Merge" onPress={onMerge} height={52} style={{ flex: 1 }} full />
         </View>
       </Pressable>
     </Pressable>
   );
 }
 
+const BONE = { backgroundColor: 'rgba(255,255,255,0.08)' };
+
 const s = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: PAGE },
+  page: { flex: 1, backgroundColor: Dome.bg },
+  top: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: Dome.side, height: 44 },
 
-  top: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: Spacing.side, paddingTop: 2 },
-  ib: {
-    width: 36, height: 36, borderRadius: 11, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center',
-    shadowColor: INK, shadowOpacity: 0.07, shadowOffset: { width: 0, height: 1 }, shadowRadius: 2, elevation: 1,
+  hero: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 16,
+    paddingTop: 30,
+    paddingLeft: Dome.textSide,
+    paddingRight: 24,
+    paddingBottom: 6,
   },
-  h1: { flex: 1, minWidth: 0, fontFamily: Fonts.bold, fontSize: 26, letterSpacing: -1.04, color: INK },
+  heroN: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 96, marginBottom: -20, letterSpacing: -4, color: Dome.fg1 },
+  heroL: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2, marginTop: 4, marginLeft: 5 },
+  heroSide: { gap: 10, paddingBottom: 2, minWidth: 110 },
+  heroStat: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'flex-end', gap: 8 },
+  heroStatN: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: Dome.fg1 },
+  heroStatL: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  heroLine: { height: 1, backgroundColor: 'rgba(255,255,255,0.16)' },
 
-  count: { flexDirection: 'row', alignItems: 'baseline', gap: 9, paddingHorizontal: Spacing.side, paddingTop: 20 },
-  countN: { fontFamily: Fonts.extraBold, fontSize: 52, letterSpacing: -2.6, lineHeight: 47, color: RED, fontVariant: ['tabular-nums'] },
-  countL: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 17.5, color: INK_62, paddingBottom: 5 },
+  // The design's h2 is 17px at line-height normal (21.4) against the kit's 22.
+  sectionHead: { paddingTop: 26, paddingBottom: 9.4 },
+  card: { marginHorizontal: Dome.side },
+  stack: { gap: 10 },
+  listIn: { paddingVertical: 5 }, // 4pt + the card's 1pt rim
 
-  feed: { paddingHorizontal: Spacing.side, paddingBottom: 40 },
-  mk: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingTop: 18, paddingBottom: 9, paddingHorizontal: 2 },
-  mkT: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.6, textTransform: 'uppercase', color: INK_62 },
-  mkLine: { flex: 1, height: 1, backgroundColor: 'rgba(10,10,10,0.12)' },
-  mkN: { fontFamily: Fonts.bold, fontSize: 12, color: INK, fontVariant: ['tabular-nums'] },
+  skel: { marginHorizontal: Dome.side, marginTop: 26, borderRadius: Dome.radiusCard, borderWidth: 1, borderColor: Dome.rowLine, paddingTop: 20, paddingBottom: 18, paddingLeft: 22, paddingRight: 18 },
 
-  skel: { backgroundColor: '#FFFFFF', borderRadius: 20, padding: 18, marginBottom: 10 },
-
-  bulk: { alignSelf: 'flex-start', marginTop: 2, paddingHorizontal: 15, height: 38, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(10,10,10,0.14)', alignItems: 'center', justifyContent: 'center' },
-  bulkT: { fontFamily: Fonts.semiBold, fontSize: 12.5, color: 'rgba(10,10,10,0.68)' },
+  // To validate
+  vCard: { marginHorizontal: Dome.side },
+  vIn: { paddingTop: 21, paddingBottom: 19, paddingLeft: 23, paddingRight: 19 }, // + the 1pt rim
+  vMeta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  vLeft: { color: Dome.gold },
+  vName: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: Dome.fg1, marginTop: 4 },
+  vCue: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, marginTop: 6 },
+  fold: { marginTop: 14 },
+  foldBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: 24 },
+  foldT: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  foldIn: { paddingTop: 12, gap: 12 },
+  dt: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  dd: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg1, marginTop: 2 },
+  ddLink: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.gold },
+  vAct: { marginTop: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  vActR: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  reject: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: Dome.ghostFill, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' },
+  edit: { paddingLeft: 20, paddingRight: 20, borderColor: 'rgba(255,255,255,0.42)' },
+  approve: { shadowOpacity: 0.5 },
+  approveT: { letterSpacing: 0 },
+  bulk: { alignSelf: 'flex-start', marginLeft: Dome.side, marginTop: 12, paddingLeft: 18, paddingRight: 18, borderColor: 'rgba(255,255,255,0.42)' },
+  bulkT: { fontSize: 15 },
 
   // Questions
-  qCard: { backgroundColor: '#FFFFFF', borderRadius: 19, borderWidth: 1, borderColor: 'rgba(10,10,10,0.07)', overflow: 'hidden', marginBottom: 10 },
-  q: { paddingHorizontal: 16, paddingTop: 15, paddingBottom: 13, gap: 6 },
-  qT: { fontFamily: Fonts.semiBold, fontSize: 16, letterSpacing: -0.32, lineHeight: 21.5, color: INK },
-  qS: { fontFamily: Fonts.regular, fontSize: 11, color: INK_62 },
-  fpx: {
-    flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16, paddingVertical: 11,
-    borderTopWidth: 1, borderTopColor: 'rgba(10,10,10,0.07)', backgroundColor: '#FBFAF7',
-  },
-  fpxDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: GOLD },
-  fpxT: { flex: 1, minWidth: 0, fontFamily: Fonts.semiBold, fontSize: 14, letterSpacing: -0.25, color: INK },
+  qRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14, paddingLeft: 21, paddingRight: 17 },
+  sep: { height: 1, marginLeft: 75, backgroundColor: Dome.hairline },
+  qBody: { flex: 1, minWidth: 0 },
+  qT: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  qS: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 3 },
+  fpx: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 6, alignSelf: 'flex-start', maxWidth: '100%' },
+  fpxDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Dome.gold },
+  fpxT: { flexShrink: 1, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.link },
+  go: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center' },
 
-  act: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14,
-    borderTopWidth: 1, borderTopColor: 'rgba(10,10,10,0.07)',
-  },
-  ok: { flex: 1, height: 42, borderRadius: 999, backgroundColor: INK, alignItems: 'center', justifyContent: 'center' },
-  okT: { fontFamily: Fonts.semiBold, fontSize: 14, color: '#FFFFFF' },
-  keep: { height: 42, paddingHorizontal: 17, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(10,10,10,0.14)', alignItems: 'center', justifyContent: 'center' },
-  keepT: { fontFamily: Fonts.semiBold, fontSize: 13.5, color: 'rgba(10,10,10,0.68)' },
+  // Duplicates
+  mIn: { paddingTop: 19, paddingBottom: 19, paddingLeft: 21, paddingRight: 19 },
+  mHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  mName: { flex: 1, minWidth: 0, fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  mQ: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: Dome.fg1, marginTop: 12 },
+  mini: { borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.25)', borderWidth: 1, borderColor: Dome.rowLine, paddingVertical: 12, paddingHorizontal: 14, gap: 4 },
+  miniTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  miniTag: { flex: 1, minWidth: 0, fontFamily: Fonts.regular, fontSize: 13, lineHeight: 17, color: Dome.fg2 },
+  miniNew: { fontFamily: Fonts.medium, fontSize: 13, color: Dome.gold },
+  miniName: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  miniP: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  track: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+  trackBar: { width: 42, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.16)', overflow: 'hidden' },
+  trackFill: { height: 3, borderRadius: 2, backgroundColor: Dome.gold },
+  trackT: { flex: 1, minWidth: 0, fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2 },
+  mAct: { marginTop: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
 
-  // Too many focus points
-  rec: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#FFFFFF', borderRadius: 17,
-    borderWidth: 1, borderColor: 'rgba(168,65,47,0.26)', paddingVertical: 14, paddingHorizontal: 16, marginBottom: 10,
-  },
-  recName: { fontFamily: Fonts.semiBold, fontSize: 14.5, letterSpacing: -0.3, color: INK },
-  recSub: { fontFamily: Fonts.regular, fontSize: 12, lineHeight: 16.5, color: INK_62 },
+  fadeBottom: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 130 },
 
   // Nothing left
-  clear: {
-    ...StyleSheet.absoluteFillObject, backgroundColor: '#1F5F3F', alignItems: 'center', justifyContent: 'center',
-    paddingHorizontal: 44,
-  },
-  tick: {
-    width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(255,255,255,0.14)',
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)', alignItems: 'center', justifyContent: 'center',
-  },
-  clearH: { fontFamily: Fonts.bold, fontSize: 34, letterSpacing: -1.5, lineHeight: 36, color: '#FFFFFF', marginTop: 26 },
-  clearP: { fontFamily: Fonts.regular, fontSize: 14.5, lineHeight: 21, color: 'rgba(255,255,255,0.76)', textAlign: 'center', marginTop: 11 },
-  nums: {
-    flexDirection: 'row', gap: 26, marginTop: 30, paddingTop: 22,
-    borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.2)',
-  },
-  numsN: { fontFamily: Fonts.bold, fontSize: 22, letterSpacing: -0.9, lineHeight: 22, color: '#FFFFFF', fontVariant: ['tabular-nums'] },
-  numsL: { fontFamily: Fonts.semiBold, fontSize: 9, letterSpacing: 1.2, textTransform: 'uppercase', color: 'rgba(255,255,255,0.62)' },
-  out: { marginTop: 38, borderRadius: 999, backgroundColor: '#FFFFFF', paddingHorizontal: 26, paddingVertical: 14 },
-  outT: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: INK },
+  clear: { flex: 1 },
+  clearMid: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Dome.textSide },
+  clearH: { fontFamily: Fonts.medium, fontSize: 34, lineHeight: 40, letterSpacing: -0.4, color: Dome.fg1, marginTop: 28 },
+  clearP: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 22, color: Dome.fg2, marginTop: 8, textAlign: 'center' },
+  nums: { flexDirection: 'row', gap: 10, paddingHorizontal: Dome.side },
+  numCard: { flex: 1, height: 92 },
+  numIn: { flex: 1, justifyContent: 'space-between', paddingTop: 17, paddingBottom: 17, paddingHorizontal: 21 },
+  numN: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: Dome.fg1 },
+  numL: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 19, color: Dome.fg2 },
+  cta: { marginHorizontal: Dome.side, marginTop: 16, alignSelf: 'auto', shadowOpacity: 0.45, shadowRadius: 15, shadowOffset: { width: 0, height: 14 } },
+  ctaT: { fontSize: 18, letterSpacing: 0 },
 
-  // Merge context
-  popBack: { flex: 1, backgroundColor: 'rgba(10,10,10,0.45)', justifyContent: 'flex-end' },
-  popBox: { backgroundColor: PAGE, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 30, maxHeight: '82%' },
-  popH: { fontFamily: Fonts.bold, fontSize: 20, letterSpacing: -0.7, color: INK },
-  popCl: {
-    position: 'absolute', top: 18, right: 18, width: 30, height: 30, borderRadius: 15, backgroundColor: '#FFFFFF',
-    borderWidth: 1, borderColor: 'rgba(10,10,10,0.1)', alignItems: 'center', justifyContent: 'center',
+  // Sheets
+  popBack: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
+  popBox: {
+    backgroundColor: Dome.glassBottom,
+    borderTopLeftRadius: Dome.radiusCard,
+    borderTopRightRadius: Dome.radiusCard,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: Dome.border,
+    borderTopColor: Dome.borderTop,
+    paddingHorizontal: Dome.side,
+    paddingTop: 10,
+    paddingBottom: 34,
+    maxHeight: '86%',
   },
-  sh: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: 'rgba(10,10,10,0.07)', padding: 15, marginTop: 11, gap: 8 },
+  handle: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.22)', marginBottom: 18 },
+  popH: { fontFamily: Fonts.medium, fontSize: 24, lineHeight: 30, letterSpacing: -0.2, color: Dome.fg1, paddingHorizontal: 6, paddingRight: 52 },
+  popCl: {
+    position: 'absolute', top: 26, right: 16, width: 32, height: 32, borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center',
+  },
+  sh: { borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.04)', borderWidth: 1, borderColor: Dome.rowLine, paddingVertical: 14, paddingHorizontal: 16, marginTop: 14 },
+  shRow: { marginTop: 10 },
   hh: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  hhDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: GOLD },
-  hhT: { flex: 1, minWidth: 0, fontFamily: Fonts.semiBold, fontSize: 14.5, letterSpacing: -0.26, color: INK },
-  hhNew: { fontFamily: Fonts.semiBold, fontSize: 10, letterSpacing: 1, textTransform: 'uppercase', color: RED },
-  shDt: { fontFamily: Fonts.semiBold, fontSize: 9, letterSpacing: 1.35, textTransform: 'uppercase', color: INK_62 },
-  shDd: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 19, color: INK, marginTop: 3 },
-  popNote: { marginTop: 13, padding: 14, borderRadius: 14, backgroundColor: 'rgba(10,10,10,0.045)', fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 18, color: INK },
-  popNoteB: { fontFamily: Fonts.semiBold },
-  popAct: { flexDirection: 'row', gap: 8, marginTop: 15 },
+  hhDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: Dome.gold },
+  hhT: { flex: 1, minWidth: 0, fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  hhNew: { fontFamily: Fonts.medium, fontSize: 13, color: Dome.gold },
+  shDt: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  shDd: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg1, marginTop: 2 },
+  popNote: { marginTop: 14, padding: 14, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.05)', fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: Dome.link },
+  popNoteB: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  popAct: { flexDirection: 'row', gap: 10, marginTop: 16 },
 });

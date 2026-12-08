@@ -24,13 +24,17 @@ import {
   Animated,
   Easing,
   ActivityIndicator,
+  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Defs, LinearGradient as SvgLinearGradient, RadialGradient, Stop, Circle, Path, Rect } from 'react-native-svg';
 import { SafeAreaProvider, initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
+import { DomeBackground, DomeCard, Glass, GoldButton, DOME_TOP } from './dome';
 import { countMicSessions, saveSetupClockAnchor } from '../services/localRecordingAutoSync';
 import { supabase } from '../services/supabase/client';
 import * as DjiFiles from 'local-recording-files';
@@ -42,25 +46,13 @@ const MIC_SIDE_POWER = require('../../assets/dji-setup/dji_mic_2_side_power.png'
 const MIC_SIDE_REC = require('../../assets/dji-setup/dji_mic_2-side.png');
 const LOGO = require('../../assets/dji-setup/white_Logo_square_v1.png');
 
-const GOLD_500 = '#E8B530';
-const GOLD_400 = '#F0C24A';
-const GOLD_300 = '#F6D27A';
 const RED_HI = '#E85555';
-const STAGE = '#060606';
-const INK = '#0A0A0A';
 const CABLE_TRAVEL = 220; // how far the USB-C cable slides in from the left
 
-// Progress-bar % + "NN / 04" counter per step.
-const STEP_META = {
-  intro: { pct: 4, count: '00 / 04' },
-  poweron: { pct: 25, count: '01 / 04' },
-  test: { pct: 50, count: '02 / 04' },
-  plug: { pct: 75, count: '03 / 04' },
-  files: { pct: 100, count: '04 / 04' },
-  verifying: { pct: 100, count: '···' },
-  success: { pct: 100, count: 'DONE' },
-  error: { pct: 100, count: '—' },
-};
+// Which of the four step dots is lit (0 = none: intro, checks, results), and
+// where the back button goes from each step.
+const STEP_DOT = { intro: 0, poweron: 1, test: 2, plug: 3, files: 4, verifying: 4, success: 0, error: 0 };
+const STEP_BACK = { poweron: 'intro', test: 'poweron', plug: 'test', files: 'plug' };
 
 // A pulsing highlight ring anchored on a device button (left/top are % of
 // the image container). One steady ring + one expanding "ping".
@@ -115,13 +107,13 @@ function IntroLink() {
         <View style={s.introTileMic}>
           <Image source={MIC_FRONT} style={s.introMicImg} contentFit="contain" />
         </View>
-        <Text style={s.introLabel}>DJI MIC</Text>
+        <Text style={s.introLabel}>DJI mic</Text>
       </View>
 
       <View style={s.introFlow} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
         <View style={s.introDash} />
         <Animated.View style={[s.introFile, { opacity: op, transform: [{ translateX: tx }] }]}>
-          <Ionicons name="document-text" size={9} color={INK} />
+          <Ionicons name="document-text" size={9} color={Dome.onGold} />
         </Animated.View>
       </View>
 
@@ -129,13 +121,13 @@ function IntroLink() {
         <View style={s.introTileApp}>
           <Image source={LOGO} style={s.introLogoImg} contentFit="contain" />
         </View>
-        <Text style={s.introLabel}>INBETWEEN</Text>
+        <Text style={s.introLabel}>InBetween</Text>
       </View>
     </View>
   );
 }
 
-// Success hero: gold badge that pops in with a checkmark.
+// Success hero: a gold-lit ring that pops in with a check.
 function SuccessHero() {
   const pop = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -143,13 +135,19 @@ function SuccessHero() {
   }, [pop]);
   const scale = pop.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] });
   return (
-    <View style={s.doneHero}>
-      <Animated.View style={{ transform: [{ scale }], opacity: pop }}>
-        <LinearGradient colors={['#F9DF9B', GOLD_500, '#C8881C']} style={s.doneBadge}>
-          <Ionicons name="checkmark" size={64} color={INK} />
-        </LinearGradient>
-      </Animated.View>
-    </View>
+    <Animated.View style={[s.doneHero, { transform: [{ scale }], opacity: pop }]}>
+      <Svg width={132} height={132} viewBox="0 0 132 132">
+        <Defs>
+          <SvgLinearGradient id="dsG" x1="0" y1="1" x2="1" y2="0">
+            <Stop offset="0" stopColor="#e8b530" stopOpacity="0.05" />
+            <Stop offset="1" stopColor="#f9df9b" />
+          </SvgLinearGradient>
+        </Defs>
+        <Circle cx="66" cy="66" r="62" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
+        <Circle cx="66" cy="66" r="62" fill="none" stroke="url(#dsG)" strokeWidth="3" strokeLinecap="round" />
+        <Path d="M44 68l15 15 30-33" fill="none" stroke="#ffffff" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+      </Svg>
+    </Animated.View>
   );
 }
 
@@ -208,17 +206,6 @@ export default function DjiSetupBanner() {
   const sync = useDjiSync(); // sibling provider — to refresh its pill after grant
   const isFocused = useIsFocused();
   const trans = useRef(new Animated.Value(1)).current; // 1 = shown, 0 = hidden
-  const progress = useRef(new Animated.Value(STEP_META.intro.pct)).current;
-
-  // Progress bar eases toward the new step's target the instant you tap.
-  useEffect(() => {
-    Animated.timing(progress, {
-      toValue: (STEP_META[step] ?? STEP_META.intro).pct,
-      duration: 420,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    }).start();
-  }, [step, progress]);
 
   // Content cross-transition: fade+lift the current screen OUT, swap to the new
   // step, then animate it IN. Keeps in AND out smooth between every step.
@@ -246,7 +233,6 @@ export default function DjiSetupBanner() {
     setStep('intro');
     setDisplayStep('intro');
     trans.setValue(1);
-    progress.setValue(STEP_META.intro.pct);
     setModalOpen(true);
   }
 
@@ -347,7 +333,12 @@ export default function DjiSetupBanner() {
   // Nothing of its own in the header — the flow is all there is.
   if (!modalOpen) return null;
 
-  const meta = STEP_META[step] ?? STEP_META.intro;
+  const dot = STEP_DOT[displayStep] ?? 0;
+  const backTo = STEP_BACK[displayStep];
+  const showBack = displayStep === 'intro' || !!backTo;
+  const showLater = displayStep !== 'success' && displayStep !== 'verifying' && displayStep !== 'error';
+  const isErr = displayStep === 'error';
+  const fade = { opacity: trans, transform: [{ translateY: trans.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }] };
 
   return (
     <>
@@ -357,36 +348,79 @@ export default function DjiSetupBanner() {
             bottom and the CTA gets clipped by the home indicator. A nested
             provider re-measures against the modal's own window. */}
         <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-          <View style={[s.stage, displayStep === 'error' && s.stageErr]}>
+          <View style={s.stage}>
+            <DomeBackground />
             <ModalSafe>
-            {/* Top bar: close · progress · counter */}
-            <View style={s.top}>
-              <TouchableOpacity style={s.close} onPress={dismissModal} activeOpacity={0.7}>
-                <Ionicons name="close" size={15} color="rgba(255,255,255,0.7)" />
-              </TouchableOpacity>
-              <View style={s.progressTrack}>
-                <Animated.View
-                  style={[s.progressFill, { width: progress.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'] }) }]}
-                />
+              {/* Top bar: back · step dots · Later */}
+              <View style={s.top}>
+                <View style={s.topSide}>
+                  {showBack && (
+                    <TouchableOpacity
+                      onPress={() => (backTo ? setStep(backTo) : dismissModal())}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel="Back"
+                    >
+                      <Glass radius={22} style={s.back}>
+                        <Ionicons name="chevron-back" size={18} color={Dome.fg1} />
+                      </Glass>
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {dot > 0 ? (
+                  <View style={s.dots} accessibilityRole="image" accessibilityLabel={`Step ${dot} of 4`}>
+                    {[1, 2, 3, 4].map((i) => <View key={i} style={[s.dot, i === dot && s.dotOn]} />)}
+                  </View>
+                ) : <View />}
+                <View style={[s.topSide, { alignItems: 'flex-end' }]}>
+                  {showLater && (
+                    <TouchableOpacity onPress={dismissModal} activeOpacity={0.6} style={s.later} accessibilityRole="button">
+                      <Text style={s.laterT}>Later</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
               </View>
-              <Text style={[s.stepCount, step === 'success' && s.stepCountDone]}>{meta.count}</Text>
-            </View>
 
-            {/* Hero + copy (cross-fades between steps) */}
-            <Animated.View
-              style={[
-                s.hero,
-                displayStep === 'files' && s.heroFiles,
-                { opacity: trans, transform: [{ translateY: trans.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }] },
-              ]}
-            >
-              {renderStep(displayStep, foundCount)}
-            </Animated.View>
+              {isErr ? (
+                <Animated.View style={[{ flex: 1 }, { opacity: trans }]}>
+                  <View style={s.hero}>
+                    <Halo />
+                    <Image source={MIC_FRONT} style={s.micFrontImg} contentFit="contain" blurRadius={6} />
+                  </View>
+                  {/* Dims everything behind the sheet, the top bar's band included */}
+                  <View style={s.scrim} pointerEvents="none" />
+                  <View style={s.spacer} />
+                  <DomeCard tone="cool" radius={34} style={s.errSheet} contentStyle={s.errIn}>
+                    <View style={s.errHead}>
+                      <Text style={s.errH}>Couldn’t find DJI files</Text>
+                      <Text style={s.p}>That folder has no DJI recordings. Try these, then try again.</Text>
+                    </View>
+                    <View style={s.list}>
+                      <ListRow n="1" title="Turn the mic on" sub="Long-press the power button until the green light is on." />
+                      <ListRow n="2" title="Pick NO NAME" sub="At the root of your mic, not a sub-folder." line />
+                    </View>
+                    <View style={s.errAct}>
+                      <GoldButton label="Try again" onPress={() => setStep('files')} full height={58} style={s.cta} textStyle={s.ctaT} />
+                      <TouchableOpacity onPress={dismissModal} activeOpacity={0.6} style={s.link} accessibilityRole="button">
+                        <Text style={s.linkT}>Cancel</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </DomeCard>
+                </Animated.View>
+              ) : (
+                <>
+                  {/* Hero + copy (cross-fades between steps) */}
+                  <Animated.View style={[{ flex: 1 }, fade]}>
+                    {renderStep(displayStep, foundCount)}
+                    <View style={s.spacer} />
+                  </Animated.View>
 
-            {/* Bottom actions */}
-            <Animated.View style={[s.bottom, { opacity: trans }]}>
-              {renderBottom(displayStep, { dismissModal, setStep, handleOpenPicker, markTestRecorded })}
-            </Animated.View>
+                  {/* Bottom actions */}
+                  <Animated.View style={[s.bottom, { opacity: trans }]}>
+                    {renderBottom(displayStep, { dismissModal, setStep, handleOpenPicker, markTestRecorded })}
+                  </Animated.View>
+                </>
+              )}
             </ModalSafe>
           </View>
         </SafeAreaProvider>
@@ -400,12 +434,13 @@ export default function DjiSetupBanner() {
 // the home indicator. The reliable source is `initialWindowMetrics.insets` —
 // the real window insets captured natively at app init; the setup Modal is
 // always full-screen, so those ARE the correct device insets. Take the max of
-// all three so we never under-pad, with a small floor for non-safe devices.
+// all three so we never under-pad. The design's top bar starts 4pt above the
+// Dome content line (58), its foot 40pt above the bottom.
 function ModalSafe({ children }) {
   const insets = useSafeAreaInsets();
   const win = initialWindowMetrics?.insets;
-  const padTop = Math.max(insets.top, win?.top ?? 0, 10);
-  const padBottom = Math.max(insets.bottom, win?.bottom ?? 0, 8);
+  const padTop = Math.max(insets.top, win?.top ?? 0, DOME_TOP) - 4;
+  const padBottom = Math.max(insets.bottom, win?.bottom ?? 0, 34) + 6;
   // paddingBottom on this flex parent wasn't reliably reserving space on-device,
   // so lift the CTA with an explicit spacer View in the column flow instead.
   return (
@@ -417,8 +452,74 @@ function ModalSafe({ children }) {
 }
 
 // ─── Step hero + copy ────────────────────────────────────────────────────
-function Eyebrow({ children, style }) {
-  return <Text style={[s.eyebrow, style]}>{children}</Text>;
+// The soft white light behind the hero (CSS: a 360pt radial, 7% white fading
+// out by 65%, centred 40% down the 264pt stage).
+function Halo() {
+  return (
+    <Svg pointerEvents="none" width={360} height={360} style={s.halo}>
+      <Defs>
+        <RadialGradient id="dsHalo" cx="180" cy="180" r="180" gradientUnits="userSpaceOnUse">
+          <Stop offset="0" stopColor="#ffffff" stopOpacity="0.07" />
+          <Stop offset="0.65" stopColor="#ffffff" stopOpacity="0" />
+        </RadialGradient>
+      </Defs>
+      <Rect x="0" y="0" width="360" height="360" fill="url(#dsHalo)" />
+    </Svg>
+  );
+}
+
+// A labelled pointer on the hero (CSS .hx-call): a white dot on the part,
+// a hairline, then the name and what to do. `left` runs it to the left.
+// x/y: the dot's centre in the 264pt hero, whose width is the screen's.
+function Callout({ x, y, len, title, sub, left }) {
+  const { width } = useWindowDimensions();
+  const pos = left ? { right: width - x - 3 } : { left: x - 3 };
+  return (
+    <View pointerEvents="none" style={[s.call, pos, { top: y - 16 }, left && { flexDirection: 'row-reverse' }]}>
+      <View style={s.callRing}><View style={s.callDot} /></View>
+      <LinearGradient
+        colors={left ? ['rgba(255,255,255,0.2)', 'rgba(255,255,255,0.7)'] : ['rgba(255,255,255,0.7)', 'rgba(255,255,255,0.2)']}
+        start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+        style={{ width: len, height: 1 }}
+      />
+      <View style={left && { alignItems: 'flex-end' }}>
+        <Text style={s.callB}>{title}</Text>
+        <Text style={s.callS}>{sub}</Text>
+      </View>
+    </View>
+  );
+}
+
+function Copy({ eyebrow, title, children }) {
+  return (
+    <View style={s.copy}>
+      {!!eyebrow && <Text style={s.eyebrow}>{eyebrow}</Text>}
+      <Text style={s.h1}>{title}</Text>
+      {children ? <Text style={s.p}>{children}</Text> : null}
+    </View>
+  );
+}
+
+// A status light, as the device shows it.
+function LedDot({ color }) {
+  return (
+    <View style={s.ledBox}>
+      <View style={[s.led, { backgroundColor: color, shadowColor: color }]} />
+    </View>
+  );
+}
+
+function ListRow({ n, title, sub, line, children }) {
+  return (
+    <View style={[s.row, line && s.rowLine]}>
+      {typeof n === 'string' ? <Text style={s.rowN}>{n}</Text> : n}
+      <View style={s.rowBody}>
+        <Text style={s.rowT}>{title}</Text>
+        {!!sub && <Text style={s.rowS}>{sub}</Text>}
+        {children}
+      </View>
+    </View>
+  );
 }
 
 function renderStep(step, foundCount) {
@@ -426,153 +527,123 @@ function renderStep(step, foundCount) {
     case 'intro':
       return (
         <>
-          <IntroLink />
-          <View style={s.copy}>
-            <Eyebrow>BEFORE WE START</Eyebrow>
-            <Text style={s.h2}>One-time setup.</Text>
-            <Text style={s.p}>
-              Link your <Text style={s.strong}>DJI mic</Text> to <Text style={s.strong}>InBetween</Text>. Then every
-              plug-in syncs your recordings <Text style={s.strong}>automatically</Text>.
-            </Text>
-            <View style={s.tinyNote}>
-              <Ionicons name="time-outline" size={12} color={GOLD_300} />
-              <Text style={s.tinyNoteTxt}>Takes about a minute.</Text>
-            </View>
+          <View style={s.hero}>
+            <Halo />
+            <IntroLink />
           </View>
+          <Copy title="One-time setup">
+            Link your <Text style={s.strong}>DJI mic</Text> to <Text style={s.strong}>InBetween</Text>. Then every
+            plug-in syncs your recordings on its own. It takes about a minute.
+          </Copy>
         </>
       );
 
     case 'poweron':
       return (
         <>
-          <View style={s.micStage}>
-            <View style={s.powerImgWrap}>
-              <Image source={MIC_SIDE_POWER} style={s.micImg} contentFit="contain" />
-              <PulseRing color={GOLD_400} left="38%" top="52%" size={54} />
+          <View style={s.hero}>
+            <Halo />
+            <View style={s.micStage}>
+              <View style={s.powerImgWrap}>
+                <Image source={MIC_SIDE_POWER} style={s.micImg} contentFit="contain" />
+                <PulseRing color={Dome.gold} left="38%" top="52%" size={48} />
+              </View>
             </View>
+            <Callout left x={118} y={139} len={16} title="Power" sub="Long-press" />
           </View>
-          <View style={s.copy}>
-            <Eyebrow>POWER ON</Eyebrow>
-            <Text style={s.h2}>Turn on your mic.</Text>
-            <Text style={s.p}>
-              Long-press the <Text style={s.strong}>power button</Text> until the green LED lights up.
-            </Text>
-          </View>
+          <Copy title="Turn on your mic">
+            Long-press the <Text style={s.strong}>power button</Text> until the green light is on.
+          </Copy>
         </>
       );
 
     case 'test':
       return (
         <>
-          <View style={s.micStage}>
-            <Image source={MIC_SIDE_REC} style={s.micImg} contentFit="contain" />
-            <PulseRing color={RED_HI} left="50%" top="61%" size={46} />
+          <View style={s.hero}>
+            <Halo />
+            <View style={s.micStage}>
+              <Image source={MIC_SIDE_REC} style={s.micImg} contentFit="contain" />
+              <PulseRing color={RED_HI} left="50%" top="61%" size={40} />
+            </View>
+            <Callout x={223} y={161} len={16} title="REC" sub="Short-press" />
           </View>
-          <View style={s.copy}>
-            <Eyebrow>TEST RECORDING</Eyebrow>
-            <Text style={s.h2}>Record a quick test.</Text>
-            <Text style={s.p}>
-              Short-press <Text style={s.strong}>REC</Text> — the <Text style={s.strong}>red light</Text> turns on. Count
-              to three, then short-press <Text style={s.strong}>REC</Text> again to stop.
-            </Text>
-          </View>
+          <Copy title="Record a quick test">
+            Short-press <Text style={s.strong}>REC</Text>: the <Text style={s.strong}>red light</Text> turns on. Count
+            to three, then short-press <Text style={s.strong}>REC</Text> again to stop.
+          </Copy>
         </>
       );
 
     case 'plug':
       return (
         <>
-          <View style={s.micStage}>
-            <Image source={MIC_FRONT} style={s.micFrontImg} contentFit="contain" />
-            <CableAnim />
+          <View style={s.hero}>
+            <Halo />
+            <View style={s.micStage}>
+              <Image source={MIC_FRONT} style={s.micFrontImg} contentFit="contain" />
+              <CableAnim />
+            </View>
           </View>
-          <View style={s.copy}>
-            <Eyebrow>{'CONNECT USB‑C'}</Eyebrow>
-            <Text style={s.h2}>Plug in your mic.</Text>
-            <Text style={s.p}>
-              Connect the receiver to your iPhone via <Text style={s.strong}>{'USB‑C'}</Text>.
-            </Text>
-          </View>
+          <Copy title="Plug in your mic">
+            Connect the receiver to your iPhone with <Text style={s.strong}>{'USB‑C'}</Text>.
+          </Copy>
         </>
       );
 
     case 'files':
       return (
         <>
-          <View style={[s.copy, { marginTop: 0, marginBottom: 6 }]}>
-            <Eyebrow>LAST STEP</Eyebrow>
-            <Text style={s.h2}>Three taps in Files.</Text>
-          </View>
-          <View style={s.tapGuide}>
-            <View style={s.tapStep}>
-              <Text style={s.tapCap}>
-                <Text style={s.tapN}>1  </Text>Tap <Text style={s.tapEm}>Browse</Text> at the bottom.
-              </Text>
-              <BrowseTabChip />
-            </View>
-            <View style={s.tapStep}>
-              <Text style={s.tapCap}>
-                <Text style={s.tapN}>2  </Text>Tap <Text style={s.tapEm}>NO NAME</Text> under Locations.
-              </Text>
-              <NoNameChip />
-            </View>
-            <View style={s.tapStep}>
-              <Text style={s.tapCap}>
-                <Text style={s.tapN}>3  </Text>Tap <Text style={s.tapEm}>Open</Text> at the top-right.
-              </Text>
-              <OpenNavPreview />
-            </View>
-          </View>
-          <Text style={s.filesHint}>If NO NAME isn’t there, make sure the mic is turned on.</Text>
+          <Copy title="Three taps in Files">Tap Open Files, then:</Copy>
+          <DomeCard tone="cool" style={s.listCard} contentStyle={s.listCardIn}>
+            <ListRow n="1" title="Tap Browse at the bottom">
+              <View style={s.chip}><BrowseTabChip /></View>
+            </ListRow>
+            <ListRow n="2" title="Tap NO NAME under Locations" line>
+              <View style={s.chip}><NoNameChip /></View>
+            </ListRow>
+            <ListRow n="3" title="Tap Open at the top right" line>
+              <View style={s.chip}><OpenNavPreview /></View>
+            </ListRow>
+          </DomeCard>
         </>
       );
 
     case 'verifying':
       return (
-        <View style={s.copy}>
-          <ActivityIndicator size="large" color={GOLD_400} />
-          <Text style={[s.h2, { marginTop: 22 }]}>Checking your mic…</Text>
-          <Text style={s.p}>Reading the recordings to make sure everything’s wired up.</Text>
-        </View>
+        <>
+          <View style={s.hero}>
+            <Halo />
+            <Image source={MIC_FRONT} style={s.micFrontImg} contentFit="contain" />
+          </View>
+          <Copy title="Checking your mic">
+            Reading the recordings to make sure everything’s wired up.
+          </Copy>
+        </>
       );
 
     case 'success':
       return (
         <>
-          <SuccessHero />
-          <View style={s.copy}>
-            <Eyebrow>ALL SET</Eyebrow>
-            <Text style={s.h2}>You’re all set.</Text>
-            <Text style={s.p}>
-              {foundCount > 0 ? (
-                <>
-                  Found <Text style={s.strong}>{foundCount} recording{foundCount === 1 ? '' : 's'}</Text> on your mic.
-                  Plug in after each class and new ones sync automatically.
-                </>
-              ) : (
-                <>Plug your mic in after each lesson to sync your recordings — automatically.</>
-              )}
-            </Text>
+          <View style={s.hero}>
+            <Halo />
+            <SuccessHero />
           </View>
-        </>
-      );
-
-    case 'error':
-      return (
-        <>
-          <View style={s.micStage}>
-            <View style={s.errBadge}>
-              <Ionicons name="alert" size={30} color={RED_HI} />
-            </View>
-          </View>
-          <View style={s.copy}>
-            <Eyebrow style={s.eyebrowErr}>NO RECORDINGS</Eyebrow>
-            <Text style={s.h2}>Couldn’t find DJI files.</Text>
-            <Text style={s.p}>
-              That folder has no DJI recordings. Make sure the mic is on, then pick{' '}
-              <Text style={s.strong}>NO NAME</Text> at the root of your mic — not a sub-folder.
-            </Text>
-          </View>
+          <Copy eyebrow="All set" title="Ready when you are">
+            {foundCount > 0 ? (
+              <>
+                Found <Text style={s.strong}>{foundCount} recording{foundCount === 1 ? '' : 's'}</Text> on your mic.
+                Plug in after each class and new ones sync on their own.
+              </>
+            ) : (
+              <>Plug your mic in after each lesson and your recordings sync on their own.</>
+            )}
+          </Copy>
+          <DomeCard tone="cool" style={s.listCard} contentStyle={s.listCardIn}>
+            <ListRow n={<LedDot color="#FF4D4D" />} title="Press REC to record" sub="The red light stays on." />
+            <ListRow n="↓" title="Press REC again to stop" sub="Saved on the mic." line />
+            <ListRow n={<LedDot color="#5AA9FF" />} title="After class, plug it in" sub="Your lessons sync on their own." line />
+          </DomeCard>
         </>
       );
 
@@ -582,85 +653,48 @@ function renderStep(step, foundCount) {
 }
 
 // ─── Step bottom actions ─────────────────────────────────────────────────
-function PrimaryBtn({ label, onPress, gold, icon }) {
+// The gold action, then a 44pt line under it (a link, a hint, or empty) so
+// the button sits at the same height on every step.
+function Foot({ label, onPress, icon, under }) {
   return (
-    <TouchableOpacity style={s.primaryWrap} onPress={onPress} activeOpacity={0.88}>
-      {gold ? (
-        <LinearGradient colors={['#F6D27A', GOLD_500]} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={s.primary}>
-          <Text style={[s.primaryTxt, { color: INK }]}>{label}</Text>
-          {icon}
-        </LinearGradient>
-      ) : (
-        <View style={[s.primary, s.primaryLight]}>
-          <Text style={[s.primaryTxt, { color: INK }]}>{label}</Text>
-          {icon}
-        </View>
-      )}
-    </TouchableOpacity>
+    <View style={s.foot}>
+      <GoldButton label={label} icon={icon} onPress={onPress} full height={58} style={s.cta} textStyle={s.ctaT} />
+      <View style={s.link}>{under || null}</View>
+    </View>
   );
 }
-
-function BackBtn({ onPress, label = 'BACK' }) {
-  return (
-    <TouchableOpacity style={s.backBtn} onPress={onPress} activeOpacity={0.7}>
-      <Text style={s.backTxt}>{label}</Text>
-    </TouchableOpacity>
-  );
-}
-
-const arrow = <Ionicons name="arrow-forward" size={13} color={INK} style={{ marginLeft: 2 }} />;
 
 function renderBottom(step, { dismissModal, setStep, handleOpenPicker, markTestRecorded }) {
   switch (step) {
     case 'intro':
-      return (
-        <View style={s.actions}>
-          <BackBtn onPress={dismissModal} label="LATER" />
-          <PrimaryBtn gold label="START" icon={arrow} onPress={() => setStep('poweron')} />
-        </View>
-      );
+      return <Foot label="Set up" onPress={() => setStep('poweron')} />;
     case 'poweron':
-      return (
-        <View style={s.actions}>
-          <BackBtn onPress={() => setStep('intro')} />
-          <PrimaryBtn label="IT'S ON" icon={arrow} onPress={() => setStep('test')} />
-        </View>
-      );
+      return <Foot label="It’s on" onPress={() => setStep('test')} />;
     case 'test':
-      return (
-        <View style={s.actions}>
-          <BackBtn onPress={() => setStep('poweron')} />
-          <PrimaryBtn label="RECORDED" icon={arrow} onPress={markTestRecorded} />
-        </View>
-      );
+      return <Foot label="Recorded" onPress={markTestRecorded} />;
     case 'plug':
-      return (
-        <View style={s.actions}>
-          <BackBtn onPress={() => setStep('test')} />
-          <PrimaryBtn label="CONTINUE" icon={arrow} onPress={() => setStep('files')} />
-        </View>
-      );
+      return <Foot label="Continue" onPress={() => setStep('files')} />;
     case 'files':
       return (
-        <View style={s.actions}>
-          <BackBtn onPress={() => setStep('plug')} />
-          <PrimaryBtn gold label="START" icon={<Ionicons name="folder-open" size={13} color={INK} style={{ marginLeft: 2 }} />} onPress={handleOpenPicker} />
-        </View>
+        <Foot
+          label="Open Files"
+          icon={<Ionicons name="folder-open" size={17} color={Dome.onGold} />}
+          onPress={handleOpenPicker}
+          under={<Text style={s.hint} numberOfLines={2}>If NO NAME isn’t there, make sure the mic is on.</Text>}
+        />
       );
     case 'success':
-      return (
-        <View style={s.actions}>
-          <PrimaryBtn gold label="OPEN DASHBOARD" icon={arrow} onPress={dismissModal} />
-        </View>
-      );
-    case 'error':
-      return (
-        <View style={s.actions}>
-          <BackBtn onPress={dismissModal} label="CANCEL" />
-          <PrimaryBtn gold label="TRY AGAIN" onPress={() => setStep('files')} />
-        </View>
-      );
+      return <Foot label="Open dashboard" onPress={dismissModal} />;
     case 'verifying':
+      return (
+        <View style={s.foot}>
+          <View style={s.status} accessibilityRole="progressbar">
+            <ActivityIndicator size="small" color={Dome.info} />
+            <Text style={s.statusT}>Reading your recordings…</Text>
+          </View>
+          <View style={s.link} />
+        </View>
+      );
     default:
       return null;
   }
@@ -668,227 +702,126 @@ function renderBottom(step, { dismissModal, setStep, handleOpenPicker, markTestR
 
 const s = StyleSheet.create({
   // ─── Full-screen flow ───────────────────────────────────────────────
-  stage: { flex: 1, backgroundColor: STAGE },
-  stageErr: { backgroundColor: '#0A0606' },
+  stage: { flex: 1, backgroundColor: Dome.bg },
   safe: { flex: 1 },
+  // CSS flex: 1 1 24px; min-height: 12px — it gives way only after the hero has.
+  spacer: { flexGrow: 1, flexShrink: 0, flexBasis: 24 },
 
-  top: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingHorizontal: 22,
-    paddingTop: 4,
-    paddingBottom: 6,
-  },
-  close: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    borderWidth: 0.5,
-    borderColor: 'rgba(255,255,255,0.08)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  progressTrack: { flex: 1, height: 2, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.06)', overflow: 'hidden' },
-  progressFill: { height: '100%', borderRadius: 2, backgroundColor: GOLD_400 },
-  stepCount: { fontFamily: Fonts.semiBold, fontSize: 9, letterSpacing: 2, color: 'rgba(255,255,255,0.4)' },
-  stepCountDone: { color: GOLD_300 },
+  top: { height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Dome.side, zIndex: 6 },
+  topSide: { width: 56, height: 44, justifyContent: 'center' },
+  back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  dots: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.4)' },
+  dotOn: { width: 20, backgroundColor: Dome.goldDeep },
+  later: { minWidth: 44, height: 44, alignItems: 'flex-end', justifyContent: 'center' },
+  laterT: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.link },
 
-  hero: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 22 },
-  heroFiles: { justifyContent: 'flex-start', paddingTop: 26 },
+  // Hero: 264pt stage with a soft white halo, image centred
+  hero: { height: 264, alignItems: 'center', justifyContent: 'center', flexShrink: 1000, minHeight: 150, overflow: 'hidden' },
+  halo: { position: 'absolute', left: '50%', top: '40%', marginLeft: -180, marginTop: -180 },
+  call: { position: 'absolute', height: 32, flexDirection: 'row', alignItems: 'center', gap: 8, zIndex: 2 },
+  callRing: { width: 12, height: 12, borderRadius: 6, margin: -3, backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' },
+  callDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#FFFFFF' },
+  callB: { fontFamily: Fonts.semiBold, fontSize: 13, lineHeight: 16, letterSpacing: 0.26, color: Dome.fg1 },
+  callS: { fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 16, color: Dome.fg2, marginTop: 1 },
+  scrim: { position: 'absolute', left: 0, right: 0, top: -200, bottom: 0, backgroundColor: 'rgba(5,7,11,0.45)' },
 
   // Copy
-  copy: { alignItems: 'center', maxWidth: 300, marginTop: 30 },
-  eyebrow: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 9.5,
-    letterSpacing: 3,
-    color: 'rgba(232,181,48,0.85)',
-    marginBottom: 14,
-    textAlign: 'center',
-  },
-  eyebrowErr: { color: RED_HI },
-  h2: { fontFamily: Fonts.semiBold, fontSize: 30, color: '#fff', letterSpacing: -0.8, textAlign: 'center', marginBottom: 12 },
-  p: {
-    fontFamily: Fonts.regular,
-    fontSize: 14,
-    color: 'rgba(255,255,255,0.5)',
-    textAlign: 'center',
-    lineHeight: 21,
-  },
-  strong: { fontFamily: Fonts.medium, color: 'rgba(255,255,255,0.9)' },
-  tinyNote: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 16 },
-  tinyNoteTxt: { fontFamily: Fonts.semiBold, fontSize: 10, letterSpacing: 1, color: 'rgba(255,255,255,0.55)' },
+  copy: { paddingTop: 8, paddingHorizontal: Dome.textSide, gap: 8 },
+  eyebrow: { fontFamily: Fonts.regular, fontSize: 13.5, letterSpacing: 0.27, color: Dome.fg2 },
+  h1: { fontFamily: Fonts.medium, fontSize: 29, lineHeight: 34, letterSpacing: -0.3, color: Dome.fg1 },
+  p: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 24, color: Dome.fg2, marginTop: 4 },
+  strong: { fontFamily: Fonts.medium, color: Dome.fg1 },
 
   // Mic hero
-  micStage: { width: 300, height: 300, alignItems: 'center', justifyContent: 'center', position: 'relative' },
+  micStage: { width: 264, height: 264, alignItems: 'center', justifyContent: 'center', position: 'relative' },
   micImg: { width: '100%', height: '100%' },
-  // Power-on: a larger image that overflows the 300 stage (so the copy below
+  // Power-on: a larger image that overflows the stage (so the copy below
   // keeps its position) with the pulse ring anchored to the enlarged frame.
   powerImgWrap: {
-    position: 'absolute',
-    width: 410,
-    height: 410,
-    left: '50%',
-    top: '50%',
-    marginLeft: -205,
-    marginTop: -205,
-    alignItems: 'center',
-    justifyContent: 'center',
+    position: 'absolute', width: 360, height: 360, left: '50%', top: '50%', marginLeft: -180, marginTop: -180,
+    alignItems: 'center', justifyContent: 'center',
   },
-  micFrontImg: { width: 210, height: 210 },
+  micFrontImg: { width: 185, height: 185 },
   markWrap: { position: 'absolute' },
   markRing: { ...StyleSheet.absoluteFillObject, borderWidth: 1.5 },
   // USB-C cable: a track that overflows the stage to the left; the wire trails
   // off toward the screen edge and the metal plug docks at the mic's left side.
   cableTrack: {
-    position: 'absolute',
-    top: '50%',
-    marginTop: -14,
-    left: -150,
-    right: 248,
-    height: 28,
-    flexDirection: 'row',
-    alignItems: 'center',
+    position: 'absolute', top: '50%', marginTop: -13, left: -150, right: 218, height: 26,
+    flexDirection: 'row', alignItems: 'center',
   },
-  cableWire: {
-    flex: 1,
-    height: 9,
-    backgroundColor: '#2b2b2e',
-    borderRadius: 5,
-  },
+  cableWire: { flex: 1, height: 8, backgroundColor: '#2b2e36', borderRadius: 4 },
   cablePlug: {
-    width: 46,
-    height: 26,
-    borderRadius: 5,
-    backgroundColor: '#cfcfd3',
-    shadowColor: GOLD_500,
-    shadowOpacity: 0.5,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 0 },
+    width: 42, height: 24, borderRadius: 5, backgroundColor: '#cfd1d6',
+    shadowColor: Dome.gold, shadowOpacity: 0.45, shadowRadius: 10, shadowOffset: { width: 0, height: 0 },
   },
-  cablePlugTip: {
-    position: 'absolute',
-    right: -9,
-    top: 6,
-    width: 10,
-    height: 14,
-    borderRadius: 2,
-    backgroundColor: '#b8b8bc',
-  },
-  errBadge: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    backgroundColor: 'rgba(212,69,69,0.12)',
-    borderWidth: 0.5,
-    borderColor: 'rgba(212,69,69,0.35)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  cablePlugTip: { position: 'absolute', right: -8, top: 6, width: 9, height: 12, borderRadius: 2, backgroundColor: '#b8bac0' },
 
-  // Intro link hero
-  introLink: { flexDirection: 'row', alignItems: 'center', gap: 6, width: 300, marginTop: 8 },
+  // Intro link hero: DJI mic ↔ InBetween
+  introLink: { flexDirection: 'row', alignItems: 'center', gap: 6, width: 300 },
   introSide: { alignItems: 'center', gap: 10 },
   introTileMic: { width: 96, height: 96, alignItems: 'center', justifyContent: 'center' },
   introMicImg: { width: '100%', height: '100%' },
   introTileApp: {
-    width: 96,
-    height: 96,
-    borderRadius: 24,
-    backgroundColor: '#0C0C0C',
-    borderWidth: 0.5,
-    borderColor: 'rgba(232,181,48,0.35)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
+    width: 96, height: 96, borderRadius: 28, backgroundColor: Dome.cardMid,
+    borderWidth: 1, borderColor: Dome.border, borderTopColor: Dome.borderTop,
+    alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
   },
   introLogoImg: { width: '70%', height: '70%' },
-  introLabel: { fontFamily: Fonts.semiBold, fontSize: 9, letterSpacing: 1.8, color: 'rgba(255,255,255,0.55)' },
-  introFlow: { flex: 1, height: 40, justifyContent: 'center', marginTop: -18, position: 'relative' },
-  introDash: { height: 1.5, backgroundColor: 'rgba(232,181,48,0.3)', borderRadius: 1 },
+  introLabel: { fontFamily: Fonts.semiBold, fontSize: 13, lineHeight: 16, letterSpacing: 0.26, color: Dome.fg1 },
+  introFlow: { flex: 1, height: 40, justifyContent: 'center', marginTop: -26, position: 'relative' },
+  introDash: { height: 1, backgroundColor: 'rgba(255,255,255,0.4)', borderRadius: 1 },
   introFile: {
-    position: 'absolute',
-    top: '50%',
-    marginTop: -10,
-    left: 0,
-    width: 18,
-    height: 20,
-    borderRadius: 4,
-    backgroundColor: GOLD_300,
-    alignItems: 'center',
-    justifyContent: 'center',
+    position: 'absolute', top: '50%', marginTop: -10, left: 0, width: 18, height: 20, borderRadius: 4,
+    backgroundColor: Dome.goldSoft, alignItems: 'center', justifyContent: 'center',
   },
 
-  // Files step
-  tapGuide: { width: '100%', maxWidth: 300, gap: 15, marginTop: 20 },
-  tapStep: { gap: 8 },
-  tapCap: { fontFamily: Fonts.medium, fontSize: 13, color: 'rgba(255,255,255,0.7)', lineHeight: 19 },
-  tapN: { fontFamily: Fonts.semiBold, color: GOLD_300 },
-  tapEm: { fontFamily: Fonts.semiBold, color: '#fff' },
-  filesHint: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 9.5,
-    letterSpacing: 0.8,
-    color: 'rgba(255,255,255,0.4)',
-    textAlign: 'center',
-    marginTop: 16,
-    maxWidth: 290,
+  // Numbered list (files step + error sheet)
+  listCard: { marginTop: 24, marginHorizontal: Dome.side },
+  listCardIn: { paddingVertical: 1 },
+  list: {
+    marginTop: 20, marginHorizontal: Dome.side, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.26)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)',
   },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 15, paddingLeft: 20, paddingRight: 18 },
+  rowLine: { borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.10)' },
+  ledBox: { width: 18, alignItems: 'center' },
+  led: { width: 8, height: 8, borderRadius: 4, shadowOpacity: 1, shadowRadius: 5, shadowOffset: { width: 0, height: 0 } },
+  rowN: { width: 18, fontFamily: Fonts.medium, fontSize: 18, color: Dome.fg1 },
+  rowBody: { flex: 1, minWidth: 0, gap: 2 },
+  rowT: { fontFamily: Fonts.medium, fontSize: 16, letterSpacing: -0.2, color: Dome.fg1 },
+  rowS: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: Dome.fg2 },
+  chip: { marginTop: 8 },
+
   // Light iOS nav-bar preview (tap Open)
   navBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F6F6F8',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#E6E6EA',
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    gap: 8,
+    flexDirection: 'row', alignItems: 'center', backgroundColor: '#F6F6F8', borderRadius: 10,
+    borderWidth: 1, borderColor: '#E6E6EA', paddingVertical: 7, paddingHorizontal: 12, gap: 8,
   },
   navBack: { fontFamily: Fonts.medium, fontSize: 12, color: '#007AFF' },
   navTitle: { flex: 1, textAlign: 'center', fontFamily: Fonts.semiBold, fontSize: 12, color: '#000' },
   navOpen: { backgroundColor: '#007AFF', borderRadius: 13, paddingVertical: 4, paddingHorizontal: 13 },
   navOpenTxt: { fontFamily: Fonts.semiBold, fontSize: 11, letterSpacing: 0.4, color: '#fff' },
 
-  // Success
-  doneHero: { width: 240, height: 240, alignItems: 'center', justifyContent: 'center' },
-  doneBadge: {
-    width: 150,
-    height: 150,
-    borderRadius: 75,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: GOLD_500,
-    shadowOpacity: 0.5,
-    shadowRadius: 30,
-    shadowOffset: { width: 0, height: 12 },
-  },
+  // Success ring
+  doneHero: { width: 132, height: 132, alignItems: 'center', justifyContent: 'center' },
 
-  // Bottom actions
-  bottom: { paddingHorizontal: 22, paddingTop: 4 },
-  actions: { flexDirection: 'row', gap: 8 },
-  backBtn: {
-    paddingVertical: 16,
-    paddingHorizontal: 22,
-    borderRadius: 14,
-    borderWidth: 0.5,
-    borderColor: 'rgba(255,255,255,0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  backTxt: { fontFamily: Fonts.semiBold, fontSize: 11, letterSpacing: 1.4, color: 'rgba(255,255,255,0.55)' },
-  primaryWrap: { flex: 1 },
-  primary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 16,
-    borderRadius: 14,
-  },
-  primaryLight: { backgroundColor: '#fff' },
-  primaryTxt: { fontFamily: Fonts.semiBold, fontSize: 13, letterSpacing: 1 },
+  // Error sheet
+  errSheet: { marginHorizontal: 8, zIndex: 5 },
+  errIn: { paddingTop: 29, paddingBottom: 9 }, // + the card's 1pt rim
+  errHead: { paddingHorizontal: 24, gap: 12 },
+  errH: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 31, letterSpacing: -0.3, color: Dome.fg1 },
+  errAct: { paddingTop: 24, paddingHorizontal: Dome.side, gap: 4 },
+
+  // Bottom
+  bottom: { paddingHorizontal: Dome.side },
+  foot: { gap: 4 },
+  cta: { shadowOpacity: 0.45, shadowRadius: 15, shadowOffset: { width: 0, height: 14 } },
+  ctaT: { fontSize: 18, letterSpacing: 0 },
+  link: { height: 44, alignItems: 'center', justifyContent: 'center' },
+  linkT: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.link },
+  hint: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, textAlign: 'center', paddingHorizontal: 12 },
+  status: { height: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 },
+  statusT: { fontFamily: Fonts.medium, fontSize: 16, color: 'rgba(255,255,255,0.85)' },
 });

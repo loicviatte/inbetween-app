@@ -1,9 +1,10 @@
-// The student tab bar of the Dome redesign: a floating glass pill at the
-// bottom-left holding Stats · Train · Lessons as icons, the open tab a white
-// lozenge. Screens leave useDomeTabBarSpace() free at their foot.
+// The tab bar of the Dome redesign: a floating glass pill at the bottom-left
+// holding the tabs as icons, the open tab a white lozenge. Students: Stats ·
+// Train · Lessons; coaches: Students · Home · Lessons (icons picked by route
+// name). Screens leave useDomeTabBarSpace() free at their foot.
 import React from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
-import Svg, { Rect, Path } from 'react-native-svg';
+import Svg, { Rect, Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Glass } from './index';
@@ -42,17 +43,50 @@ function TrainIcon({ color }) {
   );
 }
 
-function LessonsIcon({ color }) {
+// Stroke icons draw a touch bolder on the open tab (2 vs 1.8), as designed.
+function LessonsIcon({ color, on }) {
   return (
-    <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+    <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={on ? 2 : 1.8} strokeLinecap="round" strokeLinejoin="round">
       <Rect x="3.5" y="5" width="17" height="15.5" rx="3.5" />
       <Path d="M3.5 10.5h17M8 3v4M16 3v4" />
     </Svg>
   );
 }
 
-const ICONS = { PROFILE: StatsIcon, TRAIN: TrainIcon, LOG: LessonsIcon };
-const LABELS = { PROFILE: 'Stats', TRAIN: 'Train', LOG: 'Lessons' };
+function StudentsIcon({ color, on }) {
+  return (
+    <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={on ? 2 : 1.8} strokeLinecap="round" strokeLinejoin="round">
+      <Circle cx="9" cy="8.5" r="3.4" />
+      <Path d="M2.8 19.5c.6-3.3 3.1-5.2 6.2-5.2s5.6 1.9 6.2 5.2M16 5.4a3.3 3.3 0 0 1 0 6.2M18.2 14.8c1.7.8 2.8 2.4 3.1 4.7" />
+    </Svg>
+  );
+}
+
+// Home: filled on its own tab, an outline elsewhere.
+function HomeIcon({ color, on }) {
+  if (!on) {
+    return (
+      <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.8} strokeLinejoin="round">
+        <Path d="M4.2 10.4L12 3.8l7.8 6.6v8.3a1.6 1.6 0 0 1-1.6 1.6h-3.6v-5.6H9.4v5.6H5.8a1.6 1.6 0 0 1-1.6-1.6z" />
+      </Svg>
+    );
+  }
+  return (
+    <Svg width={24} height={24} viewBox="0 0 24 24" fill={color}>
+      <Path d="M10.9 3.3a1.7 1.7 0 0 1 2.2 0l7 6.1c.4.3.6.8.6 1.3v8.1a1.9 1.9 0 0 1-1.9 1.9H15a.9.9 0 0 1-.9-.9v-4.3a.9.9 0 0 0-.9-.9h-2.4a.9.9 0 0 0-.9.9v4.3a.9.9 0 0 1-.9.9H5.2a1.9 1.9 0 0 1-1.9-1.9v-8.1c0-.5.2-1 .6-1.3z" />
+    </Svg>
+  );
+}
+
+const ICONS = {
+  PROFILE: StatsIcon, TRAIN: TrainIcon, LOG: LessonsIcon,
+  // Coach tabs
+  STUDENTS: StudentsIcon, DASHBOARD: HomeIcon, CLASS: LessonsIcon,
+};
+const LABELS = {
+  PROFILE: 'Stats', TRAIN: 'Train', LOG: 'Lessons',
+  STUDENTS: 'Students', DASHBOARD: 'Home', CLASS: 'Lessons',
+};
 
 export default function DomeTabBar({ state, navigation }) {
   const insets = useSafeAreaInsets();
@@ -79,7 +113,7 @@ export default function DomeTabBar({ state, navigation }) {
                 }
               }}
             >
-              <Icon color={on ? '#000000' : Dome.link} />
+              <Icon color={on ? '#000000' : Dome.link} on={on} />
             </TouchableOpacity>
           );
         })}

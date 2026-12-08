@@ -10,9 +10,9 @@ import {
   Pressable,
   Alert,
   AppState,
+  useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView, SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AudioModule,
   RecordingPresets,
@@ -21,7 +21,7 @@ import {
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Fonts, Spacing } from '../../theme';
+import { Fonts } from '../../theme';
 import { useCoachData } from '../../context/CoachDataContext';
 import { isAwaitingVerification, guardStudent } from '../../utils/studentLock';
 import { useDjiSync } from '../../context/DjiSyncContext';
@@ -31,10 +31,14 @@ import QuestionSheet from '../../components/coach/QuestionSheet';
 import MicCueSheet from '../../components/MicCueSheet';
 import { Pulse, Bone, FadeIn } from '../../components/GroupSwitchSkeleton';
 import {
-  L, lessonStyles, dayLabel, sincePhrase, askedLabel, Avatar, PairAvatars, TopBar, Hero, HeroStrong, HeroAlert,
-  SectionHead, Card, TierChip, CheckRow, QuestionRow, CardLabel, TimelineRow, PickRow, Percent, Tabs, StartFoot, RunningFoot,
-  Popup, PopupStrong, PopupButton, VerdictPills, Empty,
+  dayLabel, sincePhrase, askedLabel, Popup, PopupStrong, PopupButton,
 } from '../../components/coach/LessonUI';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Path, Rect as SvgRect, Circle as SvgCircle, Defs, LinearGradient as SvgLinearGradient, RadialGradient as SvgRadialGradient, Stop } from 'react-native-svg';
+import { Dome, DomeType, DomeText } from '../../theme/dome';
+import { DomeBackground, DomeCard, Glass, BackPill, GoldButton, GhostButton, SectionHead, useDomeTop } from '../../components/dome';
+import { ArrowUpRight, ChevronLeft, PlayIcon } from '../../components/dome/icons';
 import {
   getActiveCoachClass,
   setActiveCoachClass,
@@ -288,6 +292,8 @@ const CONSENT_BLOCKED = ['pending', 'withdrawn'];
 export default function StartClassScreen({ navigation }) {
   const { students, getOrFetch } = useCoachData();
   const insets = useSafeAreaInsets();
+  const domeTop = useDomeTop();
+  const { width: winWidth } = useWindowDimensions();
   // Lets us refresh the DJI awaiting-audio count the moment a local class ends,
   // so the sync pill / setup banner appears immediately instead of only on the
   // next app foreground.
@@ -2431,156 +2437,167 @@ export default function StartClassScreen({ navigation }) {
             with a notch / dynamic island and the title bleeds into the
             status bar. */}
         <SafeAreaProvider>
-          <SafeAreaView style={lessonStyles.page} edges={['top']}>
-            <TopBar title="Lesson ended" sub={who ? `${who} · ${totalMin} min` : `${totalMin} min`} />
-
+          <View style={ds.page}>
+            <DomeBackground />
             <ScrollView
               style={{ flex: 1 }}
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={[lessonStyles.scroll, { paddingBottom: 110 + insets.bottom }]}
+              contentContainerStyle={{ flexGrow: 1, paddingTop: domeTop, paddingBottom: Math.max(50, insets.bottom + 16) }}
             >
-              <Hero
-                big={totalMin}
-                unit="min"
-                title={who || 'Lesson'}
-                label="Wrap up"
-                figures={figures.length > 0 ? figures : null}
-              >
-                {carryoverFocuses.length > 0
-                  ? <>Everything you leave unmarked is <HeroStrong>retired when you tap Done</HeroStrong>. Mark a focus <HeroStrong>Not yet</HeroStrong> to keep it on the plan.</>
-                  : <>Nothing to validate from a previous lesson. Tap Done to send the recording off.</>}
-              </Hero>
+              <View style={ds.endHead}>
+                <Text style={ds.endHeadT} numberOfLines={1}>{who ? `Lesson ended · ${who}` : 'Lesson ended'}</Text>
+              </View>
+
+              <View style={ds.endHero}>
+                <View>
+                  <Text style={ds.endBig}>{totalMin}</Text>
+                  <Text style={ds.endBigU}>{totalMin === 1 ? 'minute' : 'minutes'}</Text>
+                </View>
+                {figures.length > 0 && (
+                  <View style={ds.endFigs}>
+                    {figures.map((f, i) => (
+                      <React.Fragment key={f.label}>
+                        {i > 0 && <View style={ds.endFigLine} />}
+                        <View style={ds.endFig}>
+                          <Text style={ds.endFigN}>{f.value}</Text>
+                          <Text style={ds.endFigL} numberOfLines={1}>{f.label}</Text>
+                        </View>
+                      </React.Fragment>
+                    ))}
+                  </View>
+                )}
+              </View>
 
               {/* Readiness verdicts — carryover focuses to validate. Solo and
                   couple alike: good → archive, not yet → held (15-min target). */}
               {carryoverFocuses.length > 0 && (
                 <>
-                  <SectionHead title="How did it go?" right={plural(carryoverFocuses.length, 'focus point')} />
-                  <Card>
+                  <SectionHead title="How did it go?" count={plural(carryoverFocuses.length, 'focus point')} />
+                  <DomeCard tone="cool" style={ds.card} contentStyle={ds.listIn}>
                     {carryoverFocuses.map((f, i) => {
                       const verdict = readinessVerdicts[f.focusPointId];
+                      const sub = [TIER_LABEL[f.tier], verdict === 'not_yet' ? 'Stays on the plan' : 'Retired on Done'].filter(Boolean).join(' · ');
                       return (
-                        <View key={f.focusPointId} style={[ls.vRow, i > 0 && ls.rowLine]}>
-                          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                            <Text style={ls.vName} numberOfLines={2}>{f.name}</Text>
-                            {!!f.tier && <View style={{ flexDirection: 'row' }}><TierChip tier={f.tier} /></View>}
-                          </View>
-                          <VerdictPills
-                            value={verdict}
-                            onGood={() =>
-                              setReadinessVerdicts((prev) => ({
-                                ...prev,
-                                [f.focusPointId]: prev[f.focusPointId] === 'good' ? null : 'good',
-                              }))
-                            }
-                            onNotYet={() => {
-                              // Already "not yet"? toggle off without prompt.
-                              if (verdict === 'not_yet') {
-                                setReadinessVerdicts((prev) => ({ ...prev, [f.focusPointId]: null }));
-                                return;
+                        <React.Fragment key={f.focusPointId}>
+                          {i > 0 && <DSep left={23} />}
+                          <View style={ds.vRow}>
+                            <View style={ds.flex}>
+                              <Text style={ds.rowName} numberOfLines={2}>{f.name}</Text>
+                              <Text style={ds.vSub} numberOfLines={1}>{sub}</Text>
+                            </View>
+                            <DVerdict
+                              value={verdict}
+                              onGood={() =>
+                                setReadinessVerdicts((prev) => ({
+                                  ...prev,
+                                  [f.focusPointId]: prev[f.focusPointId] === 'good' ? null : 'good',
+                                }))
                               }
-                              // First-time Not yet → confirm so the coach
-                              // realises the focus rolls over into the next
-                              // class instead of being archived.
-                              setConfirmingNotYet({ focusPointId: f.focusPointId, name: f.name });
-                            }}
-                          />
-                        </View>
+                              onNotYet={() => {
+                                // Already "not yet"? toggle off without prompt.
+                                if (verdict === 'not_yet') {
+                                  setReadinessVerdicts((prev) => ({ ...prev, [f.focusPointId]: null }));
+                                  return;
+                                }
+                                // First-time Not yet → confirm so the coach
+                                // realises the focus rolls over into the next
+                                // class instead of being archived.
+                                setConfirmingNotYet({ focusPointId: f.focusPointId, name: f.name });
+                              }}
+                            />
+                          </View>
+                        </React.Fragment>
                       );
                     })}
-                  </Card>
+                  </DomeCard>
                 </>
               )}
 
               {list.length > 0 && (
                 <>
-                  <SectionHead title="Validate what you covered" right={`${validatedCount} of ${list.length}`} />
-                  <Card>
-                    {list.map((fp, i) => (
-                      <CheckRow
-                        key={fp.id}
-                        first={i === 0}
-                        name={fp.name}
-                        meta={fp.weekCount > 0 ? `${plural(fp.weekCount, 'session')} this week` : 'no practice this week'}
-                        done={validatedFpIds.includes(fp.id)}
-                        onPress={() => toggleValidateFp(fp.id)}
-                      />
-                    ))}
-                  </Card>
+                  <SectionHead title="Validate what you covered" count={`${validatedCount} of ${list.length}`} />
+                  <DomeCard tone="cool" style={ds.card} contentStyle={ds.listIn}>
+                    {list.map((fp, i) => {
+                      const on = validatedFpIds.includes(fp.id);
+                      return (
+                        <React.Fragment key={fp.id}>
+                          {i > 0 && <DSep left={23} />}
+                          <Pressable style={ds.vRow} onPress={() => toggleValidateFp(fp.id)}
+                            accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
+                            <View style={ds.flex}>
+                              <Text style={ds.rowName} numberOfLines={2}>{fp.name}</Text>
+                              <Text style={ds.vSub}>{fp.weekCount > 0 ? `${plural(fp.weekCount, 'session')} this week` : 'no practice this week'}</Text>
+                            </View>
+                            <DTick on={on} />
+                          </Pressable>
+                        </React.Fragment>
+                      );
+                    })}
+                  </DomeCard>
                 </>
               )}
 
               {questionsToAddress.length > 0 && (
                 <>
-                  <SectionHead title="Questions" right={`${coveredCount} of ${questionsToAddress.length} answered`} />
-                  <Card>
+                  <SectionHead title="Questions" count={`${coveredCount} of ${questionsToAddress.length} answered`} />
+                  <DomeCard tone="cool" style={ds.card} contentStyle={ds.listIn}>
                     {questionsToAddress.map((q, i) => (
-                      <QuestionRow
-                        key={q.id}
-                        first={i === 0}
-                        text={q.message}
-                        meta={q.status === 'dismissed' ? 'Kept for this lesson' : askedLabel(q.created_at)}
-                        answered={questionVerdicts[q.id] === 'covered'}
-                        onPress={() => setViewingQuestion(q)}
-                        onAnswer={() => toggleAnswered(q.id)}
-                      />
+                      <React.Fragment key={q.id}>
+                        {i > 0 && <DSep left={23} />}
+                        <DQuestionRow
+                          text={q.message}
+                          meta={q.status === 'dismissed' ? 'Kept for this lesson' : askedLabel(q.created_at)}
+                          answered={questionVerdicts[q.id] === 'covered'}
+                          onPress={() => setViewingQuestion(q)}
+                          onAnswer={() => toggleAnswered(q.id)}
+                        />
+                      </React.Fragment>
                     ))}
-                  </Card>
+                  </DomeCard>
                 </>
               )}
 
-              {(audioUris.length > 0 || chargeReminderInDebrief) && (
-                <Card style={{ marginTop: 18 }}>
-                  {audioUris.length > 0 && (
-                    <View style={ls.noteRow}>
-                      <Ionicons name="mic" size={15} color={L.GOLD_INK} />
-                      <Text style={ls.noteText}>
-                        {audioUris.length === 1
-                          ? 'Recording ready. It’s transcribed when you tap Done.'
-                          : `${audioUris.length} parts recorded. They’re transcribed when you tap Done.`}
-                      </Text>
-                    </View>
-                  )}
-                  {chargeReminderInDebrief && (
-                    <View style={[ls.noteRow, audioUris.length > 0 && ls.rowLine]}>
-                      <Ionicons name="battery-charging" size={15} color={L.GOLD_INK} />
-                      <Text style={ls.noteText}>Charge your mic before the next lesson.</Text>
-                    </View>
-                  )}
-                </Card>
+              {audioUris.length > 0 && (
+                <Text style={ds.note}>
+                  {audioUris.length === 1
+                    ? 'Recording ready. It is transcribed when you tap Done.'
+                    : `${audioUris.length} parts recorded. They are transcribed when you tap Done.`}
+                </Text>
               )}
+              {chargeReminderInDebrief && (
+                <Text style={[ds.note, audioUris.length > 0 && { marginTop: 6 }]}>Charge your mic before the next lesson.</Text>
+              )}
+              <Text style={[ds.note, { marginTop: 6 }]}>
+                {carryoverFocuses.length > 0
+                  ? 'Everything you leave unmarked is retired when you tap Done. Mark a focus Not yet to keep it on the plan.'
+                  : 'Nothing to validate from a previous lesson. Tap Done to send the recording off.'}
+              </Text>
 
               {/* Shown only to a phone that cannot be reached. The phone asks
                   once; after a refusal the only way back is Settings, so the
                   button says so instead of pretending to ask again. */}
               {pushJustOn ? (
-                <Card style={{ marginTop: 18 }}>
-                  <View style={ls.noteRow}>
-                    <Ionicons name="checkmark-circle" size={16} color={L.GREEN} />
-                    <Text style={ls.noteText}>You’ll be told when this lesson’s focus points are ready.</Text>
-                  </View>
-                </Card>
+                <Text style={[ds.note, ds.noteOk]}>You’ll be told when this lesson’s focus points are ready.</Text>
               ) : (push.state === 'ask' || push.state === 'settings') && (
-                <Card style={{ marginTop: 18 }}>
-                  <View style={ls.notifyBox}>
-                    <View style={ls.notifyHead}>
-                      <Ionicons name="notifications-off-outline" size={16} color={L.GOLD_INK} />
-                      <Text style={ls.noteText}>
-                        {push.state === 'settings'
-                          ? 'Notifications are off for InBetween. Your phone only asks once, so they come back on in Settings.'
-                          : 'Notifications are off: you won’t hear when this lesson’s focus points are ready, or if its audio is still missing tonight.'}
-                      </Text>
-                    </View>
-                    <PopupButton
-                      label={push.state === 'settings' ? 'Turn on in Settings' : 'Notify me when focus points are ready'}
-                      onPress={() => { pushAskedRef.current = true; push.enable(); }}
-                    />
-                  </View>
-                </Card>
+                <View style={{ marginTop: 18, marginHorizontal: 16, gap: 12 }}>
+                  <Text style={[ds.note, { marginTop: 0, marginHorizontal: 6 }]}>
+                    {push.state === 'settings'
+                      ? 'Notifications are off for InBetween. Your phone only asks once, so they come back on in Settings.'
+                      : 'Notifications are off: you won’t hear when this lesson’s focus points are ready, or if its audio is still missing tonight.'}
+                  </Text>
+                  <GhostButton
+                    full
+                    label={push.state === 'settings' ? 'Turn on in Settings' : 'Notify me when focus points are ready'}
+                    onPress={() => { pushAskedRef.current = true; push.enable(); }}
+                  />
+                </View>
               )}
-            </ScrollView>
 
-            <StartFoot label="Done" icon={null} bottom={insets.bottom} onPress={finishDebrief} />
+              <View style={{ flex: 1, minHeight: 24 }} />
+              <View style={ds.doneWrap}>
+                <DStartButton label="Done" icon={false} onPress={finishDebrief} />
+              </View>
+            </ScrollView>
 
             {/* "Not yet" confirmation — clicking Not yet on a focus carries
                 it over into the next class instead of archiving it. */}
@@ -2629,7 +2646,7 @@ export default function StartClassScreen({ navigation }) {
                 onAnswered={() => viewingQuestion && toggleAnswered(viewingQuestion.id)}
                 onClose={() => setViewingQuestion(null)}
               />
-          </SafeAreaView>
+          </View>
         </SafeAreaProvider>
       </Modal>
     );
@@ -2648,99 +2665,82 @@ export default function StartClassScreen({ navigation }) {
         animationType="slide"
         onRequestClose={closeAudioModal}
       >
-        <Pressable style={au.overlay} onPress={closeAudioModal}>
-          <Pressable style={[au.sheet, { paddingBottom: 18 + insets.bottom }]} onPress={(e) => e.stopPropagation()}>
-            <View style={au.handle} />
-            <Text style={au.eyebrow}>Before you start</Text>
-            <Text style={au.title}>Choose your mic</Text>
-            <Text style={au.sub}>
+        <Pressable style={ds.overlay} onPress={closeAudioModal}>
+          <Pressable style={[ds.sheet, { paddingBottom: Math.max(41, insets.bottom + 7) }]} onPress={(e) => e.stopPropagation()}>
+            <DSheetSurface />
+            <View style={ds.handle} />
+            <Text style={ds.sheetTitle}>Choose your mic</Text>
+            <Text style={ds.sheetSub}>
               {micPermGranted === false
                 ? 'Microphone access is off. Turn it on in Settings to record lessons.'
-                : 'Pick what records this lesson, then say a few words to check the level.'}
+                : 'Say a few words to check the level.'}
             </Text>
 
             {micPermGranted !== false && externals.length === 0 && (
-              <View style={au.searching}>
-                <View style={au.coreWrap}>
+              <View style={ds.inRow}>
+                <View style={ds.ringWrap}>
                   {[searchRing1, searchRing2].map((ring, i) => (
                     <Animated.View
                       key={i}
                       style={[
-                        au.ring,
+                        ds.ring,
                         {
-                          transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [1, 2.4] }) }],
+                          transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [1, 1.8] }) }],
                           opacity: ring.interpolate({ inputRange: [0, 0.05, 1], outputRange: [0, 0.55, 0] }),
                         },
                       ]}
                     />
                   ))}
-                  <View style={au.core}>
-                    <Ionicons name="bluetooth" size={18} color={L.GOLD} />
-                  </View>
+                  <View style={ds.inIcon}><MicGlyph kind="bluetooth" /></View>
                 </View>
-                <Text style={au.searchTitle}>Connect a Bluetooth mic</Text>
-                <Text style={au.searchSub}>Looking for nearby devices…</Text>
+                <View style={ds.flex}>
+                  <Text style={ds.inName}>Connect a Bluetooth mic</Text>
+                  <Text style={ds.inMeta}>Looking for nearby devices…</Text>
+                </View>
               </View>
             )}
 
-            {micPermGranted !== false && externals.length > 0 && (
-              <Card style={{ marginTop: 16 }}>
-                {externals.map((input, i) => {
-                  const selected = input.uid === selectedInputUid;
-                  return (
-                    <View key={input.uid} style={i > 0 && ls.rowLine}>
-                      <TouchableOpacity style={au.inputRow} activeOpacity={0.8} onPress={() => pickInput(input.uid)}
-                        accessibilityRole="radio" accessibilityState={{ checked: selected }}>
-                        <View style={[au.inputIcon, selected && au.inputIconOn]}>
-                          <Ionicons
-                            name={input.isBluetooth ? 'bluetooth' : input.type === 'wired' ? 'headset' : 'mic'}
-                            size={16}
-                            color={selected ? L.GOLD : L.INK_62}
+            {micPermGranted !== false && externals.map((input) => {
+              const selected = input.uid === selectedInputUid;
+              const kind = input.type === 'bluetooth' ? 'Bluetooth' : input.type === 'wired' ? 'Wired' : input.type;
+              const meta = selected ? `${kind} · ${sustainedSoundsGood ? 'sounds good' : 'listening…'}` : kind;
+              return (
+                <TouchableOpacity
+                  key={input.uid}
+                  style={[ds.inRow, selected && ds.inRowOn]}
+                  activeOpacity={0.8}
+                  onPress={() => pickInput(input.uid)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                >
+                  <View style={ds.inIcon}><MicGlyph /></View>
+                  <View style={ds.flex}>
+                    <Text style={ds.inName} numberOfLines={1}>{input.name}</Text>
+                    <Text style={[ds.inMeta, selected && { color: Dome.link }]} numberOfLines={1}>{meta}</Text>
+                  </View>
+                  {selected && (
+                    <View style={ds.levels}>
+                      {waveBars.slice(-6).map((anim, k) => (
+                        <Animated.View key={k} style={[ds.level, { transform: [{ translateY: 11 }, { scaleY: anim }, { translateY: -11 }] }]}>
+                          <LinearGradient
+                            colors={sustainedSoundsGood ? [Dome.goldSoft, 'rgba(240,194,74,0.25)'] : ['rgba(255,255,255,0.7)', 'rgba(255,255,255,0.15)']}
+                            style={StyleSheet.absoluteFill}
                           />
-                        </View>
-                        <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text style={au.inputName} numberOfLines={1}>{input.name}</Text>
-                          <Text style={au.inputMeta}>
-                            {input.type === 'bluetooth' ? 'Bluetooth' : input.type === 'wired' ? 'Wired' : input.type}
-                          </Text>
-                        </View>
-                        <View style={[au.radio, selected && au.radioOn]}>
-                          {selected && <View style={au.radioDot} />}
-                        </View>
-                      </TouchableOpacity>
-                      {selected && (
-                        <View style={au.wave}>
-                          <View style={au.waveBars}>
-                            {waveBars.map((anim, k) => (
-                              <Animated.View
-                                key={k}
-                                style={[
-                                  au.waveBar,
-                                  { backgroundColor: sustainedSoundsGood ? L.GREEN : L.GOLD, transform: [{ scaleY: anim }] },
-                                ]}
-                              />
-                            ))}
-                          </View>
-                          <Text style={[au.waveLabel, sustainedSoundsGood && { color: '#3F6B3E' }]}>
-                            {sustainedSoundsGood ? 'Sounds good' : 'Listening…'}
-                          </Text>
-                        </View>
-                      )}
+                        </Animated.View>
+                      ))}
                     </View>
-                  );
-                })}
-              </Card>
-            )}
+                  )}
+                </TouchableOpacity>
+              );
+            })}
 
-            <TouchableOpacity
-              style={[au.go, !!waiting && { opacity: 0.45 }]}
-              activeOpacity={0.88}
+            <View style={{ height: 6 }} />
+            <DStartButton
+              label={waiting || 'Start lesson'}
+              icon={!waiting}
+              dim={!!waiting}
               onPress={() => handleStartTap(phoneMic)}
-              accessibilityRole="button"
-            >
-              {!waiting && <Ionicons name="play" size={17} color={L.INK} />}
-              <Text style={au.goT}>{waiting || 'Start lesson'}</Text>
-            </TouchableOpacity>
+            />
           </Pressable>
           {renderNoMicPrompt()}
           {renderRecordingConsentPrompt()}
@@ -2933,22 +2933,27 @@ export default function StartClassScreen({ navigation }) {
   function renderFoot() {
     if (classStartedAt) {
       return (
-        <RunningFoot
-          time={formatChrono(chronoMs)}
-          source={isLocalMode ? 'Recording on your mic' : `Recording · ${audioRoute?.name || 'iPhone mic'}`}
-          bottom={insets.bottom}
-          onEnd={() => {
-            if (pendingChecks().total > 0) {
-              setHighlightChecks(true);
-              setEndConfirmOpen(true);
-              return;
-            }
-            endLesson(false);
-          }}
-        />
+        <DFoot>
+          <DRunningBar
+            time={formatChrono(chronoMs)}
+            source={isLocalMode ? 'Recording on your mic' : `Recording · ${audioRoute?.name || 'iPhone mic'}`}
+            onEnd={() => {
+              if (pendingChecks().total > 0) {
+                setHighlightChecks(true);
+                setEndConfirmOpen(true);
+                return;
+              }
+              endLesson(false);
+            }}
+          />
+        </DFoot>
       );
     }
-    return <StartFoot bottom={insets.bottom} onPress={openAudioModal} />;
+    return (
+      <DFoot>
+        <DStartButton label="Start lesson" onPress={openAudioModal} />
+      </DFoot>
+    );
   }
 
   // "You haven't ticked everything" — asked once, on End. The card it talks
@@ -3010,21 +3015,19 @@ export default function StartClassScreen({ navigation }) {
   function renderBriefingBones() {
     return (
       <Pulse>
-        <View style={ls.boneHero}>
-          <Bone w={120} h={40} r={8} style={ls.boneDark} />
-          <Bone w="100%" h={8} r={4} style={ls.boneDark} />
-          <Bone w="86%" h={12} style={ls.boneDark} />
-          <Bone w="64%" h={12} style={ls.boneDark} />
+        <View style={ds.boneHero}>
+          <Bone w={120} h={52} r={8} style={ds.bone} />
+          <Bone w={170} h={12} style={ds.bone} />
         </View>
-        <Bone w={150} h={10} style={{ marginTop: 26, marginBottom: 12 }} />
-        <View style={ls.boneCard}>
+        <Bone w={150} h={12} style={[ds.bone, { marginTop: 26, marginBottom: 12, marginLeft: 22 }]} />
+        <View style={ds.boneCard}>
           {[0, 1, 2].map((i) => (
-            <View key={i} style={ls.boneRow}>
-              <Bone w={23} h={23} r={12} />
-              <View style={{ flex: 1, gap: 6 }}>
-                <Bone w="70%" h={12} />
-                <Bone w="40%" h={9} />
+            <View key={i} style={ds.boneRow}>
+              <View style={{ flex: 1, gap: 8 }}>
+                <Bone w="70%" h={12} style={ds.bone} />
+                <Bone w="100%" h={4} style={ds.bone} />
               </View>
+              <Bone w={24} h={24} r={12} style={ds.bone} />
             </View>
           ))}
         </View>
@@ -3046,9 +3049,9 @@ export default function StartClassScreen({ navigation }) {
     const rest = list.slice(5);
     const rows = shown.map((r) => ({
       key: r.id,
-      label: dayLabel(r.date),
+      label: `${dayLabel(r.date)} · ${kind} session`,
       title: r.focusName || 'Free practice',
-      detail: `${r.minutes ? `${r.minutes} min · ` : ''}${kind} session`,
+      right: r.minutes ? `${r.minutes} min` : null,
     }));
     if (rest.length > 0) {
       const restMin = rest.reduce((a, r) => a + (r.minutes || 0), 0);
@@ -3056,81 +3059,126 @@ export default function StartClassScreen({ navigation }) {
         key: 'earlier',
         label: 'Earlier',
         title: `${plural(rest.length, 'more session')}`,
-        detail: restMin ? `${restMin} min` : null,
+        right: restMin ? `${restMin} min` : null,
       });
     }
     if (rows.length === 0 && !lesson) {
-      return <Empty>Nothing logged yet.</Empty>;
+      return <Text style={ds.tlEmpty}>Nothing logged yet.</Text>;
     }
     return (
       <View>
-        {rows.map((r, i) => (
-          <TimelineRow key={r.key} first={i === 0} last={!lesson && i === rows.length - 1}
-            label={r.label} title={r.title} detail={r.detail} />
-        ))}
+        {rows.length > 0 && <DTimeline rows={rows} />}
         {!!lesson && (
-          <TimelineRow first={rows.length === 0} lesson {...lesson} />
+          <DomeCard
+            tone="cool"
+            style={ds.card}
+            contentStyle={ds.lastIn}
+            onPress={lesson.onPress || undefined}
+            accessibilityLabel={`${lesson.label}. ${lesson.title}`}
+          >
+            <View style={ds.flex}>
+              <Text style={ds.lastLabel} numberOfLines={1}>{lesson.label}</Text>
+              <Text style={ds.lastTitle} numberOfLines={2}>{lesson.title}</Text>
+              {!!lesson.detail && <Text style={ds.lastDetail}>{lesson.detail}</Text>}
+            </View>
+            {!!lesson.onPress && <DArrowDot />}
+          </DomeCard>
         )}
       </View>
     );
   }
 
-  // ── Lesson recorded ────────────────────────────────────────────────────
+  // ── Lesson recorded (DX-Coach-Sync) ───────────────────────────────────
   if (classRecorded) {
+    const who = view === 'private-briefing' ? selectedStudent?.name
+      : view === 'couple-briefing' ? selectedCouple?.name
+      : 'Group lesson';
+    const mins = Math.max(1, Math.round(debriefDurationMs / 60000));
     return (
-      <SafeAreaView style={[lessonStyles.page, ls.center]} edges={['top']}>
-        <View style={ls.doneIcon}>
-          <Ionicons name="checkmark" size={30} color={L.GOLD} />
+      <View style={ds.page}>
+        <DomeBackground />
+        <View style={{ paddingTop: domeTop + 44 }}>
+          <Text style={ds.syncWho} numberOfLines={1}>{[who, `${mins} min`, 'today'].filter(Boolean).join(' · ')}</Text>
+          <Text style={ds.syncTitle}>Lesson recorded</Text>
+          <DomeCard tone="cool" style={[ds.card, { marginTop: 24 }]} contentStyle={ds.listIn}>
+            <View style={ds.stepRow}>
+              <DTick on />
+              <View style={ds.flex}>
+                <Text style={ds.stepName}>{isLocalMode ? 'Lesson saved' : 'Recording received'}</Text>
+                <Text style={ds.stepSub}>{mins} min</Text>
+              </View>
+            </View>
+            <DSep left={59} />
+            <View style={ds.stepRow}>
+              {isLocalMode ? <DTick /> : <View style={ds.spin} />}
+              <View style={ds.flex}>
+                <Text style={isLocalMode ? ds.stepNameOff : ds.stepName}>{isLocalMode ? 'Sync your mic' : 'Writing it down'}</Text>
+                {!isLocalMode && <Text style={ds.stepSub}>The transcript is processing</Text>}
+              </View>
+            </View>
+            <DSep left={59} />
+            <View style={ds.stepRow}>
+              <DTick />
+              <Text style={[ds.stepNameOff, ds.flex]}>Focus points ready to validate</Text>
+            </View>
+          </DomeCard>
+          <Text style={[ds.note, { marginTop: 14 }]}>
+            {isLocalMode
+              ? 'Sync your mic when you can: the audio is matched to this lesson and its focus points follow.'
+              : 'The transcript is processing. You’ll get a notification when the focus points are ready to review.'}
+          </Text>
         </View>
-        <Text style={ls.doneTitle}>Lesson recorded</Text>
-        <Text style={ls.doneBody}>
-          {isLocalMode
-            ? 'Sync your mic when you can: the audio is matched to this lesson and its focus points follow.'
-            : 'The transcript is processing. You’ll get a notification when the focus points are ready to review.'}
-        </Text>
-      </SafeAreaView>
+      </View>
     );
   }
 
-  // ── Who is this lesson with? ───────────────────────────────────────────
+  // ── Who is this lesson with? (DC-Start-Pick, DX-Coach-PickCouple) ──────
   if (view === 'select') {
     const totalStudents = students.length;
     return (
-      <SafeAreaView style={lessonStyles.page} edges={['top']}>
-        <TopBar icon="close" backLabel="Close" onBack={() => navigation.goBack()}
-          title="Start a lesson" sub="Pick who you’re teaching" />
+      <View style={ds.page}>
+        <DomeBackground />
         <ScrollView
-          contentContainerStyle={[lessonStyles.scroll, { paddingBottom: 32 + insets.bottom }]}
+          contentContainerStyle={{ paddingTop: domeTop, paddingBottom: 60 + insets.bottom }}
           showsVerticalScrollIndicator={false}
         >
-          <Tabs
-            items={[['solo', 'Solo'], ['couple', 'Couple']]}
-            value={pickMode}
-            onChange={setPickMode}
-            right={pickMode === 'solo' && roster.length > 1 ? 'By readiness' : null}
-          />
+          <View style={ds.bar}>
+            <BackPill label="Back" onPress={() => navigation.goBack()} />
+          </View>
+          <View style={ds.titleWrap}>
+            <Text style={DomeText.h1}>Who are you teaching?</Text>
+          </View>
+          <View style={ds.segRow}>
+            <DSeg items={[['solo', 'Solo'], ['couple', 'Couple']]} value={pickMode} onChange={setPickMode} />
+            {pickMode === 'solo' && roster.length > 1 && <Text style={ds.segRight}>By readiness</Text>}
+          </View>
 
-          <SectionHead title={pickMode === 'solo' ? 'Private lesson with' : 'Couple lesson with'} />
+          <SectionHead
+            title={pickMode === 'solo' ? 'Private lesson' : 'Couple lesson'}
+            count={pickMode === 'solo' ? (roster.length || null) : (couples.length || null)}
+          />
           {pickMode === 'solo' ? (
             rosterLoading && roster.length === 0 ? (
               <Pulse>
-                <View style={ls.boneCard}>
+                <View style={ds.boneCard}>
                   {[0, 1, 2, 3].map((i) => (
-                    <View key={i} style={ls.boneRow}>
-                      <Bone w={40} h={40} r={20} />
+                    <View key={i} style={ds.boneRow}>
+                      <Bone w={40} h={40} r={20} style={ds.bone} />
                       <View style={{ flex: 1, gap: 6 }}>
-                        <Bone w="55%" h={12} />
-                        <Bone w="38%" h={9} />
+                        <Bone w="55%" h={12} style={ds.bone} />
+                        <Bone w="38%" h={9} style={ds.bone} />
                       </View>
-                      <Bone w={34} h={16} />
+                      <Bone w={34} h={16} style={ds.bone} />
                     </View>
                   ))}
                 </View>
               </Pulse>
             ) : roster.length === 0 ? (
-              <Card><Empty>No students yet. Share your invite code from Links to connect them.</Empty></Card>
+              <DomeCard tone="cool" style={ds.card} contentStyle={ds.listIn}>
+                <DEmpty>No students yet. Share your invite code from Links to connect them.</DEmpty>
+              </DomeCard>
             ) : (
-              <Card>
+              <DomeCard tone="cool" style={ds.card} contentStyle={ds.listIn}>
                 {roster.map((st, i) => {
                   const reviewing = !!st.age_review_pending;
                   const waitLabel = reviewing ? 'Tap to review their age'
@@ -3141,74 +3189,123 @@ export default function StartClassScreen({ navigation }) {
                     ? `Last private · ${dayLabel(lp)}${st.lastPrivateDurationMin ? ` · ${st.lastPrivateDurationMin} min` : ''}`
                     : 'No private together yet');
                   return (
-                    <PickRow
-                      key={st.id}
-                      first={i === 0}
-                      dim={!!waitLabel && !reviewing}
-                      avatar={(
-                        <View>
-                          <Avatar name={st.name} photoUrl={st.photoUrl} size={40} />
-                          {st.status === 'silent' && <View style={ls.silentDot} />}
-                        </View>
-                      )}
-                      name={st.name}
-                      meta={meta}
-                      metaTone={reviewing ? 'gold' : null}
-                      right={<Percent value={st.readiness} />}
-                      onPress={() => pickStudent(students.find((x) => x.id === st.id) || st)}
-                    />
+                    <React.Fragment key={st.id}>
+                      {i > 0 && <DSep />}
+                      <DPickRow
+                        dim={!!waitLabel && !reviewing}
+                        avatar={(
+                          <View>
+                            <DAvatar name={st.name} photoUrl={st.photoUrl} />
+                            {st.status === 'silent' && <View style={ds.silentDot} />}
+                          </View>
+                        )}
+                        name={st.name}
+                        meta={meta}
+                        metaGold={reviewing}
+                        right={<DPercent value={st.readiness || null} />}
+                        onPress={() => pickStudent(students.find((x) => x.id === st.id) || st)}
+                      />
+                    </React.Fragment>
                   );
                 })}
-              </Card>
+              </DomeCard>
             )
           ) : couples.length === 0 ? (
-            <Card><Empty>No couples yet. Two of your students pair up from their profiles.</Empty></Card>
+            <DomeCard tone="cool" style={ds.card} contentStyle={ds.listIn}>
+              <DEmpty>No couples yet. Two of your students pair up from their profiles.</DEmpty>
+            </DomeCard>
           ) : (
-            <Card>
+            <DomeCard tone="cool" style={ds.card} contentStyle={ds.listIn}>
               {couples.map((c, i) => {
                 const dancers = [c.dancerA, c.dancerB];
                 const waitLabel = dancers.some((d) => d?.age_check === 'minor_pending') ? 'Awaiting verification'
                   : dancers.some((d) => CONSENT_BLOCKED.includes(d?.consent_status)) ? 'Awaiting parent approval' : null;
                 const meta = waitLabel || (c.lastPrivateClassDate
-                  ? `Last couple private · ${dayLabel(c.lastPrivateClassDate)}`
-                  : 'No couple private yet');
+                  ? `Last couple lesson · ${dayLabel(c.lastPrivateClassDate)}`
+                  : 'No couple lesson yet');
+                const pair = ((c.dancerA?.name || '?')[0] + (c.dancerB?.name || '?')[0]).toUpperCase();
                 return (
-                  <PickRow
-                    key={c.coupleId}
-                    first={i === 0}
-                    dim={!!waitLabel}
-                    avatar={<PairAvatars a={c.dancerA} b={c.dancerB} size={36} />}
-                    name={c.name}
-                    meta={meta}
-                    right={<Percent value={c.readiness} />}
-                    onPress={() => loadCoupleDetail(c)}
-                  />
+                  <React.Fragment key={c.coupleId}>
+                    {i > 0 && <DSep />}
+                    <DPickRow
+                      padV={13}
+                      dim={!!waitLabel}
+                      avatar={<DAvatar initials={pair} />}
+                      name={c.name}
+                      meta={meta}
+                      right={<DPercent value={c.readiness ?? null} />}
+                      onPress={() => loadCoupleDetail(c)}
+                    />
+                  </React.Fragment>
                 );
               })}
-            </Card>
+            </DomeCard>
           )}
 
           <SectionHead title="Or" />
-          <Card>
-            <PickRow
-              first
+          <DomeCard tone="cool" style={ds.card} contentStyle={ds.listIn}>
+            <DPickRow
+              padV={14}
               avatar={(
-                <View style={ls.groupIcon}>
-                  <Ionicons name="people" size={18} color={L.GOLD} />
+                <View style={[ds.av, { width: 40, height: 40, borderRadius: 20 }]}>
+                  <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+                    <SvgCircle cx="9" cy="8.5" r="3.2" />
+                    <Path d="M3 19c.6-3.1 3-4.9 6-4.9s5.4 1.8 6 4.9M16 5.6a3.1 3.1 0 0 1 0 5.8M18 14.6c1.6.8 2.7 2.3 3 4.4" />
+                  </Svg>
                 </View>
               )}
               name="Group lesson"
               meta={`${plural(totalStudents, 'student')} · everyone is included`}
               onPress={loadGroupData}
             />
-          </Card>
+          </DomeCard>
         </ScrollView>
         {renderStylePicker()}
-      </SafeAreaView>
+      </View>
     );
   }
 
-  // ── Private lesson ─────────────────────────────────────────────────────
+  // ── Private lesson (DC-Start-Recording; Start before, running bar during) ──
+  // The checks card, shared by the private and the couple briefing.
+  function renderChecks(checks, questions, highlight) {
+    return (
+      <DomeCard tone="cool" style={[ds.card, highlight && ds.highlight]} contentStyle={ds.checkIn}>
+        {checks.map((f, i) => {
+          const verdict = readinessVerdicts[f.focusPointId];
+          return (
+            <React.Fragment key={f.focusPointId}>
+              {i > 0 && <DSep left={20} right={20} />}
+              <DFocusRow
+                name={f.name}
+                tier={f.tier}
+                done={f.done || 0}
+                target={f.target || 0}
+                checked={verdict === 'good'}
+                notYet={verdict === 'not_yet'}
+                disabled={!classStartedAt}
+                onPress={() => toggleCheck(f.focusPointId)}
+              />
+            </React.Fragment>
+          );
+        })}
+        {checks.length > 0 && questions.length > 0 && <Text style={ds.cardLabel}>Questions</Text>}
+        {questions.map((q, i) => (
+          <React.Fragment key={q.id}>
+            {i > 0 && <DSep left={23} />}
+            <DQuestionRow
+              text={q.message}
+              meta={q.status === 'dismissed' ? 'Kept for this lesson' : askedLabel(q.created_at)}
+              answered={questionVerdicts[q.id] === 'covered'}
+              onPress={() => setViewingQuestion(q)}
+              onAnswer={() => toggleAnswered(q.id)}
+              disabled={!classStartedAt}
+            />
+          </React.Fragment>
+        ))}
+      </DomeCard>
+    );
+  }
+
   if (view === 'private-briefing' && selectedStudent) {
     const st = selectedStudent;
     const readiness = studentReadiness;
@@ -3231,93 +3328,65 @@ export default function StartClassScreen({ navigation }) {
       checks.length > 0 && `${checks.length} focus`,
       openQuestions.length > 0 && plural(openQuestions.length, 'question'),
     ].filter(Boolean).join(' · ');
+    const style = briefingCategoryRef.current ? (briefingCategoryRef.current === 'latin' ? 'Latin' : 'Ballroom') : null;
 
     return (
-      <SafeAreaView style={lessonStyles.page} edges={['top']}>
-        <TopBar
-          onBack={backFromBriefing}
-          title={st.name}
-          sub={briefingCategoryRef.current ? (briefingCategoryRef.current === 'latin' ? 'Latin' : 'Ballroom') : null}
-          right={<Avatar name={st.name} photoUrl={st.photoUrl} size={36} />}
-        />
+      <View style={ds.page}>
+        <DomeBackground />
         <ScrollView
-          contentContainerStyle={[lessonStyles.scroll, { paddingBottom: 110 + insets.bottom }]}
+          contentContainerStyle={{ paddingTop: domeTop, paddingBottom: 124 + insets.bottom }}
           showsVerticalScrollIndicator={false}
         >
+          <DBriefBar
+            onBack={backFromBriefing}
+            title={st.name}
+            sub={style}
+            right={<DAvatar glass name={st.name} photoUrl={st.photoUrl} size={44} fontSize={14} />}
+          />
           {nothingYet ? renderBriefingBones() : (
             <FadeIn>
-              <Hero
-                big={readiness?.percent ?? null}
-                title={st.name}
-                label={waitLabel || (readiness ? 'Ready for this lesson' : 'No carryover from a private yet')}
-                gauge={readiness ? readiness.percent : null}
+              <DGauge
+                width={winWidth}
+                percent={readiness?.percent ?? null}
+                label={waitLabel || (readiness ? 'ready for this lesson' : 'no carryover from a private yet')}
+              />
+              <DStrip
                 figures={[
                   { value: sessions.length, label: sessions.length === 1 ? 'session' : 'sessions' },
-                  { value: minutes, unit: 'min', label: 'practised' },
+                  { value: minutes, label: 'min practised' },
                   { value: openQuestions.length, label: openQuestions.length === 1 ? 'question' : 'questions' },
                 ]}
-              >
+              />
+              <Text style={ds.story}>
                 {sessions.length > 0 ? (
                   <>
-                    Practised <HeroStrong>{minutes > 0 ? `${minutes} min in ` : ''}{plural(sessions.length, 'session')}</HeroStrong> {sinceText}
+                    Practised <DStrong>{minutes > 0 ? `${minutes} min in ` : ''}{plural(sessions.length, 'session')}</DStrong> {sinceText}
                     {checks.length > 0
-                      ? <> and touched <HeroStrong>{touched} of {checks.length}</HeroStrong> focus points.</>
+                      ? <> and touched <DStrong>{touched} of {checks.length}</DStrong> focus points.</>
                       : '.'}
                     {!!untouched && (untouched.tier === 'critical'
-                      ? <> <HeroAlert>“{untouched.name}”</HeroAlert>, flagged critical, has had no practice.</>
-                      : <> <HeroAlert>“{untouched.name}”</HeroAlert> hasn’t been practised yet.</>)}
+                      ? <> <DAlert>“{untouched.name}”</DAlert>, flagged critical, has had no practice.</>
+                      : <> <DAlert>“{untouched.name}”</DAlert> hasn’t been practised yet.</>)}
                   </>
                 ) : checks.length > 0 ? (
                   <>
-                    No solo practice {sinceText}: <HeroAlert>none of the {checks.length} focus points</HeroAlert> from the last private has been worked on.
+                    No solo practice {sinceText}: <DAlert>none of the {checks.length} focus points</DAlert> from the last private has been worked on.
                   </>
                 ) : (
                   <>No solo practice {sinceText}.</>
                 )}
-              </Hero>
+              </Text>
 
-              <SectionHead title="Check during this lesson" right={checkCount || null} />
+              <SectionHead title="Check during this lesson" count={checkCount || null} />
               {checks.length === 0 && openQuestions.length === 0 ? (
-                <Card>
-                  <Empty>Nothing carried over from {first}’s last private, and no questions waiting.</Empty>
-                </Card>
-              ) : (
-                <Card style={showHighlight && ls.cardHighlight}>
-                  {checks.map((f, i) => {
-                    const verdict = readinessVerdicts[f.focusPointId];
-                    return (
-                      <CheckRow
-                        key={f.focusPointId}
-                        first={i === 0}
-                        name={f.name}
-                        tier={f.tier}
-                        meta={f.done ? `${f.done} of ${f.target} sessions done` : 'no practice yet'}
-                        done={verdict === 'good'}
-                        verdict={verdict}
-                        disabled={!classStartedAt}
-                        onPress={() => toggleCheck(f.focusPointId)}
-                      />
-                    );
-                  })}
-                  {checks.length > 0 && openQuestions.length > 0 && <CardLabel>Questions</CardLabel>}
-                  {openQuestions.map((q, i) => (
-                    <QuestionRow
-                      key={q.id}
-                      first={i === 0}
-                      text={q.message}
-                      meta={q.status === 'dismissed' ? 'Kept for this lesson' : askedLabel(q.created_at)}
-                      answered={questionVerdicts[q.id] === 'covered'}
-                      onPress={() => setViewingQuestion(q)}
-                      onAnswer={() => toggleAnswered(q.id)}
-                      disabled={!classStartedAt}
-                    />
-                  ))}
-                </Card>
-              )}
+                <DomeCard tone="cool" style={ds.card} contentStyle={ds.listIn}>
+                  <DEmpty>Nothing carried over from {first}’s last private, and no questions waiting.</DEmpty>
+                </DomeCard>
+              ) : renderChecks(checks, openQuestions, showHighlight)}
 
               <SectionHead
-                title="Activity"
-                right={sessions.length > 0 ? `${plural(sessions.length, 'session')} · ${minutes} min ${sinceText}` : null}
+                title="Practice"
+                count={sessions.length > 0 ? `${plural(sessions.length, 'session')} · ${minutes} min` : null}
               />
               {renderPracticeTimeline(sessions, 'solo', lastClass ? {
                 label: `${dayLabel(lastClass.date)} · last private with you`,
@@ -3331,7 +3400,7 @@ export default function StartClassScreen({ navigation }) {
 
         {renderFoot()}
         {renderLessonModals()}
-      </SafeAreaView>
+      </View>
     );
   }
 
@@ -3351,78 +3420,65 @@ export default function StartClassScreen({ navigation }) {
     const untouched = checks.find((f) => f.tier === 'critical' && !f.done) || checks.find((f) => !f.done);
     const nothingYet = detailLoading && !readiness && coupleFps.length === 0;
     const showHighlight = highlightChecks && pendingChecks().total > 0;
+    const pair = ((c.dancerA?.name || '?')[0] + (c.dancerB?.name || '?')[0]).toUpperCase();
 
     return (
-      <SafeAreaView style={lessonStyles.page} edges={['top']}>
-        <TopBar
-          onBack={backFromBriefing}
-          title={c.name}
-          sub="Couple lesson"
-          right={<PairAvatars a={c.dancerA} b={c.dancerB} size={32} ring={L.PAGE} />}
-        />
+      <View style={ds.page}>
+        <DomeBackground />
         <ScrollView
-          contentContainerStyle={[lessonStyles.scroll, { paddingBottom: 110 + insets.bottom }]}
+          contentContainerStyle={{ paddingTop: domeTop, paddingBottom: 124 + insets.bottom }}
           showsVerticalScrollIndicator={false}
         >
+          <DBriefBar
+            onBack={backFromBriefing}
+            title={c.name}
+            sub="Couple lesson"
+            right={<DAvatar glass initials={pair} size={44} fontSize={14} />}
+          />
           {nothingYet ? renderBriefingBones() : (
             <FadeIn>
-              <Hero
-                big={readiness?.percent ?? null}
-                title={c.name}
-                label={readiness ? 'Ready for this lesson' : 'No couple private yet'}
-                gauge={readiness ? readiness.percent : null}
+              <DGauge
+                width={winWidth}
+                percent={readiness?.percent ?? null}
+                label={readiness ? 'ready for this lesson' : 'no couple private yet'}
+              />
+              <DStrip
                 figures={[
                   { value: sessions.length, label: sessions.length === 1 ? 'session' : 'sessions' },
-                  { value: minutes, unit: 'min', label: 'practised' },
+                  { value: minutes, label: 'min practised' },
                   { value: coupleFps.length, label: 'focus points' },
                 ]}
-              >
+              />
+              <Text style={ds.story}>
                 {sessions.length > 0 ? (
                   <>
-                    Practised together <HeroStrong>{minutes > 0 ? `${minutes} min in ` : ''}{plural(sessions.length, 'session')}</HeroStrong> {sinceText}
+                    Practised together <DStrong>{minutes > 0 ? `${minutes} min in ` : ''}{plural(sessions.length, 'session')}</DStrong> {sinceText}
                     {checks.length > 0
-                      ? <> and touched <HeroStrong>{touched} of {checks.length}</HeroStrong> focus points.</>
+                      ? <> and touched <DStrong>{touched} of {checks.length}</DStrong> focus points.</>
                       : '.'}
                     {!!untouched && (untouched.tier === 'critical'
-                      ? <> <HeroAlert>“{untouched.name}”</HeroAlert>, flagged critical, has had no practice.</>
-                      : <> <HeroAlert>“{untouched.name}”</HeroAlert> hasn’t been practised yet.</>)}
+                      ? <> <DAlert>“{untouched.name}”</DAlert>, flagged critical, has had no practice.</>
+                      : <> <DAlert>“{untouched.name}”</DAlert> hasn’t been practised yet.</>)}
                   </>
                 ) : checks.length > 0 ? (
                   <>
-                    No couple practice {sinceText}: <HeroAlert>none of the {checks.length} focus points</HeroAlert> from the last couple private has been worked on.
+                    No couple practice {sinceText}: <DAlert>none of the {checks.length} focus points</DAlert> from the last couple private has been worked on.
                   </>
                 ) : (
                   <>No couple practice {sinceText}.</>
                 )}
-              </Hero>
+              </Text>
 
-              <SectionHead title="Check during this lesson" right={checks.length > 0 ? `${checks.length} focus` : null} />
+              <SectionHead title="Check during this lesson" count={checks.length > 0 ? `${checks.length} focus` : null} />
               {checks.length === 0 ? (
-                <Card><Empty>Nothing carried over from a couple private yet.</Empty></Card>
-              ) : (
-                <Card style={showHighlight && ls.cardHighlight}>
-                  {checks.map((f, i) => {
-                    const verdict = readinessVerdicts[f.focusPointId];
-                    return (
-                      <CheckRow
-                        key={f.focusPointId}
-                        first={i === 0}
-                        name={f.name}
-                        tier={f.tier}
-                        meta={f.done ? `${f.done} of ${f.target} sessions done` : 'no practice yet'}
-                        done={verdict === 'good'}
-                        verdict={verdict}
-                        disabled={!classStartedAt}
-                        onPress={() => toggleCheck(f.focusPointId)}
-                      />
-                    );
-                  })}
-                </Card>
-              )}
+                <DomeCard tone="cool" style={ds.card} contentStyle={ds.listIn}>
+                  <DEmpty>Nothing carried over from a couple private yet.</DEmpty>
+                </DomeCard>
+              ) : renderChecks(checks, [], showHighlight)}
 
               <SectionHead
-                title="Activity"
-                right={sessions.length > 0 ? `${plural(sessions.length, 'session')} · ${minutes} min ${sinceText}` : null}
+                title="Practice"
+                count={sessions.length > 0 ? `${plural(sessions.length, 'session')} · ${minutes} min` : null}
               />
               {renderPracticeTimeline(sessions, 'couple', since ? {
                 label: `${dayLabel(since)} · last couple private`,
@@ -3435,11 +3491,11 @@ export default function StartClassScreen({ navigation }) {
 
         {renderFoot()}
         {renderLessonModals()}
-      </SafeAreaView>
+      </View>
     );
   }
 
-  // ── Group lesson ────────────────────────────────────────────────────────
+  // ── Group lesson (DC-Group-Theme's language) ───────────────────────────
   if (view === 'group-briefing') {
     const totalStudents = students.length;
     const onTrack = students.filter((x) => x.status === 'on_track').length;
@@ -3448,87 +3504,104 @@ export default function StartClassScreen({ navigation }) {
     const underPracticed = [...groupFPs].sort((a, b) => a.practiced - b.practiced)[0];
     const weekSessions = groupStats.totalSessions;
     const nothingYet = groupLoading && groupFPs.length === 0;
+    const faces = students.slice(0, 3);
 
     return (
-      <SafeAreaView style={lessonStyles.page} edges={['top']}>
-        <TopBar onBack={backFromBriefing} title="Group lesson" sub={plural(totalStudents, 'student')} />
+      <View style={ds.page}>
+        <DomeBackground />
         <ScrollView
-          contentContainerStyle={[lessonStyles.scroll, { paddingBottom: 110 + insets.bottom }]}
+          contentContainerStyle={{ paddingTop: domeTop, paddingBottom: 124 + insets.bottom }}
           showsVerticalScrollIndicator={false}
         >
+          <View style={ds.bar}>
+            <BackPill label="Back" onPress={backFromBriefing} />
+          </View>
+          <View style={ds.titleWrap}>
+            <Text style={ds.eyebrow}>{plural(totalStudents, 'student')} · everyone is included</Text>
+            <Text style={DomeText.h1}>Group lesson</Text>
+          </View>
+          <View style={{ height: 22 }} />
           {nothingYet ? renderBriefingBones() : (
             <FadeIn>
-              <Hero
-                big={onTrackPct}
-                title="Group lesson"
-                label="On track this week"
-                gauge={onTrackPct}
-                figures={[
-                  { value: totalStudents, label: totalStudents === 1 ? 'student' : 'students' },
-                  { value: groupStats.avgSessions, label: 'avg sessions' },
-                  { value: groupStats.totalQuestions, label: groupStats.totalQuestions === 1 ? 'question' : 'questions' },
-                ]}
-              >
-                {groupFPs.length === 0 ? (
-                  <>No shared focus points yet: they appear once your students have lessons logged.</>
-                ) : (
-                  <>
-                    The group logged <HeroStrong>{plural(weekSessions, 'session')}</HeroStrong> this week.
-                    {!!topFocus && (
-                      <> <HeroStrong>{topFocus.name}</HeroStrong> was practised most ({topFocus.practiced} of {totalStudents}).</>
-                    )}
-                    {!!underPracticed && underPracticed !== topFocus && underPracticed.practiced < totalStudents / 2 && (
-                      <> <HeroAlert>“{underPracticed.name}”</HeroAlert> only by {underPracticed.practiced}: worth a group drill.</>
-                    )}
-                  </>
+              <DomeCard tone="warm" style={ds.card} contentStyle={ds.warmIn}>
+                <Text style={ds.warmEyebrow}>{topFocus ? 'Practised most this week' : 'This week'}</Text>
+                <Text style={ds.warmTitle} numberOfLines={2}>{topFocus ? topFocus.name : 'No shared focus points yet'}</Text>
+                {faces.length > 0 && (
+                  <View style={ds.stack}>
+                    {faces.map((f, i) => (
+                      <DAvatar key={f.id} name={f.name} photoUrl={f.photoUrl} size={30} fontSize={11} style={i > 0 && { marginLeft: -8 }} />
+                    ))}
+                    {totalStudents > faces.length && <Text style={ds.stackMore}>+{totalStudents - faces.length}</Text>}
+                  </View>
                 )}
-              </Hero>
+                <View style={ds.warmStat}>
+                  <Text style={ds.warmStatN}>{onTrack} of {totalStudents} students{onTrackPct != null ? ` · ${onTrackPct}%` : ''}</Text>
+                  <Text style={ds.warmStatL}>On track this week</Text>
+                </View>
+                <View style={ds.sep} />
+                <View style={ds.warmStat}>
+                  <Text style={ds.warmStatN}>{plural(weekSessions, 'session')} this week</Text>
+                  <Text style={ds.warmStatL}>
+                    {groupStats.avgSessions} avg per student · {plural(groupStats.totalQuestions, 'question')}
+                  </Text>
+                </View>
+              </DomeCard>
 
-              <SectionHead title="Most common focus points" right={groupFPs.length > 0 ? 'practised this week' : null} />
+              <SectionHead title="Most common focus points" count={groupFPs.length > 0 ? 'practised this week' : null} />
               {groupFPs.length === 0 ? (
-                <Card><Empty>Nothing shared across the group yet.</Empty></Card>
+                <DomeCard tone="cool" style={ds.card} contentStyle={ds.listIn}>
+                  <DEmpty>Nothing shared across the group yet. Focus points appear once your students have lessons logged.</DEmpty>
+                </DomeCard>
               ) : (
-                <Card>
+                <DomeCard tone="cool" style={ds.card} contentStyle={ds.listIn}>
                   {groupFPs.slice(0, 6).map((fp, i) => {
                     const ratio = totalStudents > 0 ? fp.practiced / totalStudents : 0;
                     return (
-                      <View key={fp.name} style={[ls.fpRow, i > 0 && ls.rowLine]}>
-                        <Text style={ls.fpRank}>{i + 1}</Text>
-                        <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-                          <View style={ls.fpHead}>
-                            <Text style={ls.fpName} numberOfLines={1}>{fp.name}</Text>
-                            <Text style={ls.fpCount}>{fp.practiced}/{totalStudents}</Text>
-                          </View>
-                          <View style={ls.fpTrack}>
-                            <View style={[ls.fpFill, { width: `${Math.max(3, ratio * 100)}%` }]} />
+                      <React.Fragment key={fp.name}>
+                        {i > 0 && <DSep left={23} />}
+                        <View style={ds.gRow}>
+                          <View style={ds.flex}>
+                            <Text style={ds.rowName} numberOfLines={2}>{fp.name}</Text>
+                            <View style={ds.barRow}>
+                              <View style={ds.barTrack}>
+                                <View style={[ds.barFill, { width: `${Math.max(3, ratio * 100)}%` }]} />
+                              </View>
+                              <Text style={ds.barCount}>{fp.practiced} of {totalStudents}</Text>
+                            </View>
                           </View>
                         </View>
-                      </View>
+                      </React.Fragment>
                     );
                   })}
-                </Card>
+                </DomeCard>
+              )}
+              {!!underPracticed && underPracticed !== topFocus && underPracticed.practiced < totalStudents / 2 && (
+                <Text style={[ds.note, { marginTop: 16 }]}>
+                  <DAlert>“{underPracticed.name}”</DAlert> was practised by only {underPracticed.practiced}: worth a group drill.
+                </Text>
               )}
 
               {attentionStudents.length > 0 && (
                 <>
-                  <SectionHead title="Need attention" right={plural(attentionStudents.length, 'student')} />
-                  <Card>
+                  <SectionHead title="Need attention" count={plural(attentionStudents.length, 'student')} />
+                  <DomeCard tone="cool" style={ds.card} contentStyle={ds.listIn}>
                     {attentionStudents.map((a, i) => {
                       const high = a.severity === 'high';
                       return (
-                        <View key={a.id} style={[ls.attRow, i > 0 && ls.rowLine]}>
-                          <Avatar name={a.name} photoUrl={a.photoUrl} size={36} />
-                          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                            <Text style={ls.attName} numberOfLines={1}>{a.name}</Text>
-                            <Text style={ls.attReason} numberOfLines={1}>{a.reason}</Text>
+                        <React.Fragment key={a.id}>
+                          {i > 0 && <DSep />}
+                          <View style={[ds.pickRow, { paddingVertical: 12 }]}>
+                            <DAvatar name={a.name} photoUrl={a.photoUrl} />
+                            <View style={ds.flex}>
+                              <Text style={ds.rowName} numberOfLines={1}>{a.name}</Text>
+                              <Text style={ds.rowMeta} numberOfLines={1}>{a.reason}</Text>
+                            </View>
+                            <Text style={[ds.chip, high && { color: '#ff6b5e' }]}>{high ? 'Silent' : 'Watch'}</Text>
                           </View>
-                          <View style={[ls.attChip, high && ls.attChipHigh]}>
-                            <Text style={[ls.attChipT, high && { color: L.RED }]}>{high ? 'Silent' : 'Watch'}</Text>
-                          </View>
-                        </View>
+                        </React.Fragment>
                       );
                     })}
-                  </Card>
+                  </DomeCard>
                 </>
               )}
             </FadeIn>
@@ -3537,83 +3610,576 @@ export default function StartClassScreen({ navigation }) {
 
         {renderFoot()}
         {renderLessonModals()}
-      </SafeAreaView>
+      </View>
     );
   }
 
   return null;
 }
 
-// ── Start a lesson styles (the rest lives in components/coach/LessonUI) ─────
-const ls = StyleSheet.create({
-  center: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36 },
-  doneIcon: { width: 64, height: 64, borderRadius: 20, backgroundColor: L.INK, alignItems: 'center', justifyContent: 'center', marginBottom: 18 },
-  doneTitle: { fontFamily: Fonts.bold, fontSize: 24, letterSpacing: -0.8, color: L.INK, textAlign: 'center' },
-  doneBody: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 21, color: 'rgba(10,10,10,0.68)', textAlign: 'center', marginTop: 8, maxWidth: 300 },
+// ── Dome pieces of Start a lesson (artboards DC-Start-*, DX-Coach-PickCouple,
+// DX-Coach-Sync, DC-Group-*). Local to this screen: the shared LessonUI kit is
+// still used light by other coach screens.
 
-  rowLine: { borderTopWidth: 1, borderTopColor: 'rgba(10,10,10,0.07)' },
-  cardHighlight: { borderColor: L.GOLD, borderWidth: 1.5, backgroundColor: '#FFFDF4' },
-  silentDot: { position: 'absolute', right: -1, top: -1, width: 11, height: 11, borderRadius: 6, backgroundColor: L.RED_DOT, borderWidth: 2, borderColor: '#FFFFFF' },
-  groupIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: L.INK, alignItems: 'center', justifyContent: 'center' },
+function initialsOf(name) {
+  const w = (name || '').trim().split(/\s+/).filter(Boolean);
+  return ((w[0]?.[0] || '·') + (w[1]?.[0] || '')).toUpperCase();
+}
 
-  boneHero: { marginTop: 14, borderRadius: 19, backgroundColor: L.INK, padding: 17, gap: 13 },
-  boneDark: { backgroundColor: 'rgba(255,255,255,0.14)' },
-  boneCard: { backgroundColor: '#FFFFFF', borderRadius: 17, borderWidth: 1, borderColor: 'rgba(10,10,10,0.06)', overflow: 'hidden' },
-  boneRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, paddingHorizontal: 15 },
+// 40pt avatar: #2a2e39, 1px ring at 14%, initials 13 medium (a photo when there is one).
+function DAvatar({ name, initials, photoUrl, size = 40, fontSize = 13, glass = false, style }) {
+  const box = { width: size, height: size, borderRadius: size / 2 };
+  if (glass) {
+    return (
+      <Glass radius={size / 2} style={[box, ds.center, style]}>
+        {photoUrl
+          ? <Image source={{ uri: photoUrl }} style={[box, { position: 'absolute' }]} />
+          : <Text style={[ds.avT, { fontSize }]}>{initials || initialsOf(name)}</Text>}
+      </Glass>
+    );
+  }
+  return (
+    <View style={[box, ds.av, style]}>
+      {photoUrl
+        ? <Image source={{ uri: photoUrl }} style={[box, { position: 'absolute', left: -1, top: -1 }]} />
+        : <Text style={[ds.avT, { fontSize }]}>{initials || initialsOf(name)}</Text>}
+    </View>
+  );
+}
 
-  fpRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 15 },
-  fpRank: { width: 16, fontFamily: Fonts.bold, fontSize: 13, color: L.GOLD_INK, fontVariant: ['tabular-nums'] },
-  fpHead: { flexDirection: 'row', alignItems: 'baseline', gap: 10 },
-  fpName: { flex: 1, fontFamily: Fonts.semiBold, fontSize: 14, letterSpacing: -0.25, color: L.INK },
-  fpCount: { fontFamily: Fonts.bold, fontSize: 12.5, color: L.INK_62, fontVariant: ['tabular-nums'] },
-  fpTrack: { height: 5, borderRadius: 3, backgroundColor: 'rgba(10,10,10,0.08)', overflow: 'hidden' },
-  fpFill: { height: 5, borderRadius: 3, backgroundColor: L.GOLD },
+// The 30pt round "open" mark at the end of a row.
+function DArrowDot() {
+  return (
+    <View style={ds.arrowDot}>
+      <ArrowUpRight size={12} />
+    </View>
+  );
+}
 
-  attRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 15 },
-  attName: { fontFamily: Fonts.semiBold, fontSize: 14, letterSpacing: -0.25, color: L.INK },
-  attReason: { fontFamily: Fonts.regular, fontSize: 11, color: L.INK_62 },
-  attChip: { paddingHorizontal: 7, paddingVertical: 3, borderRadius: 5, backgroundColor: L.CREAM },
-  attChipHigh: { backgroundColor: 'rgba(168,65,47,0.1)' },
-  attChipT: { fontFamily: Fonts.bold, fontSize: 9, letterSpacing: 0.8, textTransform: 'uppercase', color: L.GOLD_INK },
+function DSep({ left = 75, right = 0 }) {
+  return <View style={[ds.sep, { marginLeft: left, marginRight: right }]} />;
+}
 
-  vRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 15 },
-  vName: { fontFamily: Fonts.semiBold, fontSize: 14, letterSpacing: -0.25, lineHeight: 18, color: L.INK },
+// Solo / Couple: a glass pill, the selected tab white. Content-sized tabs.
+function DSeg({ items, value, onChange }) {
+  return (
+    <Glass radius={24} style={ds.seg}>
+      {items.map(([key, label]) => {
+        const on = key === value;
+        return (
+          <TouchableOpacity
+            key={key}
+            onPress={() => onChange(key)}
+            activeOpacity={0.75}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            style={[ds.segItem, on ? ds.segOn : ds.segOff]}
+          >
+            <Text style={on ? ds.segTOn : ds.segT}>{label}</Text>
+          </TouchableOpacity>
+        );
+      })}
+    </Glass>
+  );
+}
 
-  noteRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 15 },
-  noteText: { flex: 1, fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 17, color: 'rgba(10,10,10,0.72)' },
-  notifyBox: { paddingVertical: 14, paddingHorizontal: 15, gap: 12 },
-  notifyHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-});
+function DPercent({ value }) {
+  if (value == null) return <Text style={ds.pctN}>–</Text>;
+  return (
+    <Text style={ds.pctU}>
+      <Text style={ds.pctN}>{value}</Text> %
+    </Text>
+  );
+}
 
-// ── Choose your mic ─────────────────────────────────────────────────────────
-const au = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(10,10,10,0.45)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: L.PAGE, borderTopLeftRadius: 26, borderTopRightRadius: 26, paddingHorizontal: Spacing.side, paddingTop: 10 },
-  handle: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: 'rgba(10,10,10,0.16)', marginBottom: 16 },
-  eyebrow: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.6, textTransform: 'uppercase', color: L.GOLD_INK },
-  title: { fontFamily: Fonts.bold, fontSize: 24, letterSpacing: -0.8, color: L.INK, marginTop: 6 },
-  sub: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 20, color: 'rgba(10,10,10,0.68)', marginTop: 4 },
+// A row of the picker: avatar, name + meta, readiness, the open mark.
+function DPickRow({ avatar, name, meta, metaGold, right, onPress, dim, padV = 12 }) {
+  return (
+    <TouchableOpacity
+      style={[ds.pickRow, { paddingVertical: padV }, dim && { opacity: 0.5 }]}
+      onPress={onPress}
+      activeOpacity={0.75}
+      accessibilityRole="button"
+      accessibilityLabel={`${name}. ${meta || ''}`}
+    >
+      {avatar}
+      <View style={ds.flex}>
+        <Text style={ds.rowName} numberOfLines={1}>{name}</Text>
+        {!!meta && <Text style={[ds.rowMeta, metaGold && { color: Dome.gold }]} numberOfLines={2}>{meta}</Text>}
+      </View>
+      {right}
+      <DArrowDot />
+    </TouchableOpacity>
+  );
+}
 
-  searching: { marginTop: 16, alignItems: 'center', paddingVertical: 24, borderRadius: 17, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: 'rgba(10,10,10,0.06)' },
-  coreWrap: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
-  core: { width: 44, height: 44, borderRadius: 13, backgroundColor: L.INK, alignItems: 'center', justifyContent: 'center' },
-  ring: { position: 'absolute', width: 44, height: 44, borderRadius: 22, borderWidth: 2, borderColor: L.GOLD },
-  searchTitle: { fontFamily: Fonts.semiBold, fontSize: 14.5, letterSpacing: -0.3, color: L.INK },
-  searchSub: { fontFamily: Fonts.regular, fontSize: 11.5, color: L.INK_62, marginTop: 3 },
+// The text inside a card that has nothing to list.
+function DEmpty({ children }) {
+  return <Text style={ds.empty}>{children}</Text>;
+}
 
-  inputRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 15 },
-  inputIcon: { width: 34, height: 34, borderRadius: 10, backgroundColor: 'rgba(10,10,10,0.06)', alignItems: 'center', justifyContent: 'center' },
-  inputIconOn: { backgroundColor: L.INK },
-  inputName: { fontFamily: Fonts.semiBold, fontSize: 14, letterSpacing: -0.25, color: L.INK },
-  inputMeta: { fontFamily: Fonts.regular, fontSize: 11, color: L.INK_62, marginTop: 1 },
-  radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, borderColor: 'rgba(10,10,10,0.22)', alignItems: 'center', justifyContent: 'center' },
-  radioOn: { borderColor: L.INK },
-  radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: L.INK },
-  wave: { paddingHorizontal: 15, paddingBottom: 13, gap: 8 },
-  waveBars: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 36 },
-  waveBar: { flex: 1, height: 32, borderRadius: 999, minWidth: 0 },
-  waveLabel: { fontFamily: Fonts.semiBold, fontSize: 11, color: L.GOLD_INK },
+const DStrong = ({ children }) => <Text style={ds.strong}>{children}</Text>;
+const DAlert = ({ children }) => <Text style={ds.alert}>{children}</Text>;
 
-  go: { marginTop: 18, height: 58, borderRadius: 999, backgroundColor: L.GOLD, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 11 },
-  goT: { fontFamily: Fonts.bold, fontSize: 19, letterSpacing: -0.4, color: L.INK },
+// The readiness dome: a 1px white arc, the gold share of it, the number under it.
+function DGauge({ percent, label, width }) {
+  const W = width;
+  const x0 = 16; const x1 = W - 16; const y = 101.5; const r = 250;
+  const half = (x1 - x0) / 2;
+  const theta = 2 * Math.asin(Math.min(1, half / r));
+  const len = r * theta;
+  const d = `M ${x0} ${y} A ${r} ${r} 0 0 1 ${x1} ${y}`;
+  const pct = percent == null ? 0 : Math.max(0, Math.min(100, percent));
+  const dash = [(pct / 100) * len, len + 10];
+  return (
+    <View style={{ width: W, height: 150, marginTop: 2 }} accessibilityRole="image" accessibilityLabel={`${label} ${percent ?? 'no'} percent`}>
+      <Svg width={W} height={150} viewBox={`0 0 ${W} 150`} style={StyleSheet.absoluteFill}>
+        <Defs>
+          <SvgLinearGradient id="chG" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={W} y2="0">
+            <Stop offset="0" stopColor="#ffffff" stopOpacity="0" />
+            <Stop offset="0.16" stopColor="#ffffff" stopOpacity="0.46" />
+            <Stop offset="0.84" stopColor="#ffffff" stopOpacity="0.46" />
+            <Stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+          </SvgLinearGradient>
+          <SvgLinearGradient id="chA" gradientUnits="userSpaceOnUse" x1={x0} y1="0" x2={W / 2} y2="0">
+            <Stop offset="0" stopColor="#e8b530" stopOpacity="0" />
+            <Stop offset="0.45" stopColor="#f0c24a" stopOpacity="0.6" />
+            <Stop offset="1" stopColor="#f9df9b" stopOpacity="1" />
+          </SvgLinearGradient>
+        </Defs>
+        <Path d={d} fill="none" stroke="url(#chG)" strokeWidth={1} />
+        {pct > 0 && (
+          <>
+            <Path d={d} fill="none" stroke="url(#chA)" strokeWidth={16} strokeLinecap="round" strokeDasharray={dash} opacity={0.12} />
+            <Path d={d} fill="none" stroke="url(#chA)" strokeWidth={10} strokeLinecap="round" strokeDasharray={dash} opacity={0.18} />
+            <Path d={d} fill="none" stroke="url(#chA)" strokeWidth={5} strokeLinecap="round" strokeDasharray={dash} />
+          </>
+        )}
+      </Svg>
+      <View style={ds.gaugeIn}>
+        <View style={ds.gaugeNumWrap}>
+          <Text style={percent == null ? ds.gaugeDash : ds.gaugeNum}>{percent == null ? '–' : percent}</Text>
+          {percent != null && (
+            <View style={ds.gaugePctBox}>
+              <Text style={ds.gaugePct}>%</Text>
+            </View>
+          )}
+        </View>
+        <Text style={ds.gaugeLabel} numberOfLines={1}>{label}</Text>
+      </View>
+    </View>
+  );
+}
+
+// The figures under the dome: columns split by hairlines.
+function DStrip({ figures }) {
+  return (
+    <View style={ds.strip}>
+      {figures.map((f, i) => (
+        <React.Fragment key={f.label}>
+          {i > 0 && <View style={ds.stripLine} />}
+          <View style={ds.stripCell}>
+            <View style={ds.stripTop}>
+              <Text style={ds.stripN}>{f.value}</Text>
+              {!!f.unit && <Text style={ds.stripU}>{f.unit}</Text>}
+            </View>
+            <Text style={ds.stripL} numberOfLines={1}>{f.label}</Text>
+          </View>
+        </React.Fragment>
+      ))}
+    </View>
+  );
+}
+
+const TIER_LABEL = { critical: 'Critical', important: 'Important', supporting: 'Supporting' };
+
+// A focus point to check during the lesson: name, drill bar, the tick.
+function DFocusRow({ name, tier, done, target, checked, notYet, disabled, onPress }) {
+  const full = target > 0 && done >= target;
+  const ratio = target > 0 ? Math.min(1, done / target) : 0;
+  const count = target ? `${done || 0} of ${target}` : (done ? `${done} done` : 'no practice yet');
+  return (
+    <Pressable
+      style={ds.focusRow}
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: !!checked, disabled: !!disabled }}
+      accessibilityLabel={`${name}, ${count}`}
+    >
+      <View style={ds.flex}>
+        <View style={ds.focusHead}>
+          <Text style={[ds.rowName, ds.flex]} numberOfLines={2}>{name}</Text>
+          {!!TIER_LABEL[tier] && <Text style={[ds.barCount, tier === 'critical' && { color: '#ff6b5e' }]}>{TIER_LABEL[tier]}</Text>}
+        </View>
+        <View style={ds.barRow}>
+          <View style={ds.barTrack}>
+            <View style={[ds.barFill, { width: `${ratio * 100}%` }]} />
+          </View>
+          <Text style={[ds.barCount, full && { color: Dome.fg1 }]} numberOfLines={1}>
+            {count}
+          </Text>
+        </View>
+      </View>
+      <DTick on={!!checked} notYet={notYet} faint={disabled} />
+    </Pressable>
+  );
+}
+
+// 24pt round tick: white with a black check when done, an outline otherwise.
+function DTick({ on, notYet, faint }) {
+  if (on) {
+    return (
+      <View style={ds.tickOn}>
+        <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="#000000" strokeWidth={3.2} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M5 12.5l4.5 4.5L19 7.5" />
+        </Svg>
+      </View>
+    );
+  }
+  return <View style={[ds.tickOff, notYet && { borderColor: Dome.gold }, faint && { opacity: 0.5 }]} />;
+}
+
+// A dancer's question: the text, when it was asked, the Answer pill.
+function DQuestionRow({ text, meta, answered, onPress, onAnswer, disabled }) {
+  return (
+    <View style={ds.qRow}>
+      <TouchableOpacity style={ds.flex} onPress={onPress} activeOpacity={0.75} accessibilityRole="button">
+        <Text style={ds.qText} numberOfLines={3}>{text}</Text>
+        {!!meta && <Text style={ds.qMeta}>{meta}</Text>}
+      </TouchableOpacity>
+      <TouchableOpacity
+        onPress={onAnswer}
+        disabled={disabled}
+        activeOpacity={0.75}
+        hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+        accessibilityRole="button"
+        accessibilityState={{ selected: !!answered, disabled: !!disabled }}
+        style={[ds.ansPill, answered && ds.ansPillOn, disabled && { opacity: 0.45 }]}
+      >
+        {answered && (
+          <Svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth={2.8} strokeLinecap="round" strokeLinejoin="round">
+            <Path d="M5 12.5l4.5 4.5L19 7.5" />
+          </Svg>
+        )}
+        <Text style={ds.ansT}>{answered ? 'Answered' : 'Answer'}</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+// Good / Not yet, in a dark pill; the chosen one white.
+function DVerdict({ value, onGood, onNotYet }) {
+  const good = value === 'good';
+  const notYet = value === 'not_yet';
+  return (
+    <View style={ds.verdict}>
+      <TouchableOpacity onPress={onGood} activeOpacity={0.75} accessibilityRole="button" accessibilityState={{ selected: good }}
+        hitSlop={{ top: 5, bottom: 5 }} style={[ds.vBtn, good ? ds.vBtnOn : ds.vBtnOff]}>
+        <Text style={good ? ds.vTOn : ds.vT}>Good</Text>
+      </TouchableOpacity>
+      <TouchableOpacity onPress={onNotYet} activeOpacity={0.75} accessibilityRole="button" accessibilityState={{ selected: notYet }}
+        hitSlop={{ top: 5, bottom: 5 }} style={[ds.vBtn, notYet ? ds.vBtnOn : ds.vBtnOff]}>
+        <Text style={notYet ? ds.vTOn : ds.vT}>Not yet</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+// Practice timeline: a white dot per session on a fading rail.
+function DTimeline({ rows }) {
+  return (
+    <View style={ds.tl}>
+      {rows.length > 1 && (
+        <LinearGradient
+          colors={['rgba(255,255,255,0.5)', 'rgba(255,255,255,0.12)']}
+          style={ds.tlRail}
+          pointerEvents="none"
+        />
+      )}
+      {rows.map((r) => (
+        <View key={r.key} style={ds.tlRow}>
+          <View style={ds.tlDot} />
+          <View style={ds.flex}>
+            <Text style={ds.tlLabel} numberOfLines={1}>{r.label}</Text>
+            <Text style={ds.tlTitle} numberOfLines={2}>{r.title}</Text>
+          </View>
+          {!!r.right && <Text style={ds.tlRight}>{r.right}</Text>}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+// The foot of a briefing: a fade to the ground, then Start, or the running bar.
+function DFoot({ children }) {
+  return (
+    <View style={ds.foot} pointerEvents="box-none">
+      <LinearGradient
+        colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.9)', Dome.bg]}
+        locations={[0, 0.7, 1]}
+        style={ds.footFade}
+        pointerEvents="none"
+      />
+      {children}
+    </View>
+  );
+}
+
+function DStartButton({ label = 'Start lesson', onPress, disabled, dim, icon = true }) {
+  return (
+    <GoldButton
+      label={label}
+      icon={icon ? <PlayIcon size={14} /> : null}
+      onPress={onPress}
+      disabled={disabled}
+      height={58}
+      full
+      style={[ds.bigGold, dim && { opacity: 0.45 }]}
+      textStyle={ds.bigGoldT}
+    />
+  );
+}
+
+function DRunningBar({ time, source, onEnd }) {
+  return (
+    <Glass radius={38} style={ds.run} accessibilityRole="timer" accessibilityLabel={`Lesson running, ${time}. ${source}`}>
+      <View style={ds.flex}>
+        <Text style={ds.runTime}>{time}</Text>
+        <View style={ds.runSrc}>
+          <View style={ds.recDot} />
+          <Text style={ds.runSrcT} numberOfLines={1}>{source}</Text>
+        </View>
+      </View>
+      <TouchableOpacity style={ds.endBtn} onPress={onEnd} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="End lesson">
+        <Text style={ds.endT}>End</Text>
+      </TouchableOpacity>
+    </Glass>
+  );
+}
+
+// Briefing top bar: round back, name over its style, the dancer's initials.
+function DBriefBar({ onBack, title, sub, right }) {
+  return (
+    <View style={ds.briefBar}>
+      <TouchableOpacity onPress={onBack} activeOpacity={0.75} accessibilityRole="button" accessibilityLabel="Back">
+        <Glass radius={22} style={ds.round}>
+          <ChevronLeft size={18} />
+        </Glass>
+      </TouchableOpacity>
+      <View style={ds.flex}>
+        <Text style={ds.briefTitle} numberOfLines={1}>{title}</Text>
+        {!!sub && <Text style={ds.briefSub} numberOfLines={1}>{sub}</Text>}
+      </View>
+      {right}
+    </View>
+  );
+}
+
+// The mic icon of "Choose your mic".
+function MicGlyph({ kind }) {
+  if (kind === 'bluetooth') {
+    return (
+      <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+        <Path d="M7 7l10 10-5 4.5V2.5L17 7 7 17" />
+      </Svg>
+    );
+  }
+  return (
+    <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+      <SvgRect x="9" y="3.5" width="6" height="11" rx="3" />
+      <Path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5" />
+    </Svg>
+  );
+}
+
+// The dark sheet surface (au-card au-cool, top corners only).
+function DSheetSurface() {
+  return (
+    <View style={[StyleSheet.absoluteFill, ds.sheetClip]} pointerEvents="none">
+      <LinearGradient
+        colors={[Dome.glassTop, Dome.cardMid, Dome.cardBottom]}
+        locations={[0, 0.55, 1]}
+        start={{ x: 0.37, y: 0 }}
+        end={{ x: 0.63, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+      <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
+        <Defs>
+          <SvgRadialGradient id="shCool" gradientUnits="userSpaceOnUse" cx="0" cy="0" rx="120" ry="120" fx="0" fy="0">
+            <Stop offset="0" stopColor="#4a6a9a" stopOpacity="0.42" />
+            <Stop offset="0.42" stopColor="#2e4670" stopOpacity="0.14" />
+            <Stop offset="0.7" stopColor="#2e4670" stopOpacity="0" />
+          </SvgRadialGradient>
+        </Defs>
+        <SvgRect x="0" y="0" width="100" height="100" fill="url(#shCool)" />
+      </Svg>
+      <View style={ds.sheetRim} />
+    </View>
+  );
+}
+
+const ds = StyleSheet.create({
+  flex: { flex: 1, minWidth: 0 },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  page: { flex: 1, backgroundColor: Dome.bg },
+
+  av: { backgroundColor: Dome.avatar, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  avT: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  arrowDot: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center' },
+  sep: { height: 1, backgroundColor: Dome.hairline },
+
+  // Picker
+  bar: { height: 44, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center' },
+  titleWrap: { paddingTop: 26, paddingHorizontal: 22 },
+  eyebrow: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginBottom: 6 },
+  segRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 22, paddingHorizontal: 16 },
+  seg: { height: 48, paddingHorizontal: 5, flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'flex-start' },
+  segItem: { height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  segOn: { backgroundColor: '#FFFFFF', paddingHorizontal: 18 },
+  segOff: { paddingHorizontal: 14 },
+  segT: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  segTOn: { fontFamily: Fonts.semiBold, fontSize: 15, color: '#000000' },
+  segRight: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2, paddingRight: 6 },
+  card: { marginHorizontal: 16 },
+  listIn: { paddingVertical: 5 },
+  pickRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingLeft: 21, paddingRight: 17 },
+  rowName: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  rowMeta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2 },
+  pctN: { fontFamily: Fonts.medium, fontSize: 20, color: Dome.fg1 },
+  pctU: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  silentDot: { position: 'absolute', right: -1, top: -1, width: 11, height: 11, borderRadius: 6, backgroundColor: Dome.danger, borderWidth: 2, borderColor: Dome.cardMid },
+  empty: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, paddingVertical: 14, paddingHorizontal: 21 },
+  boneCard: { marginHorizontal: 16, borderRadius: 28, backgroundColor: Dome.cardMid, borderWidth: 1, borderColor: Dome.border, paddingVertical: 4 },
+  boneRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, paddingLeft: 20, paddingRight: 16 },
+  bone: { backgroundColor: 'rgba(255,255,255,0.08)' },
+
+  // Briefing
+  briefBar: { height: 44, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  round: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  briefTitle: { fontFamily: Fonts.medium, fontSize: 18, lineHeight: 22, color: Dome.fg1 },
+  briefSub: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 16, color: Dome.fg2 },
+  gaugeIn: { position: 'absolute', left: 0, right: 0, top: 60, alignItems: 'center' },
+  gaugeNumWrap: { flexDirection: 'row', transform: [{ translateX: -2 }] },
+  gaugePctBox: { width: 0 },
+  // Michroma draws high in its line on iOS: a taller line, given back.
+  gaugeNum: { fontFamily: DomeType.numeric, fontSize: 58, lineHeight: 72, marginVertical: -6, letterSpacing: -2.5, color: Dome.fg1, transform: [{ translateY: 4 }] },
+  gaugeDash: { fontFamily: Fonts.medium, fontSize: 58, lineHeight: 60, color: Dome.fg1 },
+  gaugePct: { position: 'absolute', left: 6, top: 6, width: 30, fontFamily: Fonts.regular, fontSize: 22, color: Dome.link },
+  gaugeLabel: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2, marginTop: 4 },
+  strip: { flexDirection: 'row', alignItems: 'stretch', marginTop: 18, marginHorizontal: 22, paddingVertical: 12, borderTopWidth: 1, borderBottomWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  stripLine: { width: 1, backgroundColor: 'rgba(255,255,255,0.12)' },
+  stripCell: { flex: 1, alignItems: 'center', gap: 2 },
+  stripTop: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
+  stripN: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: Dome.fg1 },
+  stripU: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  stripL: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  story: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, marginTop: 18, marginHorizontal: 22 },
+  strong: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  alert: { fontFamily: Fonts.medium, color: '#ff6b5e' },
+  checkIn: { paddingVertical: 1 },
+  highlight: { borderWidth: 1.5, borderColor: Dome.gold },
+  focusRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingLeft: 21, paddingRight: 15 },
+  focusHead: { flexDirection: 'row', alignItems: 'baseline', gap: 10 },
+  barRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 },
+  barTrack: { flex: 1, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden' },
+  barFill: { height: 4, borderRadius: 2, backgroundColor: '#FFFFFF' },
+  barCount: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
+  tickOn: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  tickOff: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: Dome.muted },
+  cardLabel: { fontFamily: Fonts.medium, fontSize: 13.5, color: Dome.fg2, paddingTop: 14, paddingHorizontal: 21 },
+  qRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14, paddingLeft: 23, paddingRight: 19 },
+  qText: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  qMeta: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2, marginTop: 3 },
+  ansPill: { height: 28, paddingHorizontal: 11, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)', flexDirection: 'row', alignItems: 'center', gap: 6 },
+  ansPillOn: { borderColor: 'rgba(255,255,255,0.5)' },
+  ansT: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg1 },
+  tl: { marginHorizontal: 22 },
+  tlRail: { position: 'absolute', left: 4, top: 10, bottom: 40, width: 1 },
+  tlRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingLeft: 26, paddingBottom: 18 },
+  tlDot: { position: 'absolute', left: 0, top: 6, width: 9, height: 9, borderRadius: 5, backgroundColor: '#FFFFFF' },
+  tlLabel: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  tlTitle: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 21, color: Dome.fg1, marginTop: 2 },
+  tlRight: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.link, marginTop: 20 },
+  tlEmpty: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, marginHorizontal: 22 },
+  lastIn: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 15, paddingLeft: 21, paddingRight: 15 },
+  lastLabel: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  lastTitle: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1, marginTop: 3 },
+  lastDetail: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2 },
+  foot: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 120, justifyContent: 'flex-end', paddingHorizontal: 16, paddingBottom: 26 },
+  footFade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 120 },
+  bigGold: { shadowColor: '#000', shadowOpacity: 0.45, shadowRadius: 15, shadowOffset: { width: 0, height: 14 } },
+  bigGoldT: { fontSize: 18, letterSpacing: 0 },
+  run: { height: 76, paddingLeft: 24, paddingRight: 10, flexDirection: 'row', alignItems: 'center', gap: 12, shadowColor: '#000', shadowOpacity: 0.55, shadowRadius: 17, shadowOffset: { width: 0, height: 14 } },
+  runTime: { fontFamily: DomeType.numeric, fontSize: 26, lineHeight: 34, marginVertical: -2, letterSpacing: -0.5, color: Dome.fg1, fontVariant: ['tabular-nums'], transform: [{ translateY: 2 }] },
+  runSrc: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 2 },
+  recDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#ff6b5e' },
+  runSrcT: { flexShrink: 1, fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
+  endBtn: { height: 56, paddingHorizontal: 28, borderRadius: 28, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  endT: { fontFamily: Fonts.semiBold, fontSize: 17, color: '#000000' },
+  boneHero: { alignItems: 'center', gap: 12, paddingTop: 70, paddingBottom: 30 },
+
+  // Lesson ended
+  endHead: { height: 44, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center' },
+  endHeadT: { paddingLeft: 6, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  endHero: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, paddingTop: 30, paddingLeft: 22, paddingRight: 24, paddingBottom: 6 },
+  // 84pt Michroma in a 76pt CSS line: draw it taller, give the rest back.
+  endBig: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 104, marginVertical: -14, letterSpacing: -4, color: Dome.fg1, transform: [{ translateY: 6 }] },
+  endBigU: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2, marginTop: 4, marginLeft: 5 },
+  endFigs: { gap: 10, paddingBottom: 2 },
+  endFig: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'flex-end', gap: 8 },
+  endFigN: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: Dome.fg1 },
+  endFigL: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  endFigLine: { height: 1, backgroundColor: 'rgba(255,255,255,0.16)' },
+  vRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingLeft: 23, paddingRight: 15 },
+  vSub: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2, marginTop: 2 },
+  verdict: { height: 42, borderRadius: 21, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.32)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
+  vBtn: { height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  vBtnOn: { backgroundColor: '#FFFFFF', paddingHorizontal: 16 },
+  vBtnOff: { paddingHorizontal: 12 },
+  vT: { fontFamily: Fonts.regular, fontSize: 14, color: Dome.fg2 },
+  vTOn: { fontFamily: Fonts.semiBold, fontSize: 14, color: '#000000' },
+  note: { marginTop: 18, marginHorizontal: 22, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: Dome.fg2 },
+  noteOk: { color: Dome.success },
+  doneWrap: { paddingHorizontal: 16 },
+
+  // Recorded (after-lesson sync)
+  syncWho: { paddingTop: 26, paddingHorizontal: 22, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  syncTitle: { ...DomeText.h1, marginTop: 6, paddingHorizontal: 22 },
+  stepRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 13, paddingLeft: 21, paddingRight: 19 },
+  stepName: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
+  stepNameOff: { fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg2 },
+  stepSub: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2, marginTop: 2 },
+  spin: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: 'rgba(255,255,255,0.2)', borderTopColor: Dome.gold },
+
+  // Group
+  warmIn: { paddingTop: 21, paddingHorizontal: 23, paddingBottom: 11 },
+  warmEyebrow: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  warmTitle: { fontFamily: Fonts.medium, fontSize: 24, lineHeight: 29, color: Dome.fg1, marginTop: 4 },
+  stack: { flexDirection: 'row', alignItems: 'center', marginTop: 14, marginBottom: 8 },
+  stackMore: { marginLeft: 8, fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
+  warmStat: { paddingVertical: 11 },
+  warmStatN: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.fg1 },
+  warmStatL: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2 },
+  gRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 13, paddingLeft: 23, paddingRight: 17 },
+  gCount: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.fg1 },
+  chip: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.gold },
+
+  // Choose your mic
+  overlay: { flex: 1, backgroundColor: 'rgba(3,5,9,0.66)', justifyContent: 'flex-end' },
+  sheet: { borderTopLeftRadius: 32, borderTopRightRadius: 32, paddingTop: 11, paddingHorizontal: 21, gap: 10, shadowColor: '#000', shadowOpacity: 0.6, shadowRadius: 25, shadowOffset: { width: 0, height: -20 } },
+  sheetClip: { borderTopLeftRadius: 32, borderTopRightRadius: 32, overflow: 'hidden' },
+  sheetRim: { ...StyleSheet.absoluteFillObject, borderTopLeftRadius: 32, borderTopRightRadius: 32, borderWidth: 1, borderBottomWidth: 0, borderColor: Dome.border },
+  handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)' },
+  sheetTitle: { marginTop: 6, textAlign: 'center', fontFamily: Fonts.medium, fontSize: 18, lineHeight: 22, color: Dome.fg1 },
+  sheetSub: { textAlign: 'center', fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, color: Dome.fg2, marginBottom: 6 },
+  inRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, paddingLeft: 16, paddingRight: 18, minHeight: 64, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
+  inRowOn: { backgroundColor: 'rgba(255,255,255,0.07)', borderColor: 'rgba(255,255,255,0.55)' },
+  inIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center' },
+  inName: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
+  inMeta: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2, marginTop: 2 },
+  levels: { flexDirection: 'row', alignItems: 'flex-end', gap: 3, height: 22 },
+  level: { width: 3, height: 22, borderRadius: 2, overflow: 'hidden' },
+  ringWrap: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  ring: { position: 'absolute', width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: Dome.gold },
 });

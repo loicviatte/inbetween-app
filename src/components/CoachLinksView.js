@@ -3,25 +3,23 @@ import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Share, Alert } fr
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
-import MaskedView from '@react-native-masked-view/masked-view';
-import { Colors, Fonts, Spacing } from '../theme';
+import Svg, { Path, Rect } from 'react-native-svg';
+import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
+import { DomeCard, Glass, GoldButton, GhostButton, Initials } from './dome';
+import { SheetSurface, sheetFrame, SHEET_OVERLAY } from './FocusPointEditSheet';
 import { useCoachData } from '../context/CoachDataContext';
 import { getOrCreateInviteCode, getStudentLink, setStudentLink } from '../storage/coachStorage';
 import { getMyCouples, setCoupleLink } from '../storage/coupleStorage';
 import { isAwaitingVerification } from '../utils/studentLock';
 import { getMyCoachCard, getCoachObserved } from '../storage/coachCardStorage';
-import { SecLabel } from './settings/SettingsUI';
 import BottomSheet from './BottomSheet';
 import CoachCardModal from './CoachCardModal';
 
-// Coach ▸ Students ▸ Links (the header's link button): how students find the
-// coach — the invite code they type, and the coach card — then every student
-// and couple linked to them, each with Edit: what they dance, the styles this
-// coach coaches them in (changeable), and removing them. Built like the
-// student's Stats ▸ Links: a section label over row cards, each opening a sheet.
-
-const EDGE_FADE = 14;
+// Coach ▸ Students ▸ Links (the header's link button), in Dome (DX-Coach-Invite):
+// "Add a student" — the invite code with Copy / Share (and the coach card) —
+// then every student and couple linked to them, each with Edit: what they
+// dance, the styles this coach coaches them in (changeable), and removing them.
 
 const STYLE_NAMES = { latin: 'Latin', ballroom: 'Ballroom' };
 const STYLE_KEYS = ['latin', 'ballroom'];
@@ -34,19 +32,56 @@ function initialsOf(name) {
   return (name || '').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || 'C';
 }
 
-// One linked student or couple: initials, what they're coached in, the name, Edit.
-function LinkRow({ initials, role, name, muted, onPress }) {
+// One linked student or couple: initials, the name, what they're coached in, Edit.
+function LinkRow({ initials, role, name, muted, first, onPress }) {
   return (
-    <TouchableOpacity style={row.card} onPress={onPress} activeOpacity={0.75} accessibilityRole="button"
-      accessibilityLabel={`${name}, ${role}. Edit`}>
-      <View style={[row.init, muted && row.initMuted]}>
-        <Text style={row.initTxt}>{initials}</Text>
-      </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={row.role} numberOfLines={1}>{role}</Text>
-        <Text style={[row.name, muted && row.nameMuted]} numberOfLines={1}>{name}</Text>
-      </View>
-      <View style={row.edit}><Text style={row.editT}>Edit</Text></View>
+    <View>
+      {!first ? <View style={row.line} /> : null}
+      <TouchableOpacity style={row.card} onPress={onPress} activeOpacity={0.7} accessibilityRole="button"
+        accessibilityLabel={`${name}, ${role}. Edit`}>
+        <Initials initials={initials} size={40} fontSize={13} rim={0.14} style={muted && { opacity: 0.5 }} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[row.name, muted && row.nameMuted]} numberOfLines={1}>{name}</Text>
+          <Text style={row.role} numberOfLines={1}>{role}</Text>
+        </View>
+        <Text style={row.editT}>Edit</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+function SectionHead({ title, count }) {
+  return (
+    <View style={row.sh}>
+      <Text style={row.shT}>{title}</Text>
+      {count != null ? <Text style={row.shN}>{count}</Text> : null}
+    </View>
+  );
+}
+
+function CopyIcon() {
+  return (
+    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+      <Rect x="8" y="8" width="11.5" height="11.5" rx="2.5" />
+      <Path d="M15.5 8V6.5A2.5 2.5 0 0 0 13 4H6.5A2.5 2.5 0 0 0 4 6.5V13a2.5 2.5 0 0 0 2.5 2.5H8" />
+    </Svg>
+  );
+}
+function ShareIcon() {
+  return (
+    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M12 15V4M8 7.5L12 3.5l4 4M7 11H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1" />
+    </Svg>
+  );
+}
+function PillButton({ label, icon, onPress, disabled }) {
+  return (
+    <TouchableOpacity onPress={onPress} disabled={disabled} activeOpacity={0.75} accessibilityRole="button" accessibilityLabel={label}
+      style={disabled && { opacity: 0.4 }}>
+      <Glass radius={22} style={[row.pill, icon ? null : { paddingLeft: 18 }]}>
+        {icon}
+        <Text style={row.pillT}>{label}</Text>
+      </Glass>
     </TouchableOpacity>
   );
 }
@@ -116,7 +151,8 @@ function LinkEditSheet({ target, onClose, onDone }) {
   }
 
   return (
-    <BottomSheet visible={!!target} onClose={onClose} sheetStyle={em.sheet}>
+    <BottomSheet visible={!!target} onClose={onClose} sheetStyle={em.sheet} overlayColor={SHEET_OVERLAY}>
+      <SheetSurface />
       <View style={em.handle} />
       <Text style={em.title} numberOfLines={1}>{t.name}</Text>
 
@@ -141,8 +177,8 @@ function LinkEditSheet({ target, onClose, onDone }) {
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: on, disabled: locked }}
               >
-                {on && <Ionicons name="checkmark" size={14} color={Colors.white} />}
-                <Text style={[ed.pillT, on && { color: Colors.white }]}>{STYLE_NAMES[k]}</Text>
+                {on && <Ionicons name="checkmark" size={15} color="#000000" />}
+                <Text style={[ed.pillT, on && ed.pillTOn]}>{STYLE_NAMES[k]}</Text>
               </TouchableOpacity>
             );
           })}
@@ -158,14 +194,14 @@ function LinkEditSheet({ target, onClose, onDone }) {
 
       {!!error && <Text style={ed.err}>{error}</Text>}
 
-      <TouchableOpacity
-        style={[em.saveBtn, (!changed || picked.length === 0 || busy) && { opacity: 0.4 }]}
+      <GoldButton
+        label={busy ? 'Saving…' : 'Save'}
         onPress={onSave}
         disabled={!changed || picked.length === 0 || busy}
-        activeOpacity={0.88}
-      >
-        <Text style={em.saveBtnText}>{busy ? 'Saving…' : 'Save'}</Text>
-      </TouchableOpacity>
+        height={58}
+        full
+        textStyle={{ fontSize: 18 }}
+      />
       <TouchableOpacity style={ed.remove} onPress={onRemove} disabled={busy} activeOpacity={0.7}>
         <Text style={ed.removeT}>Remove {t.first}</Text>
       </TouchableOpacity>
@@ -176,7 +212,7 @@ function LinkEditSheet({ target, onClose, onDone }) {
   );
 }
 
-export default function CoachLinksView({ bottomSpace = 0 }) {
+export default function CoachLinksView({ bottomSpace = 0, topSpace = 0 }) {
   const { user, students, refresh } = useCoachData();
   const [couples, setCouples] = useState(null); // null while loading
   const [edit, setEdit] = useState(null);       // the link being edited
@@ -270,99 +306,84 @@ export default function CoachLinksView({ bottomSpace = 0 }) {
 
   return (
     <View style={{ flex: 1 }}>
-      <MaskedView
-        style={{ flex: 1 }}
-        maskElement={
-          <View style={{ flex: 1 }}>
-            <LinearGradient colors={['transparent', '#000']} style={{ height: EDGE_FADE }} />
-            <View style={{ flex: 1, backgroundColor: '#000' }} />
-            <LinearGradient colors={['#000', 'rgba(0,0,0,0.5)', 'transparent']} locations={[0, 0.55, 1]} style={{ height: bottomSpace + 34 }} />
-          </View>
-        }
-      >
         <ScrollView
-          contentContainerStyle={{ paddingHorizontal: Spacing.side, paddingBottom: bottomSpace + 30 }}
+          contentContainerStyle={{ paddingTop: topSpace, paddingBottom: bottomSpace + 24 }}
           showsVerticalScrollIndicator={false}
         >
-          <SecLabel text="Invite students" />
-          <TouchableOpacity style={row.card} onPress={() => setCodeOpen(true)} activeOpacity={0.75}
-            accessibilityRole="button" accessibilityLabel={code ? `Invite code ${code.split('').join(' ')}` : 'Invite code'}>
-            <View style={[row.init, row.initAdd]}>
-              <Text style={[row.initTxt, row.initTxtAdd]}>+</Text>
-            </View>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={row.role}>Invite code</Text>
-              <Text style={[row.name, row.code, !code && row.nameMuted]} numberOfLines={1}>
+          <View style={row.head}>
+            <Text style={row.h1} accessibilityRole="header">Add a student</Text>
+            <Text style={row.lead}>Send your invite code. They join in a minute and their lessons with you start landing in their app.</Text>
+          </View>
+
+          <DomeCard tone="warm" style={row.invite} contentStyle={row.inviteIn}>
+            <TouchableOpacity onPress={() => setCodeOpen(true)} activeOpacity={0.7} accessibilityRole="button"
+              accessibilityLabel={code ? `Invite code ${code.split('').join(' ')}` : 'Invite code'}>
+              <Text style={row.inviteL}>Your invite code</Text>
+              <Text style={[row.code, !code && { color: Dome.muted }]} numberOfLines={1}>
                 {code == null ? 'Loading…' : code || 'Unavailable'}
               </Text>
+            </TouchableOpacity>
+            <View style={row.pills}>
+              <PillButton label={copied ? 'Copied' : 'Copy'} icon={copied ? <Ionicons name="checkmark" size={16} color={Dome.success} /> : <CopyIcon />} onPress={copy} disabled={!code} />
+              <PillButton label="Share" icon={<ShareIcon />} onPress={share} disabled={!code} />
+              {!!card && <PillButton label="Coach card" onPress={() => setCardOpen(true)} />}
             </View>
-            <Ionicons name="chevron-forward" size={16} color="rgba(10,10,10,0.3)" />
-          </TouchableOpacity>
+          </DomeCard>
 
-          {!!card && (
-            <>
-              <SecLabel text="Coach card" />
-              <TouchableOpacity style={row.card} onPress={() => setCardOpen(true)} activeOpacity={0.75} accessibilityRole="button">
-                <View style={row.init}>
-                  <Text style={row.initTxt}>{initialsOf(user?.name)}</Text>
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={row.role}>Your coach card</Text>
-                  <Text style={row.name} numberOfLines={1}>useinbetween.com/{card.slug}</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={16} color="rgba(10,10,10,0.3)" />
-              </TouchableOpacity>
-            </>
-          )}
-
-          <SecLabel text={`Students · ${linkedStudents.length}`} />
+          <SectionHead title="Students" count={linkedStudents.length} />
           {linkedStudents.length === 0 ? (
             <Text style={row.note}>No students yet — share your code to get your first connection.</Text>
-          ) : linkedStudents.map((s) => {
-            const waiting = isAwaitingVerification(s);
-            return (
-              <LinkRow
-                key={s.id}
-                initials={initialsOf(s.name)}
-                role={waiting ? 'Awaiting verification' : `${stylesLabel(s.coachStyles || []) || 'Coached'} · Student`}
-                name={s.name || 'Student'}
-                muted={waiting}
-                onPress={() => editStudent(s)}
-              />
-            );
-          })}
+          ) : (
+            <DomeCard style={row.list} contentStyle={row.listIn}>
+              {linkedStudents.map((s, i) => {
+                const waiting = isAwaitingVerification(s);
+                return (
+                  <LinkRow
+                    key={s.id}
+                    first={i === 0}
+                    initials={initialsOf(s.name)}
+                    role={waiting ? 'Awaiting verification' : `${stylesLabel(s.coachStyles || []) || 'Coached'} · Student`}
+                    name={s.name || 'Student'}
+                    muted={waiting}
+                    onPress={() => editStudent(s)}
+                  />
+                );
+              })}
+            </DomeCard>
+          )}
 
-          <SecLabel text={couples == null ? 'Couples' : `Couples · ${linkedCouples.length}`} />
+          <SectionHead title="Couples" count={couples == null ? null : linkedCouples.length} />
           {couples == null ? null : linkedCouples.length === 0 ? (
             <Text style={row.note}>No couples yet. When a couple picks you as their couple coach, they’ll appear here.</Text>
-          ) : linkedCouples.map((c) => (
-            <LinkRow
-              key={c.coupleId}
-              initials={`${c.dancerA?.name?.[0] || '?'}${c.dancerB?.name?.[0] || '?'}`.toUpperCase()}
-              role={`${stylesLabel(coupleStyles(c)) || 'Coached'} · Couple`}
-              name={`${c.dancerA?.name || 'Dancer'} & ${c.dancerB?.name || 'Dancer'}`}
-              onPress={() => editCouple(c)}
-            />
-          ))}
+          ) : (
+            <DomeCard style={row.list} contentStyle={row.listIn}>
+              {linkedCouples.map((c, i) => (
+                <LinkRow
+                  key={c.coupleId}
+                  first={i === 0}
+                  initials={`${c.dancerA?.name?.[0] || '?'}${c.dancerB?.name?.[0] || '?'}`.toUpperCase()}
+                  role={`${stylesLabel(coupleStyles(c)) || 'Coached'} · Couple`}
+                  name={`${c.dancerA?.name || 'Dancer'} & ${c.dancerB?.name || 'Dancer'}`}
+                  onPress={() => editCouple(c)}
+                />
+              ))}
+            </DomeCard>
+          )}
         </ScrollView>
-      </MaskedView>
 
       {/* The code, big, with Share and Copy. */}
-      <BottomSheet visible={codeOpen} onClose={() => setCodeOpen(false)} sheetStyle={em.sheet}>
+      <BottomSheet visible={codeOpen} onClose={() => setCodeOpen(false)} sheetStyle={em.sheet} overlayColor={SHEET_OVERLAY}>
+        <SheetSurface />
         <View style={em.handle} />
         <Text style={em.title}>Your invite code</Text>
         <Text style={em.code} selectable numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{code || '——'}</Text>
         <Text style={em.note}>
           Students enter this code in their app to connect with you and get their focus points after every class.
         </Text>
-        <TouchableOpacity style={[em.saveBtn, !code && { opacity: 0.4 }]} onPress={share} disabled={!code} activeOpacity={0.88}>
-          <Ionicons name="share-outline" size={16} color={Colors.white} />
-          <Text style={em.saveBtnText}>Share with a student</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={[em.copyBtn, !code && { opacity: 0.4 }]} onPress={copy} disabled={!code} activeOpacity={0.8}>
-          <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={15} color={copied ? '#1F6B3A' : Colors.black} />
-          <Text style={[em.copyBtnText, copied && { color: '#1F6B3A' }]}>{copied ? 'Copied' : 'Copy code'}</Text>
-        </TouchableOpacity>
+        <GoldButton label="Share with a student" icon={<Ionicons name="share-outline" size={17} color={Dome.onGold} />}
+          onPress={share} disabled={!code} height={58} full textStyle={{ fontSize: 18 }} />
+        <GhostButton label={copied ? 'Copied' : 'Copy code'} icon={copied ? <Ionicons name="checkmark" size={16} color={Dome.success} /> : <CopyIcon />}
+          onPress={copy} disabled={!code} height={56} full style={{ marginTop: 10, borderColor: 'rgba(255,255,255,0.42)' }} />
         <TouchableOpacity style={em.cancelBtn} onPress={() => setCodeOpen(false)} activeOpacity={0.7}>
           <Text style={em.cancelBtnText}>Close</Text>
         </TouchableOpacity>
@@ -375,61 +396,58 @@ export default function CoachLinksView({ bottomSpace = 0 }) {
   );
 }
 
-// Stats ▸ Links row cards (StatsScreen `row`), unchanged.
+// DX-Coach-Invite (cards +1 for the kit's rim).
 const row = StyleSheet.create({
-  card: {
-    flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 62, backgroundColor: '#FFFFFF',
-    borderRadius: 22, paddingHorizontal: 18, paddingVertical: 16, marginBottom: 12,
-  },
-  init: {
-    width: 50, height: 50, borderRadius: 25, backgroundColor: '#E2AA20', borderWidth: 1, borderColor: '#A87A10',
-    alignItems: 'center', justifyContent: 'center',
-  },
-  initAdd: { backgroundColor: '#F4F2EC', borderStyle: 'dashed', borderColor: 'rgba(20,19,17,0.45)' },
-  initMuted: { backgroundColor: '#F4F2EC', borderColor: 'rgba(20,19,17,0.2)' },
-  initTxt: { fontFamily: Fonts.semiBold, fontSize: 16, color: '#141311', letterSpacing: -0.3 },
-  initTxtAdd: { color: '#6B6656', fontSize: 24 },
-  role: { fontFamily: Fonts.semiBold, fontSize: 11, color: '#7F5A0B', letterSpacing: 1.4, textTransform: 'uppercase' },
-  name: { fontFamily: Fonts.semiBold, fontSize: 17, color: '#141311', letterSpacing: -0.34, marginTop: 4 },
-  code: { letterSpacing: 2 },
-  nameMuted: { color: 'rgba(10,10,10,0.45)', letterSpacing: -0.34 },
-  note: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: '#6B6656', paddingHorizontal: 4 },
-  edit: { paddingHorizontal: 13, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(20,19,17,0.16)' },
-  editT: { fontFamily: Fonts.semiBold, fontSize: 13, color: '#141311' },
+  head: { paddingTop: 26, paddingHorizontal: 22 },
+  h1: { fontFamily: Fonts.medium, fontSize: 29, lineHeight: 34, letterSpacing: -0.3, color: Dome.fg1 },
+  lead: { marginTop: 10, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, color: Dome.link },
+  invite: { marginTop: 22, marginHorizontal: 16 },
+  inviteIn: { paddingTop: 19, paddingRight: 19, paddingBottom: 19, paddingLeft: 23, gap: 14 },
+  inviteL: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  code: { marginTop: 2, fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, letterSpacing: 2, color: Dome.fg1 },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  pill: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 14, paddingRight: 18 },
+  pillT: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
+  sh: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingTop: 26, paddingHorizontal: 22, paddingBottom: 10 },
+  shT: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1 },
+  shN: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
+  list: { marginHorizontal: 16 },
+  listIn: { paddingVertical: 5 },
+  card: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 13, paddingLeft: 21, paddingRight: 17 },
+  line: { height: 1, marginLeft: 75, backgroundColor: 'rgba(255,255,255,0.10)' },
+  name: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  nameMuted: { color: Dome.muted },
+  role: { marginTop: 2, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  editT: { fontFamily: Fonts.regular, fontSize: 14, color: Dome.link },
+  note: { paddingHorizontal: 22, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2 },
 });
 
-// The link sheet's fields (the settings sheets' label and pills).
+// The link sheet's fields.
 const ed = StyleSheet.create({
   field: { marginBottom: 18 },
-  label: { fontFamily: Fonts.semiBold, fontSize: 10, color: Colors.secondary, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 },
-  value: { fontFamily: Fonts.semiBold, fontSize: 15.5, color: '#141311' },
+  label: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, paddingLeft: 4, marginBottom: 6 },
+  value: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1, paddingLeft: 4 },
   pillRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   pill: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20,
-    borderWidth: 0.5, borderColor: Colors.statCardBorder, backgroundColor: Colors.statCardBg,
+    flexDirection: 'row', alignItems: 'center', gap: 6, height: 44, paddingHorizontal: 18, borderRadius: 22,
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)', backgroundColor: 'rgba(255,255,255,0.04)',
   },
-  pillOn: { backgroundColor: Colors.black, borderColor: Colors.black },
-  pillT: { fontFamily: Fonts.medium, fontSize: 14, color: Colors.secondary },
-  hint: { fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 17, color: '#6B6656', marginTop: 8 },
-  err: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: '#A3281B', textAlign: 'center', marginBottom: 12 },
-  remove: { paddingVertical: 14, alignItems: 'center', marginTop: 6 },
-  removeT: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: '#A3281B' },
+  pillOn: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
+  pillT: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  pillTOn: { fontFamily: Fonts.semiBold, color: '#000000' },
+  hint: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: Dome.fg2, marginTop: 8, paddingLeft: 4 },
+  err: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: Dome.danger, textAlign: 'center', marginBottom: 12 },
+  remove: { height: 48, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
+  removeT: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.danger },
 });
 
-// Stats ▸ Settings sheets (`em`), with the code and a Copy button.
+// The sheets (DC-Approval surface).
 const em = StyleSheet.create({
-  sheet: { backgroundColor: Colors.white, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 24, paddingTop: 12, paddingBottom: 44 },
-  handle: { width: 32, height: 3, backgroundColor: 'rgba(13,13,18,0.1)', borderRadius: 2, alignSelf: 'center', marginBottom: 24 },
-  title: { fontFamily: Fonts.semiBold, fontSize: 17, color: Colors.black, marginBottom: 18, textAlign: 'center', letterSpacing: -0.2 },
-  code: { fontFamily: Fonts.bold, fontSize: 38, letterSpacing: 5, color: '#141311', textAlign: 'center' },
-  note: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: '#6B6656', textAlign: 'center', marginTop: 10, marginBottom: 22 },
-  saveBtn: { flexDirection: 'row', gap: 8, backgroundColor: Colors.black, borderRadius: 14, paddingVertical: 16, alignItems: 'center', justifyContent: 'center' },
-  saveBtnText: { fontFamily: Fonts.semiBold, fontSize: 15, color: Colors.white },
-  copyBtn: {
-    flexDirection: 'row', gap: 8, borderRadius: 14, paddingVertical: 15, alignItems: 'center', justifyContent: 'center', marginTop: 10,
-    borderWidth: 1, borderColor: 'rgba(13,13,18,0.14)',
-  },
-  copyBtnText: { fontFamily: Fonts.semiBold, fontSize: 15, color: Colors.black },
-  cancelBtn: { paddingVertical: 14, alignItems: 'center', marginTop: 4 },
-  cancelBtnText: { fontFamily: Fonts.regular, fontSize: 14, color: Colors.secondary },
+  sheet: { ...sheetFrame, paddingHorizontal: 20 },
+  handle: { width: 40, height: 4, backgroundColor: 'rgba(255,255,255,0.3)', borderRadius: 2, alignSelf: 'center', marginBottom: 18 },
+  title: { fontFamily: Fonts.medium, fontSize: 18, lineHeight: 22, color: Dome.fg1, marginBottom: 18, textAlign: 'center' },
+  code: { fontFamily: Fonts.medium, fontSize: 38, letterSpacing: 5, color: Dome.fg1, textAlign: 'center' },
+  note: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, textAlign: 'center', marginTop: 10, marginBottom: 22 },
+  cancelBtn: { height: 44, alignItems: 'center', justifyContent: 'center', marginTop: 6, marginBottom: -14 },
+  cancelBtnText: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
 });

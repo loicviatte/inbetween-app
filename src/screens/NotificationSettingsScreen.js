@@ -343,8 +343,8 @@ export default function NotificationSettingsScreen({ navigation, route }) {
   // A coach's own notifications (student requests, sync reminders, reviews)
   // aren't switchable one by one: only how they reach the phone is.
   const isCoach = !!route?.params?.coach;
-  // Only the coach's stack has 'CoachMainTabs': the dancer's settings are dark.
-  const dome = !isCoach && !(navigation.getState?.()?.routeNames || []).includes('CoachMainTabs');
+  // Dancers and coaches alike: the dark Dome look (a coach sees only Delivery).
+  const dome = true;
 
   if (dome) {
     const routes = navigation.getState?.()?.routes || [];
@@ -391,6 +391,7 @@ export default function NotificationSettingsScreen({ navigation, route }) {
               )}
             </DomeCard>
 
+            {!isCoach && (<>
             <SectionHead title="From your coach" count={coachName || undefined} style={dst.section} />
             <DomeCard tone="cool" style={dst.card} contentStyle={dst.cardContent}>
               <DomeSwitchRow first title="New focus points"
@@ -419,6 +420,7 @@ export default function NotificationSettingsScreen({ navigation, route }) {
               <DomeSwitchRow first={isChild} title="Possible duplicates" sub="When two of your focus points may be the same"
                 value={prefs.focus_reviews} onChange={(v) => setPref('focus_reviews', v)} />
             </DomeCard>
+            </>)}
 
             <TouchableOpacity
               style={[dst.mute, paused && dst.muteOn]}
@@ -434,7 +436,9 @@ export default function NotificationSettingsScreen({ navigation, route }) {
 
             <Text style={dst.note}>
               {isChild ? 'Under 18, nothing buzzes at night and nothing is sent to bring you back, like a focus point mastered. ' : ''}
-              {`${who} and your partner can always reach you with a request — everything else is yours to switch off.`}
+              {isCoach
+                ? 'Your students can always reach you with a request.'
+                : `${who} and your partner can always reach you with a request — everything else is yours to switch off.`}
             </Text>
           </ScrollView>
         </SafeAreaView>

@@ -6,27 +6,23 @@ import {
   ScrollView,
   TouchableOpacity,
   TextInput,
-  Pressable,
   Alert,
   Animated,
-  Easing,
-  Dimensions,
 } from 'react-native';
-import PullLogo from '../../components/PullLogo';
-import usePullDown, { PULL_REST } from '../../components/usePullDown';
-import { supabase } from '../../services/supabase/client';
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import MaskedView from '@react-native-masked-view/masked-view';
-import { useTabBarSpace } from '../../components/CustomTabBar';
-import Ionicons from '@expo/vector-icons/Ionicons';
-import Svg, { Circle } from 'react-native-svg';
-import { Fonts, Spacing } from '../../theme';
+import Svg, { Path, Circle } from 'react-native-svg';
+import PullLogo, { usePullRefresh } from '../../components/PullLogo';
+import { supabase } from '../../services/supabase/client';
+import { Fonts } from '../../theme';
+import { Dome, DomeType } from '../../theme/dome';
+import { DomeCard, Glass, Initials } from '../../components/dome';
+import { ArrowUpRight } from '../../components/dome/icons';
+import { useDomeTabBarSpace } from '../../components/dome/DomeTabBar';
 import { respondToCoachRequest } from '../../storage/coachStorage';
 import { setStudentAge } from '../../services/ageCheck';
 import { guardStudent } from '../../utils/studentLock';
 import { getMyCouples, getPendingCoupleCoachRequests, respondToCoupleCoachRequest, getCoupleReadiness } from '../../storage/coupleStorage';
-import { useGroupSwitch, Pulse, Bone, FadeIn } from '../../components/GroupSwitchSkeleton';
+import { useGroupSwitch, Pulse, FadeIn } from '../../components/GroupSwitchSkeleton';
 import useSlideSwap from '../../components/useSlideSwap';
 import CoachLinksView from '../../components/CoachLinksView';
 import { useCoachTabView } from '../../context/CoachTabView';
@@ -34,27 +30,15 @@ import { useCoachData } from '../../context/CoachDataContext';
 import { getStudentsReadiness } from '../../storage/storage';
 import { dateLabel } from '../../utils/dates';
 
-// ─── Coach ▸ Students (docs/design/coach-students.html) ─────────────────────
-// Students | Couples, a roster summary (ready vs behind, questions asked, focus
-// points to validate), Readiness | Last private lesson, then the roster in two
-// groups — Needs attention, On track. Each row: readiness ring, what's going
-// on, open focus points, and six weeks of practice.
+// ─── Coach ▸ Students (Dome · DC-CoachStudents) ─────────────────────────────
+// Under the top bar: how many students and how many are ready (a gold bar),
+// what needs the coach (to validate · questions → Action needed), Students |
+// Couples with sort (readiness ↔ last private lesson) and search, then the
+// roster in two groups — Needs attention, On track. Each row: the name, a
+// question chip, readiness % with its trend, a bar, focus points trained and
+// the last practice. The whole page scrolls; a pull refreshes it.
 
-const INK = '#0A0A0A';
-const INK_62 = 'rgba(10,10,10,0.62)';
-const LINE = 'rgba(10,10,10,0.12)';
-const PAGE = '#F2F0EB';
-const GOLD = '#E8B530';
-const GOLD_INK = '#8A6414';
-const RED = '#A8412F';
-const GREEN = '#7FB77E';
-// Rows dissolve as they slide under the toggle and behind the floating tab bar.
-const EDGE_FADE = 14;
-
-function initialsOf(name) {
-  const w = (name || '').trim().split(/\s+/).filter(Boolean);
-  return ((w[0]?.[0] || '?') + (w[1]?.[0] || '')).toUpperCase();
-}
+const RED = '#FF6B5E';
 
 function relative(iso) {
   if (!iso) return null;
@@ -74,202 +58,183 @@ function lessonDate(iso) {
   return dateLabel(d);
 }
 
+// The last practice, as the row's right-hand line.
+function practisedLabel(iso) {
+  if (!iso) return 'Never practised';
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+  if (days <= 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  return `${days} days ago`;
+}
+
 // ── Pieces ───────────────────────────────────────────────────────────────────
 
-function Avatar({ person, readiness, alert, gold, size = 44 }) {
-  const stroke = 2.5;
-  const r = size / 2 - stroke;
-  const circ = 2 * Math.PI * r;
-  const pct = readiness == null ? 0 : Math.max(0, Math.min(100, readiness));
-  const photo = person.photoUrl || person.photo_url || person.avatar_url;
-  const inner = size - 10;
+function trendOf(weeks) {
+  if (!weeks?.some(Boolean)) return 'flat';
+  const d = weeks[5] - weeks[4];
+  if (d > 0) return 'up';
+  if (d < 0) return 'down';
+  return 'flat';
+}
+
+// What's going on with a student, in one line.
+function statusOf(s) {
+  if (s.age_review_pending) return { text: 'Asked you to review their age', tone: 'warn' };
+  if (s.age_check === 'minor_pending') return { text: 'Awaiting verification', tone: 'muted' };
+  if (s.consent_status === 'pending') return { text: 'Awaiting parent approval', tone: 'muted' };
+  if (s.pendingQuestions > 0) {
+    return { text: `${s.pendingQuestions} pending question${s.pendingQuestions > 1 ? 's' : ''}`, tone: 'warn', practice: true };
+  }
+  if (s.needsReview) return { text: 'Focus points to validate', tone: 'warn' };
+  if (s.status !== 'on_track') {
+    const days = s.lastActiveDate ? Math.floor((Date.now() - new Date(s.lastActiveDate).getTime()) / 86400000) : null;
+    return { text: days == null ? 'No practice yet' : `No practice in ${days}d`, tone: 'bad', practice: true };
+  }
+  return { text: `Practised ${relative(s.lastActiveDate)}`, tone: 'ok', practice: true };
+}
+
+function ArrowCircle() {
   return (
-    <View style={{ width: size, height: size }}>
-      <Svg width={size} height={size} style={{ position: 'absolute', transform: [{ rotate: '-90deg' }] }}>
-        <Circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(10,10,10,0.1)" strokeWidth={stroke} />
-        {pct > 0 && (
-          <Circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={alert ? RED : GOLD} strokeWidth={stroke}
-            strokeDasharray={`${circ}`} strokeDashoffset={circ * (1 - pct / 100)} strokeLinecap="round" />
-        )}
-      </Svg>
-      <View style={[st.avInner, { width: inner, height: inner, borderRadius: inner / 2 }]}>
-        {photo ? (
-          <Image source={{ uri: photo }} style={{ width: inner, height: inner }} />
-        ) : gold ? (
-          <LinearGradient colors={['#F6D27A', GOLD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={st.avFill}>
-            <Text style={[st.avText, { color: INK }]}>{initialsOf(person.name)}</Text>
-          </LinearGradient>
-        ) : (
-          <Text style={st.avText}>{initialsOf(person.name)}</Text>
-        )}
-      </View>
+    <View style={st.arrow}>
+      <ArrowUpRight size={12} color={Dome.fg1} />
     </View>
   );
 }
 
-// Six weeks of finished sessions; this week in colour when there is one.
-function Sparkline({ weeks, alert }) {
-  const max = Math.max(1, ...weeks);
-  const empty = !weeks.some(Boolean);
+function TrendArrow({ trend }) {
+  if (trend === 'flat') return null;
+  const down = trend === 'down';
+  // In a baseline row iOS sets a view's top on the baseline; CSS sets its bottom there.
   return (
-    <View style={[st.spark, empty && { alignItems: 'center' }]}>
-      {weeks.map((v, i) => (
-        <View key={i} style={[
-          st.sparkBar,
-          { height: empty ? 2 : Math.max(2, Math.round((v / max) * 16)) },
-          !empty && i === weeks.length - 1 && v > 0 && { backgroundColor: alert ? RED : GOLD },
-          empty && { backgroundColor: 'rgba(10,10,10,0.1)' },
-        ]} />
+    <View style={{ transform: [{ translateY: -12 }] }}>
+      <Svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke={down ? RED : '#FFFFFF'} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round">
+        <Path d={down ? 'M12 5v14M6 13l6 6 6-6' : 'M12 19V5M6 11l6-6 6 6'} />
+      </Svg>
+    </View>
+  );
+}
+
+function QuestionChip({ count }) {
+  return (
+    <View style={st.chip}>
+      <Svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="#000000" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+        <Path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.2A8 8 0 1 1 20 12Z" />
+      </Svg>
+      <Text style={st.chipT}>{count}</Text>
+    </View>
+  );
+}
+
+// A student (or couple): name and chip, readiness, a bar, two lines.
+function Row({ name, readiness, trend, left, right, rightBright, rightTone, questions, reviewing, waiting, first, onPress, label }) {
+  const pct = readiness == null ? null : Math.max(0, Math.min(100, readiness));
+  return (
+    <DomeCard
+      style={[st.rowCard, !first && { marginTop: 10 }, waiting && { opacity: 0.5 }]}
+      contentStyle={st.rowIn}
+      onPress={onPress}
+      accessibilityLabel={label}
+    >
+      <View style={st.rowTop}>
+        <View style={st.nameWrap}>
+          <Text style={st.name} numberOfLines={1}>{name}</Text>
+          {reviewing ? (
+            <View style={[st.chip, { backgroundColor: Dome.gold }]}><Text style={st.chipT}>Tap to review</Text></View>
+          ) : questions > 0 ? <QuestionChip count={questions} /> : null}
+        </View>
+        <View style={st.pctWrap}>
+          {pct == null ? (
+            <Text style={st.pctNone}>—</Text>
+          ) : (
+            <>
+              <Text style={st.pct}>{readiness}</Text>
+              <Text style={st.pctSign}>%</Text>
+              <TrendArrow trend={trend} />
+            </>
+          )}
+        </View>
+        <ArrowCircle />
+      </View>
+      <View style={st.track}>
+        <View style={[st.fill, { width: `${pct || 0}%` }]} />
+      </View>
+      <View style={st.rowFoot}>
+        <Text style={st.footL} numberOfLines={1}>{left}</Text>
+        {right ? (
+          <Text style={[st.footR, rightBright && { color: Dome.fg1 }, rightTone === 'warn' && { color: Dome.gold }]} numberOfLines={1}>{right}</Text>
+        ) : null}
+      </View>
+    </DomeCard>
+  );
+}
+
+// The roster while a group switch loads: a section head and rows, as bones.
+function DBone({ w, h, r = 5, style }) {
+  return <View style={[{ width: w, height: h, borderRadius: r, backgroundColor: 'rgba(255,255,255,0.08)' }, style]} />;
+}
+function RosterBones() {
+  return (
+    <View>
+      <Pulse style={st.sectionHead}>
+        <DBone w={140} h={14} r={5} />
+        <DBone w={12} h={12} r={4} />
+      </Pulse>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <DomeCard key={i} style={[st.rowCard, i > 0 && { marginTop: 10 }]} contentStyle={st.rowIn}>
+          <Pulse style={{ gap: 12 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingTop: 4 }}>
+              <DBone w={i % 2 ? '44%' : '58%'} h={16} r={5} />
+              <DBone w={64} h={22} r={6} />
+            </View>
+            <DBone w="100%" h={4} r={2} />
+            <DBone w="62%" h={12} r={4} />
+          </Pulse>
+        </DomeCard>
       ))}
     </View>
   );
 }
 
-function trendOf(weeks) {
-  if (!weeks?.some(Boolean)) return { glyph: '—', tone: 'flat' };
-  const d = weeks[5] - weeks[4];
-  if (d > 0) return { glyph: '↑', tone: 'up' };
-  if (d < 0) return { glyph: '↓', tone: 'down' };
-  return { glyph: '—', tone: 'flat' };
-}
-
-// What's going on with a student, in one line.
-function statusOf(s) {
-  if (s.age_review_pending) return { text: 'Asked you to review their age', tone: 'warn', icon: 'person-circle-outline' };
-  if (s.age_check === 'minor_pending') return { text: 'Awaiting verification', tone: 'muted', icon: 'lock-closed-outline' };
-  if (s.consent_status === 'pending') return { text: 'Awaiting parent approval', tone: 'muted', icon: 'time-outline' };
-  if (s.pendingQuestions > 0) {
-    return { text: `${s.pendingQuestions} pending question${s.pendingQuestions > 1 ? 's' : ''}`, tone: 'warn', icon: 'chatbubble-outline' };
-  }
-  if (s.needsReview) return { text: 'Focus points to validate', tone: 'warn', icon: 'git-pull-request-outline' };
-  if (s.status !== 'on_track') {
-    const days = s.lastActiveDate ? Math.floor((Date.now() - new Date(s.lastActiveDate).getTime()) / 86400000) : null;
-    return { text: days == null ? 'No practice yet' : `No practice in ${days}d`, tone: 'bad', icon: 'warning-outline' };
-  }
-  return { text: `Practised ${relative(s.lastActiveDate)}`, tone: 'ok' };
-}
-
-function Row({ person, readiness, weeks, status, metrics, quiet, alert, gold, reviewing, waiting, questions, onPress }) {
-  const trend = trendOf(weeks);
+function SectionHead({ label, count, dot }) {
   return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [
-        st.row,
-        quiet && st.rowQuiet,
-        reviewing && st.rowReview,
-        waiting && { opacity: 0.5 },
-        pressed && { transform: [{ scale: 0.985 }] },
-      ]}
-      accessibilityRole="button"
-      accessibilityLabel={`${person.name}. ${status.text}`}
-    >
-      <Avatar person={person} readiness={readiness} alert={alert} gold={gold} size={quiet ? 38 : 44} />
-      <View style={st.body}>
-        <View style={st.nameRow}>
-          <Text style={st.name} numberOfLines={1}>{person.name}</Text>
-          {reviewing ? (
-            <View style={st.reviewChip}><Text style={st.reviewChipT}>Tap to review</Text></View>
-          ) : questions > 0 ? (
-            <View style={st.qChip}>
-              <Ionicons name="chatbubble-outline" size={9} color={GOLD_INK} />
-              <Text style={st.qChipT}>{questions}</Text>
-            </View>
-          ) : null}
-        </View>
-        <View style={st.statusRow}>
-          {status.icon ? (
-            <Ionicons name={status.icon} size={12}
-              color={status.tone === 'bad' ? RED : status.tone === 'warn' ? GOLD_INK : INK_62} />
-          ) : null}
-          <Text numberOfLines={1} style={[
-            st.status,
-            status.tone === 'bad' && st.statusBad,
-            status.tone === 'warn' && st.statusWarn,
-          ]}>{status.text}</Text>
-        </View>
-        {metrics ? <Text style={st.metrics} numberOfLines={1}>{metrics}</Text> : null}
+    <View style={st.sectionHead}>
+      <View style={st.sectionL}>
+        {dot ? <View style={st.sectionDot} /> : null}
+        <Text style={st.sectionT}>{label}</Text>
       </View>
-      {(
-        <View style={st.right}>
-          {readiness == null ? (
-            <Text style={[st.pct, { color: 'rgba(10,10,10,0.34)' }]}>—</Text>
-          ) : (
-            <Text style={[st.pct, alert && { color: RED }]}>
-              {readiness}%
-              <Text style={[st.trend, trend.tone === 'down' && { color: RED }, trend.tone === 'flat' && { color: 'rgba(10,10,10,0.64)' }]}>
-                {' '}{trend.glyph}
-              </Text>
-            </Text>
-          )}
-          <Sparkline weeks={weeks} alert={alert} />
-        </View>
-      )}
-      <Ionicons name="chevron-forward" size={13} color="rgba(10,10,10,0.26)" />
-    </Pressable>
+      <Text style={st.sectionN}>{count}</Text>
+    </View>
   );
 }
 
-// The roster while a group switch loads: a section head and rows, as bones.
-function RosterBones() {
+function RequestRow({ name, sub, onAccept, onReject, couple, first }) {
   return (
     <View>
-      <Pulse style={st.groupHead}>
-        <Bone w={96} h={9} r={4} />
-        <View style={st.groupRule} />
-        <Bone w={14} h={10} r={4} />
-      </Pulse>
-      <View style={st.rows}>
-        {[0, 1, 2, 3, 4].map((i) => (
-          <View key={i} style={st.row}>
-            <Pulse style={st.boneRow}>
-              <Bone w={44} h={44} r={22} />
-              <View style={[st.body, { gap: 7 }]}>
-                <Bone w={i % 2 ? '48%' : '62%'} h={12} r={4} />
-                <Bone w="38%" h={9} r={4} />
-                <Bone w="70%" h={8} r={4} />
-              </View>
-              <View style={st.right}>
-                <Bone w={40} h={16} r={4} />
-                <Bone w="100%" h={12} r={3} />
-              </View>
-            </Pulse>
+      {!first ? <View style={st.reqLine} /> : null}
+      <View style={st.reqRow}>
+        {couple ? (
+          <View style={[st.reqAv, { backgroundColor: Dome.blue }]}>
+            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+              <Circle cx="9" cy="8.5" r="3.4" />
+              <Path d="M2.8 19.5c.6-3.3 3.1-5.3 6.2-5.3s5.6 2 6.2 5.3M15.5 5.3a3.3 3.3 0 0 1 0 6.4M17.6 14.6c2 .6 3.3 2.3 3.6 4.9" />
+            </Svg>
           </View>
-        ))}
+        ) : (
+          <Initials name={name} size={40} />
+        )}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={st.reqName} numberOfLines={1}>{name}</Text>
+          <Text style={st.reqSub} numberOfLines={1}>{sub}</Text>
+        </View>
+        <TouchableOpacity onPress={onReject} activeOpacity={0.75} accessibilityRole="button" accessibilityLabel="Decline">
+          <Glass radius={22} style={st.reqBtn}>
+            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.2} strokeLinecap="round"><Path d="M6 6l12 12M18 6L6 18" /></Svg>
+          </Glass>
+        </TouchableOpacity>
+        <TouchableOpacity style={[st.reqBtn, st.reqAccept]} onPress={onAccept} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Accept">
+          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#000000" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round"><Path d="M5 12.5l4.5 4.5L19 7.5" /></Svg>
+        </TouchableOpacity>
       </View>
-    </View>
-  );
-}
-
-function GroupHead({ label, count, tone }) {
-  return (
-    <View style={st.groupHead}>
-      <View style={[st.groupDot, { backgroundColor: tone === 'ok' ? GOLD : RED }]} />
-      <Text style={st.groupLabel}>{label}</Text>
-      <View style={st.groupRule} />
-      <Text style={st.groupCount}>{count}</Text>
-    </View>
-  );
-}
-
-function RequestRow({ name, sub, onAccept, onReject, icon }) {
-  return (
-    <View style={st.requestRow}>
-      {icon ? (
-        <View style={st.reqIcon}><Ionicons name={icon} size={16} color="#FFFFFF" /></View>
-      ) : (
-        <View style={st.reqAv}><Text style={st.avText}>{initialsOf(name)}</Text></View>
-      )}
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={st.name} numberOfLines={1}>{name}</Text>
-        <Text style={st.status} numberOfLines={1}>{sub}</Text>
-      </View>
-      <TouchableOpacity style={st.rejectBtn} onPress={onReject} activeOpacity={0.8} accessibilityLabel="Decline">
-        <Ionicons name="close" size={16} color={INK_62} />
-      </TouchableOpacity>
-      <TouchableOpacity style={st.acceptBtn} onPress={onAccept} activeOpacity={0.85} accessibilityLabel="Accept">
-        <Ionicons name="checkmark" size={16} color="#FFFFFF" />
-      </TouchableOpacity>
     </View>
   );
 }
@@ -283,7 +248,7 @@ export default function CoachHomeScreen({ navigation, route }) {
     students: allStudents, styleStudents: students, styleFilter, styleCategory, canSwitchStyle, user,
     requests, initialLoading: loading, refresh, updateRequests,
   } = useCoachData();
-  const tabBarSpace = useTabBarSpace();
+  const tabBarSpace = useDomeTabBarSpace();
   const { linksOpen } = useCoachTabView(); // the header's link button
 
   // Lesson readiness % per student — the ring and the number on each row.
@@ -466,10 +431,21 @@ export default function CoachHomeScreen({ navigation, route }) {
   }
   useEffect(() => { loadCouples(); }, [styleCategory]);
 
-  // ── Pull to refresh, from the fixed top ──
-  const pull = usePullDown(async () => {
-    lastReadinessSigRef.current = null;   // readiness is re-read even if the roster is the same
-    await Promise.all([refresh(), loadCouples()]);
+  // ── Pull to refresh: the page scrolls, the InBetween mark draws in the gap ──
+  const [refreshing, setRefreshing] = useState(false);
+  const scrollRef = useRef(null);
+  async function handleRefresh() {
+    setRefreshing(true);
+    try {
+      lastReadinessSigRef.current = null;   // readiness is re-read even if the roster is the same
+      await Promise.all([refresh(), loadCouples()]);
+    } catch {}
+    setRefreshing(false);
+  }
+  const pull = usePullRefresh({
+    refreshing,
+    onRefresh: () => handleRefresh(),
+    scrollToTop: () => scrollRef.current?.scrollTo({ y: 0, animated: true }),
   });
 
   async function handleAcceptCoupleCoach(reqId) {
@@ -517,30 +493,44 @@ export default function CoachHomeScreen({ navigation, route }) {
   const openStudent = (s) =>
     guardStudent(s, () => navigation.navigate('StudentDetail', { studentId: s.id, studentName: s.name }), () => refresh());
 
-  if (linksOpen) return <View style={st.page}><CoachLinksView bottomSpace={tabBarSpace} /></View>;
 
-  function studentRow(s, quiet, showLast) {
+  // The navigator draws the top bar and the Dome ground behind all tabs: this
+  // screen is transparent and starts right under the bar.
+  const padTop = 0;
+
+  if (linksOpen) {
+    return (
+      <View style={st.page}>
+        <CoachLinksView bottomSpace={tabBarSpace} topSpace={padTop} />
+      </View>
+    );
+  }
+
+  function studentRow(s, i, attentionRow, showLast) {
     const readiness = readinessByStudent[s.id] ?? null;
     const status = statusOf(s);
     const open = s.activeFocuses || 0;
     const trained = s.fpSincePrivate || 0;
-    const metrics = showLast
+    const left = showLast
       ? `Last private · ${lessonDate(s.lastPrivateClassDate)}`
-      : `${open} focus open · ${trained} trained since lesson`;
+      : `${trained} of ${open} focus point${open === 1 ? '' : 's'} trained`;
+    // The right line: what's going on when it needs saying, else the last practice.
+    const right = status.practice ? practisedLabel(s.lastActiveDate) : status.text;
     return (
       <Row
         key={s.id}
-        person={s}
+        first={i === 0}
+        name={s.name}
         readiness={readiness}
-        weeks={s.weeklySessions || [0, 0, 0, 0, 0, 0]}
-        status={status}
-        metrics={metrics}
-        quiet={quiet}
-        alert={status.tone === 'bad'}
-        gold={s.status === 'on_track'}
+        trend={trendOf(s.weeklySessions)}
+        left={left}
+        right={right}
+        rightBright={attentionRow}
+        rightTone={status.practice ? null : status.tone}
+        questions={s.pendingQuestions || 0}
         reviewing={!!s.age_review_pending}
         waiting={s.age_check === 'minor_pending' && !s.age_review_pending}
-        questions={s.pendingQuestions || 0}
+        label={`${s.name}. ${readiness == null ? 'No readiness yet' : `${readiness}% ready`}. ${left}. ${status.text}`}
         onPress={() => openStudent(s)}
       />
     );
@@ -552,311 +542,318 @@ export default function CoachHomeScreen({ navigation, route }) {
   const total = isStudents ? students.length : couples.length;
   const ready = isStudents ? onTrack.length : couples.filter((c) => (c.readiness ?? 0) >= 50).length;
   const behind = total - ready;
+  const readyShare = total > 0 ? ready / total : 0;
+  const needYou = asked + toValidate;
 
   return (
     <View style={st.page}>
-      {/* The InBetween mark, drawn by the pull, turning while the roster reloads. */}
-      <Animated.View
-        pointerEvents="none"
-        style={[st.pullLogo, { opacity: pull.logoOpacity }]}
-      >
-        <PullLogo ref={pull.logoRef} refreshing={pull.refreshing} />
-      </Animated.View>
-      <Animated.View style={{ flex: 1, transform: [{ translateY: pull.pullY }] }}>
-      {/* Fixed: titles, summary and the Readiness | Last private lesson toggle.
-          Only the roster below it scrolls; pulling this part down refreshes. */}
-      <View style={st.fixed} {...pull.panHandlers}>
-        {/* Students / Couples, and search */}
-        <View style={st.titleRow}>
-          <TouchableOpacity onPress={() => setView('students')} activeOpacity={0.7}>
-            <Text style={[st.title, !studentsOn && st.titleOff]}>Students</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setView('couples')} activeOpacity={0.7}>
-            <Text style={[st.title, studentsOn && st.titleOff]}>Couples</Text>
-          </TouchableOpacity>
-          <View style={{ flex: 1 }} />
-          {studentsOn && (
-            <TouchableOpacity
-              style={[st.iconBtn, searchOpen && st.iconBtnOn]}
-              onPress={() => { setSearchOpen((v) => !v); if (searchOpen) setSearchQuery(''); }}
-              activeOpacity={0.7}
-              accessibilityLabel="Search students"
-            >
-              <Ionicons name="search" size={17} color={searchOpen ? '#FFFFFF' : INK} />
-            </TouchableOpacity>
-          )}
+      {pull.ios ? (
+        <View pointerEvents="none" style={[st.pullLogo, { top: padTop + 14 }]}>
+          <PullLogo ref={pull.logoRef} refreshing={refreshing} />
         </View>
-
-        {searchOpen && studentsOn && (
-          <View style={st.search}>
-            <Ionicons name="search" size={15} color={INK_62} />
-            <TextInput style={st.searchInput} value={searchQuery} onChangeText={setSearchQuery}
-              placeholder="Search students…" placeholderTextColor="rgba(10,10,10,0.4)" autoFocus clearButtonMode="while-editing" />
-          </View>
-        )}
-
-        {/* Roster summary */}
+      ) : null}
+      <ScrollView
+        ref={scrollRef}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingTop: padTop, paddingBottom: tabBarSpace + 24 }}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        {...pull.scrollProps}
+      >
+        {/* ── Roster summary ── */}
         <Animated.View style={[st.sum, viewSlideStyle]}>
           <View style={st.sumTop}>
             {bones
-              ? <Pulse><Bone w={40} h={30} r={7} style={{ marginTop: 2 }} /></Pulse>
-              : <Text style={st.sumCount}>{total}</Text>}
-            <Text style={st.sumLabel}>{isStudents ? 'Students' : 'Couples'}</Text>
+              ? <Pulse><DBone w={64} h={46} r={8} style={{ marginVertical: 4 }} /></Pulse>
+              : <Text style={st.sumCount} allowFontScaling={false}>{total}</Text>}
+            <Text style={st.sumLabel}>{isStudents ? (total === 1 ? 'student' : 'students') : (total === 1 ? 'couple' : 'couples')}</Text>
+          </View>
+          <View style={st.bar}>
+            <View style={st.barLine} />
+            {!bones && readyShare > 0 ? (
+              <>
+                <LinearGradient
+                  colors={['rgba(232,181,48,0)', Dome.gold]}
+                  start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+                  style={[st.barGlow, { width: `${readyShare * 100}%` }]}
+                />
+                <LinearGradient
+                  colors={['rgba(232,181,48,0.18)', Dome.gold, Dome.goldSoft]}
+                  locations={[0, 0.5, 1]}
+                  start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+                  style={[st.barFill, { width: `${readyShare * 100}%` }]}
+                />
+              </>
+            ) : null}
           </View>
           {bones ? (
-            <Pulse style={{ gap: 11 }}>
-              <Bone w="100%" h={9} r={3} />
-              <View style={st.legend}>
-                <Bone w={62} h={9} r={4} style={{ marginVertical: 2 }} />
-                <Bone w={62} h={9} r={4} style={{ marginLeft: 'auto', marginVertical: 2 }} />
-              </View>
-            </Pulse>
-          ) : total > 0 && (
-            <>
-              <View style={st.bar}>
-                {ready > 0 && <View style={[st.barSeg, { flex: ready, backgroundColor: GREEN }]} />}
-                {behind > 0 && <View style={[st.barSeg, { flex: behind, backgroundColor: GOLD }]} />}
-              </View>
-              <View style={st.legend}>
-                <View style={st.legendItem}><View style={[st.legendDot, { backgroundColor: GREEN }]} /><Text style={st.legendT}><Text style={st.legendB}>{ready}</Text> ready</Text></View>
-                <View style={[st.legendItem, { marginLeft: 'auto' }]}><View style={[st.legendDot, { backgroundColor: GOLD }]} /><Text style={st.legendT}><Text style={st.legendB}>{behind}</Text> behind</Text></View>
-              </View>
-            </>
-          )}
-          {isStudents && bones && (
-            <View style={st.chips}>
-              {[0, 1].map((i) => (
-                <Pulse key={i} style={st.chip}>
-                  <Bone w={22} h={18} r={5} />
-                  <Bone w="60%" h={8} r={4} />
-                </Pulse>
-              ))}
-            </View>
-          )}
-          {isStudents && !bones && (
-            <View style={st.chips}>
-              <TouchableOpacity style={[st.chip, asked === 0 && st.chipZero]} onPress={() => navigation.navigate('ActionNeeded', { tab: 'questions' })} activeOpacity={0.8}>
-                <Text style={[st.chipN, asked === 0 && st.chipNZero]}>{asked}</Text>
-                <Text style={st.chipL}>Asked</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[st.chip, toValidate > 0 && st.chipAlert]} onPress={() => navigation.navigate('ActionNeeded', { tab: 'focus' })} activeOpacity={0.8}>
-                <Text style={[st.chipN, toValidate > 0 ? { color: RED } : st.chipNZero]}>{toValidate}</Text>
-                <Text style={[st.chipL, toValidate > 0 && { color: '#8E3627' }]}>To validate</Text>
-                {toValidate > 0 && <View style={st.chipDot} />}
-              </TouchableOpacity>
+            <Pulse style={st.legend}><DBone w={60} h={12} r={4} style={{ marginVertical: 3 }} /><DBone w={60} h={12} r={4} style={{ marginVertical: 3 }} /></Pulse>
+          ) : (
+            <View style={st.legend}>
+              <Text style={st.legendReady}>{ready} ready</Text>
+              <Text style={st.legendBehind}>{behind} behind</Text>
             </View>
           )}
         </Animated.View>
 
-        {/* Readiness | Last private lesson */}
-        <View style={st.tabs}>
-          {[['readiness', 'Readiness'], ['last', 'Last private lesson']].map(([key, label]) => (
-            <TouchableOpacity key={key} style={[st.tab, tab === key && st.tabOn]} onPress={() => setTab(key)} activeOpacity={0.7}>
-              <Text style={[st.tabT, tab === key && st.tabTOn]}>{label}</Text>
+        {/* ── What needs the coach ── */}
+        {isStudents && (
+          <DomeCard
+            style={st.need}
+            contentStyle={st.needIn}
+            onPress={() => navigation.navigate('ActionNeeded', { tab: toValidate > 0 ? 'focus' : 'questions' })}
+            accessibilityLabel={`${needYou} need you: ${toValidate} to validate, ${asked} question${asked === 1 ? '' : 's'}`}
+          >
+            {bones ? (
+              <Pulse style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                <DBone w={22} h={30} r={6} />
+                <View style={{ height: 41, justifyContent: 'center', gap: 8 }}><DBone w={80} h={14} r={4} /><DBone w={160} h={12} r={4} /></View>
+              </Pulse>
+            ) : (
+              <>
+                <Text style={st.needN}>{needYou}</Text>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={st.needT}>need you</Text>
+                  <Text style={st.needS} numberOfLines={1}>
+                    {`${toValidate} to validate · ${asked} question${asked === 1 ? '' : 's'}`}
+                  </Text>
+                </View>
+              </>
+            )}
+            <ArrowCircle />
+          </DomeCard>
+        )}
+
+        {/* ── Students | Couples, sort, search ── */}
+        <View style={st.controls}>
+          <Glass radius={24} style={st.seg} accessibilityRole="tablist">
+            {[['students', 'Students'], ['couples', 'Couples']].map(([key, label]) => {
+              const on = (key === 'students') === studentsOn;
+              return (
+                <TouchableOpacity
+                  key={key}
+                  onPress={() => setView(key)}
+                  activeOpacity={0.75}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: on }}
+                  style={[st.segItem, on && st.segOn]}
+                >
+                  <Text style={[st.segT, on && st.segTOn]}>{label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </Glass>
+          <View style={st.ctrlBtns}>
+            <TouchableOpacity
+              onPress={() => setTab((t) => (t === 'readiness' ? 'last' : 'readiness'))}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel={tab === 'last' ? 'Sorted by last private lesson. Sort by readiness' : 'Sorted by readiness. Sort by last private lesson'}
+            >
+              <Glass radius={24} style={[st.ctrlBtn, tab === 'last' && st.ctrlBtnOn]}>
+                <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={tab === 'last' ? '#000000' : '#FFFFFF'} strokeWidth={2} strokeLinecap="round">
+                  <Path d="M4 7h16M7 12h10M10 17h4" />
+                </Svg>
+              </Glass>
             </TouchableOpacity>
-          ))}
-        </View>
-      </View>
-
-      <MaskedView
-        style={{ flex: 1 }}
-        maskElement={
-          <View style={{ flex: 1 }}>
-            <LinearGradient colors={['transparent', '#000']} style={{ height: EDGE_FADE }} />
-            <View style={{ flex: 1, backgroundColor: '#000' }} />
-            <LinearGradient
-              colors={['#000', 'rgba(0,0,0,0.5)', 'transparent']}
-              locations={[0, 0.55, 1]}
-              style={{ height: tabBarSpace + 34 }}
-            />
+            {studentsOn && (
+              <TouchableOpacity
+                onPress={() => { setSearchOpen((v) => !v); if (searchOpen) setSearchQuery(''); }}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel="Search students"
+                accessibilityState={{ expanded: searchOpen }}
+              >
+                <Glass radius={24} style={[st.ctrlBtn, searchOpen && st.ctrlBtnOn]}>
+                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={searchOpen ? '#000000' : '#FFFFFF'} strokeWidth={2} strokeLinecap="round">
+                    <Circle cx="11" cy="11" r="6.5" />
+                    <Path d="M16 16l4 4" />
+                  </Svg>
+                </Glass>
+              </TouchableOpacity>
+            )}
           </View>
-        }
-      >
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={[st.scroll, { paddingBottom: tabBarSpace + 40 }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-      <Animated.View style={viewSlideStyle}>
-      <Animated.View style={tabSlideStyle}>
-        {/* Requests waiting on the coach */}
-        {isStudents && requests.length > 0 && (
-          <>
-            <GroupHead label="Requests" count={requests.length} tone="ok" />
-            <View style={st.rows}>
-              {requests.map((r) => (
-                <RequestRow key={r.id} name={r.name}
-                  sub={r.consentStatus === 'pending' ? 'Awaiting parent approval'
-                    : r.category === 'latin' ? 'Wants a Latin coach' : r.category === 'ballroom' ? 'Wants a Ballroom coach' : 'Wants to be coached'}
-                  onAccept={() => handleAccept(r.id)} onReject={() => handleReject(r.id)} />
-              ))}
-            </View>
-          </>
-        )}
-        {!isStudents && coupleReqs.length > 0 && (
-          <>
-            <GroupHead label="Requests" count={coupleReqs.length} tone="ok" />
-            <View style={st.rows}>
-              {coupleReqs.map((r) => (
-                <RequestRow key={r.id} icon="people" name={r.coupleName} sub={`Wants you as their ${r.category} couple coach`}
-                  onAccept={() => handleAcceptCoupleCoach(r.id)} onReject={() => handleRejectCoupleCoach(r.id)} />
-              ))}
-            </View>
-          </>
+        </View>
+
+        {searchOpen && studentsOn && (
+          <View style={st.search}>
+            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={Dome.fg2} strokeWidth={2} strokeLinecap="round">
+              <Circle cx="11" cy="11" r="6.5" />
+              <Path d="M16 16l4 4" />
+            </Svg>
+            <TextInput style={st.searchInput} value={searchQuery} onChangeText={setSearchQuery}
+              placeholder="Search students…" placeholderTextColor={Dome.muted} autoFocus clearButtonMode="while-editing"
+              keyboardAppearance="dark" selectionColor={Dome.gold} />
+          </View>
         )}
 
-        {bones ? (
-          <RosterBones />
-        ) : (
-        <FadeIn>
-        {isStudents ? (
-          filteredStudents.length === 0 ? (
-            <Text style={st.empty}>
-              {searchQuery.trim() ? `Nobody matches “${searchQuery.trim()}”.`
-                : allStudents.length > 0 ? `No ${styleFilter === 'ballroom' ? 'Ballroom' : 'Latin'} students yet.`
-                : 'No students yet. Share your invite code from Students ▸ Links to add them.'}
-            </Text>
-          ) : shownTab === 'readiness' ? (
+        <Animated.View style={viewSlideStyle}>
+        <Animated.View style={tabSlideStyle}>
+          {/* Requests waiting on the coach */}
+          {isStudents && requests.length > 0 && (
             <>
-              {attention.length > 0 && (
-                <>
-                  <GroupHead label="Needs attention" count={attention.length} tone="bad" />
-                  <View style={st.rows}>{attention.map((s) => studentRow(s, false, false))}</View>
-                </>
-              )}
-              {onTrack.length > 0 && (
-                <>
-                  <GroupHead label="On track" count={onTrack.length} tone="ok" />
-                  <View style={st.rows}>{onTrack.map((s) => studentRow(s, true, false))}</View>
-                </>
-              )}
+              <SectionHead label="Requests" count={requests.length} />
+              <DomeCard style={st.rowCard} contentStyle={st.reqCard}>
+                {requests.map((r, i) => (
+                  <RequestRow key={r.id} first={i === 0} name={r.name}
+                    sub={r.consentStatus === 'pending' ? 'Awaiting parent approval'
+                      : r.category === 'latin' ? 'Wants a Latin coach' : r.category === 'ballroom' ? 'Wants a Ballroom coach' : 'Wants to be coached'}
+                    onAccept={() => handleAccept(r.id)} onReject={() => handleReject(r.id)} />
+                ))}
+              </DomeCard>
             </>
+          )}
+          {!isStudents && coupleReqs.length > 0 && (
+            <>
+              <SectionHead label="Requests" count={coupleReqs.length} />
+              <DomeCard style={st.rowCard} contentStyle={st.reqCard}>
+                {coupleReqs.map((r, i) => (
+                  <RequestRow key={r.id} first={i === 0} couple name={r.coupleName} sub={`Wants you as their ${r.category} couple coach`}
+                    onAccept={() => handleAcceptCoupleCoach(r.id)} onReject={() => handleRejectCoupleCoach(r.id)} />
+                ))}
+              </DomeCard>
+            </>
+          )}
+
+          {bones ? (
+            <RosterBones />
+          ) : (
+          <FadeIn>
+          {isStudents ? (
+            filteredStudents.length === 0 ? (
+              <Text style={st.empty}>
+                {searchQuery.trim() ? `Nobody matches “${searchQuery.trim()}”.`
+                  : allStudents.length > 0 ? `No ${styleFilter === 'ballroom' ? 'Ballroom' : 'Latin'} students yet.`
+                  : 'No students yet. Share your invite code from Students ▸ Links to add them.'}
+              </Text>
+            ) : shownTab === 'readiness' ? (
+              <>
+                {attention.length > 0 && (
+                  <>
+                    <SectionHead label="Needs attention" count={attention.length} dot />
+                    {attention.map((s, i) => studentRow(s, i, true, false))}
+                  </>
+                )}
+                {onTrack.length > 0 && (
+                  <>
+                    <SectionHead label="On track" count={onTrack.length} />
+                    {onTrack.map((s, i) => studentRow(s, i, false, false))}
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                <SectionHead label="Longest since a private lesson" count={byLastPrivate.length} />
+                {byLastPrivate.map((s, i) => studentRow(s, i, false, true))}
+              </>
+            )
+          ) : couples.length === 0 ? (
+            <Text style={st.empty}>
+              {allCouples.length > 0 ? `No ${styleFilter === 'ballroom' ? 'Ballroom' : 'Latin'} couples yet.`
+                : 'No couples yet. When a couple picks you as their couple coach, they’ll appear here.'}
+            </Text>
           ) : (
             <>
-              <GroupHead label="Longest since a private lesson" count={byLastPrivate.length} tone="bad" />
-              <View style={st.rows}>{byLastPrivate.map((s) => studentRow(s, false, true))}</View>
-            </>
-          )
-        ) : couples.length === 0 ? (
-          <Text style={st.empty}>
-            {allCouples.length > 0 ? `No ${styleFilter === 'ballroom' ? 'Ballroom' : 'Latin'} couples yet.`
-              : 'No couples yet. When a couple picks you as their couple coach, they’ll appear here.'}
-          </Text>
-        ) : (
-          <>
-            <GroupHead label={shownTab === 'last' ? 'Longest since a private lesson' : 'Couples'} count={couples.length} tone="ok" />
-            <View style={st.rows}>
-              {(shownTab === 'last' ? couplesByLastPrivate : couples).map((c) => (
+              <SectionHead label={shownTab === 'last' ? 'Longest since a private lesson' : 'Couples'} count={couples.length} />
+              {(shownTab === 'last' ? couplesByLastPrivate : couples).map((c, i) => (
                 <Row
                   key={c.coupleId}
-                  person={{ id: c.coupleId, name: c.name }}
+                  first={i === 0}
+                  name={c.name}
                   readiness={c.readiness ?? null}
-                  weeks={[0, 0, 0, 0, 0, 0]}
-                  status={{ text: c.lastClassDate ? `Last private · ${lessonDate(c.lastClassDate)}` : 'No private lesson yet', tone: 'ok' }}
-                  alert={false}
-                  gold
+                  trend="flat"
+                  left={c.lastClassDate ? `Last private · ${lessonDate(c.lastClassDate)}` : 'No private lesson yet'}
+                  label={`${c.name}. ${c.readiness == null ? 'No readiness yet' : `${c.readiness}% ready`}`}
                   onPress={() => navigation.navigate('CoupleDetail', { coupleId: c.coupleId, coupleName: c.name })}
                 />
               ))}
-            </View>
-          </>
-        )}
-        </FadeIn>
-        )}
-      </Animated.View>
-      </Animated.View>
+            </>
+          )}
+          </FadeIn>
+          )}
+        </Animated.View>
+        </Animated.View>
       </ScrollView>
-      </MaskedView>
-      </Animated.View>
     </View>
   );
 }
 
 const st = StyleSheet.create({
-  page: { flex: 1, backgroundColor: PAGE },
-  fixed: { paddingHorizontal: Spacing.side },
-  pullLogo: { position: 'absolute', top: (PULL_REST - 27) / 2, left: 0, right: 0, alignItems: 'center' },
-  scroll: { paddingHorizontal: Spacing.side, paddingBottom: 120 },
+  page: { flex: 1 },
+  pullLogo: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+  arrow: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center' },
 
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingTop: 12 },
-  title: { fontFamily: Fonts.bold, fontSize: 28, letterSpacing: -1.1, lineHeight: 32, color: INK },
-  titleOff: { color: 'rgba(10,10,10,0.32)' },
-  iconBtn: {
-    width: 36, height: 36, borderRadius: 11, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center',
-    shadowColor: INK, shadowOpacity: 0.07, shadowOffset: { width: 0, height: 1 }, shadowRadius: 2, elevation: 1,
-  },
-  iconBtnOn: { backgroundColor: INK },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, backgroundColor: '#FFFFFF', borderRadius: 12, paddingHorizontal: 12, height: 42 },
-  searchInput: { flex: 1, fontFamily: Fonts.regular, fontSize: 14.5, color: INK, padding: 0 },
-
-  sum: { marginTop: 16, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: LINE, gap: 11 },
+  // Summary (padding 28 22 0)
+  sum: { paddingTop: 28, paddingHorizontal: 22 },
   sumTop: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
-  sumCount: { fontFamily: Fonts.bold, fontSize: 32, letterSpacing: -1.6, lineHeight: 32, color: INK },
-  sumLabel: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.3, textTransform: 'uppercase', color: INK_62, paddingBottom: 4 },
-  bar: { flexDirection: 'row', gap: 3, height: 9 },
-  barSeg: { borderRadius: 3 },
-  legend: { flexDirection: 'row', alignItems: 'center' },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  legendDot: { width: 6, height: 6, borderRadius: 3 },
-  legendT: { fontFamily: Fonts.regular, fontSize: 10.5, color: INK_62 },
-  legendB: { fontFamily: Fonts.bold, color: INK },
-  chips: { flexDirection: 'row', gap: 8, paddingTop: 3 },
-  chip: {
-    flex: 1, backgroundColor: '#FFFFFF', borderRadius: 14, paddingVertical: 9, paddingHorizontal: 11, gap: 4,
-    borderWidth: 1, borderColor: 'rgba(10,10,10,0.07)',
+  // Michroma sits high in its iOS line box: a taller box pulled back by margins.
+  sumCount: { fontFamily: DomeType.numeric, fontSize: 52, lineHeight: 70, marginTop: -8, marginBottom: -8, letterSpacing: -2, color: Dome.fg1 },
+  sumLabel: { fontFamily: Fonts.regular, fontSize: 17, lineHeight: 22, color: Dome.link, marginBottom: -1 },
+  bar: { height: 5, marginTop: 14 },
+  barLine: { position: 'absolute', left: 0, right: 0, top: 2, height: 1, backgroundColor: 'rgba(255,255,255,0.46)' },
+  barGlow: { position: 'absolute', left: 0, top: -3, height: 11, borderRadius: 6, opacity: 0.22 },
+  barFill: { position: 'absolute', left: 0, top: 0, height: 5, borderRadius: 3 },
+  legend: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
+  legendReady: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.gold },
+  legendBehind: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg1 },
+
+  // "need you" card (margin 20 16 0, padding 14 14 14 20 +1 for the rim)
+  need: { marginTop: 20, marginHorizontal: 16 },
+  needIn: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingTop: 15, paddingBottom: 15, paddingLeft: 21, paddingRight: 15 },
+  needN: { fontFamily: Fonts.medium, fontSize: 34, lineHeight: 36, color: Dome.fg1 },
+  needT: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  needS: { marginTop: 2, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+
+  // Students | Couples, sort, search (padding 20 16 0)
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 20, paddingHorizontal: 16 },
+  seg: { height: 48, flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 5 },
+  segItem: { height: 38, paddingHorizontal: 18, borderRadius: 19, justifyContent: 'center' },
+  segOn: { backgroundColor: '#FFFFFF' },
+  segT: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  segTOn: { fontFamily: Fonts.semiBold, color: '#000000' },
+  ctrlBtns: { flexDirection: 'row', gap: 8 },
+  ctrlBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  ctrlBtnOn: { backgroundColor: '#FFFFFF' },
+  search: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, marginHorizontal: 16, height: 48, borderRadius: 24,
+    paddingHorizontal: 16, backgroundColor: 'rgba(0,0,0,0.30)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
   },
-  chipZero: {},
-  chipAlert: { backgroundColor: '#FCF1EE', borderColor: 'rgba(168,65,47,0.28)' },
-  chipN: { fontFamily: Fonts.bold, fontSize: 19, letterSpacing: -0.85, lineHeight: 20, color: INK },
-  chipNZero: { color: 'rgba(10,10,10,0.34)' },
-  chipL: { fontFamily: Fonts.semiBold, fontSize: 9, letterSpacing: 0.9, textTransform: 'uppercase', color: INK_62 },
-  chipDot: { position: 'absolute', top: -4, right: -4, width: 12, height: 12, borderRadius: 6, backgroundColor: '#D06A5A', borderWidth: 2.5, borderColor: PAGE },
+  searchInput: { flex: 1, fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg1, padding: 0 },
 
-  tabs: { flexDirection: 'row', marginTop: 16, borderBottomWidth: 1, borderBottomColor: LINE },
-  tab: { flex: 1, alignItems: 'center', paddingBottom: 10, marginBottom: -1, borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  tabOn: { borderBottomColor: INK },
-  tabT: { fontFamily: Fonts.semiBold, fontSize: 13.5, letterSpacing: -0.1, color: 'rgba(10,10,10,0.55)' },
-  tabTOn: { color: INK },
+  // Section heads (padding 24 22 10)
+  sectionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingTop: 24, paddingHorizontal: 22, paddingBottom: 10 },
+  sectionL: { flexDirection: 'row', alignItems: 'center' },
+  sectionDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#FFFFFF', marginRight: 8, marginTop: 1 },
+  sectionT: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1 },
+  sectionN: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
 
-  groupHead: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingTop: 20, paddingBottom: 10, paddingHorizontal: 2 },
-  groupDot: { width: 6, height: 6, borderRadius: 3 },
-  groupLabel: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.5, textTransform: 'uppercase', color: INK_62 },
-  groupRule: { flex: 1, height: 1, backgroundColor: LINE },
-  groupCount: { fontFamily: Fonts.bold, fontSize: 12, color: INK },
-  rows: { gap: 8 },
-  boneRow: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, marginRight: 25 },
+  // Rows (margin 0 16, padding 14 14 16 20 +1 for the rim)
+  rowCard: { marginHorizontal: 16 },
+  rowIn: { paddingTop: 15, paddingRight: 15, paddingBottom: 17, paddingLeft: 21 },
+  rowTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  nameWrap: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 4 },
+  name: { flexShrink: 1, fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  chip: { height: 22, paddingHorizontal: 8, borderRadius: 11, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', gap: 4 },
+  chipT: { fontFamily: Fonts.semiBold, fontSize: 13, color: '#000000' },
+  pctWrap: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
+  pct: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: Dome.fg1 },
+  pctSign: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  pctNone: { fontFamily: Fonts.regular, fontSize: 26, lineHeight: 30, color: Dome.muted },
+  track: { height: 4, marginTop: 10, marginRight: 6, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden' },
+  fill: { height: 4, borderRadius: 2, backgroundColor: '#FFFFFF' },
+  rowFoot: { flexDirection: 'row', justifyContent: 'space-between', gap: 10, marginTop: 9, marginRight: 6 },
+  footL: { flexShrink: 1, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg1 },
+  footR: { flexShrink: 0, maxWidth: '55%', fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
 
-  row: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 13,
-    backgroundColor: '#FFFFFF', borderRadius: 17, borderWidth: 1, borderColor: 'rgba(10,10,10,0.06)',
-  },
-  rowQuiet: { backgroundColor: '#FBFAF7' },
-  rowReview: { backgroundColor: '#FDF3D6', borderColor: GOLD, borderWidth: 1.5 },
-  avInner: { position: 'absolute', top: 5, left: 5, backgroundColor: '#F4F2EC', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  avFill: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
-  avText: { fontFamily: Fonts.bold, fontSize: 13, color: 'rgba(10,10,10,0.6)' },
-  body: { flex: 1, minWidth: 0, gap: 3 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  name: { flexShrink: 1, fontFamily: Fonts.semiBold, fontSize: 14.5, letterSpacing: -0.3, color: INK },
-  qChip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: '#FCEFC9' },
-  qChipT: { fontFamily: Fonts.bold, fontSize: 10, color: GOLD_INK },
-  reviewChip: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, backgroundColor: GOLD },
-  reviewChipT: { fontFamily: Fonts.bold, fontSize: 10, color: INK },
-  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  status: { flexShrink: 1, fontFamily: Fonts.regular, fontSize: 11.5, color: INK_62 },
-  statusBad: { fontFamily: Fonts.semiBold, color: RED },
-  statusWarn: { fontFamily: Fonts.semiBold, color: GOLD_INK },
-  metrics: { fontFamily: Fonts.regular, fontSize: 10.5, color: INK_62, paddingTop: 2 },
-  right: { width: 58, alignItems: 'flex-end', gap: 6 },
-  pct: { fontFamily: Fonts.bold, fontSize: 16, letterSpacing: -0.6, color: INK },
-  trend: { fontFamily: Fonts.bold, fontSize: 10, color: GOLD_INK },
-  spark: { flexDirection: 'row', alignItems: 'flex-end', gap: 2, height: 16, width: '100%' },
-  sparkBar: { flex: 1, borderRadius: 1.5, backgroundColor: 'rgba(10,10,10,0.16)' },
+  // Requests (DX-Coach-Invite list rows)
+  reqCard: { paddingVertical: 5 },
+  reqLine: { height: 1, marginLeft: 75, backgroundColor: 'rgba(255,255,255,0.10)' },
+  reqRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingLeft: 21, paddingRight: 13 },
+  reqAv: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  reqName: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  reqSub: { marginTop: 2, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  reqBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  reqAccept: { backgroundColor: '#FFFFFF' },
 
-  requestRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 13,
-    backgroundColor: '#FFFFFF', borderRadius: 17, borderWidth: 1, borderColor: 'rgba(232,181,48,0.45)',
-  },
-  reqAv: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#F4F2EC', alignItems: 'center', justifyContent: 'center' },
-  reqIcon: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#2E4670', alignItems: 'center', justifyContent: 'center' },
-  rejectBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#F4F2EC', alignItems: 'center', justifyContent: 'center' },
-  acceptBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: INK, alignItems: 'center', justifyContent: 'center' },
-
-  empty: { paddingTop: 30, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 13, lineHeight: 19, color: 'rgba(10,10,10,0.6)' },
+  empty: { paddingTop: 30, paddingHorizontal: 22, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2 },
 });

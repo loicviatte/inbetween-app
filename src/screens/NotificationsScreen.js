@@ -288,8 +288,8 @@ const swipeStyles = StyleSheet.create({
 export default function NotificationsScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const domeTop = useDomeTop();
-  // The dancer's Notifications are dark; the coach's keep the light look.
-  const [dome] = useState(() => !isCoachStack(navigation));
+  // Dancers and coaches alike: the dark Dome look.
+  const [dome] = useState(true);
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);

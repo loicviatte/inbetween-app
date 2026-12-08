@@ -6,10 +6,11 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, Pressable, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import Svg, { Path } from 'react-native-svg';
 import { Fonts } from '../../theme';
-import { L, dateLabel } from './LessonUI';
-
-const NAVY = '#22314D';
+import { Dome } from '../../theme/dome';
+import { DomeCard, GoldButton, GhostButton } from '../dome';
+import { dateLabel } from './LessonUI';
 
 function lessonLabel(src, groupFp) {
   const kind = src?.lesson_type === 'group' || src?.lesson_type === 'public' || groupFp
@@ -51,17 +52,13 @@ export default function PendingFocusCard({
         : src?.practice_point_1 || null;
 
   const name = (studentName || '').trim();
-  const parts = name.split(/\s+/);
+
+  const head = [name || null, lessonLabel(src, fp.group_fp)].filter(Boolean).join(' · ');
 
   return (
-    <View style={[s.card, !isGroup && s.cardSolo]}>
+    <DomeCard tone="warm" style={s.card} contentStyle={s.in}>
       <View style={s.cb}>
-        <Text style={s.tag} numberOfLines={1}>{lessonLabel(src, fp.group_fp)}</Text>
-        {!!name && (
-          <Text style={s.ix} numberOfLines={1}>
-            {parts[0]}{parts.length > 1 ? <Text style={s.ixB}> {parts.slice(1).join(' ')}</Text> : null}
-          </Text>
-        )}
+        <Text style={s.tag} numberOfLines={1}>{head}</Text>
         {!!left && <Text style={s.lft}>{left}</Text>}
       </View>
 
@@ -71,13 +68,13 @@ export default function PendingFocusCard({
       {(!!studentNote || !!fp.drill || !!fp.context || !!onShowContext) && (
         <View style={s.fold}>
           <Pressable onPress={onToggle} style={s.summary} accessibilityRole="button"
-            accessibilityState={{ expanded: !!isExpanded }}>
-            <Ionicons name={isExpanded ? 'chevron-down' : 'chevron-forward'} size={11} color="rgba(255,255,255,0.7)" />
+            accessibilityState={{ expanded: !!isExpanded }} hitSlop={{ top: 8, bottom: 8 }}>
             <Text style={s.summaryT}>Note and drill</Text>
+            <Ionicons name={isExpanded ? 'chevron-up' : 'chevron-down'} size={14} color={Dome.link} />
           </Pressable>
 
           {isExpanded && (
-            <View style={s.in}>
+            <View style={s.foldIn}>
               {!!fp.context && (
                 <View>
                   <Text style={s.dt}>What happened</Text>
@@ -107,51 +104,56 @@ export default function PendingFocusCard({
       )}
 
       <View style={s.act}>
-        <TouchableOpacity style={s.go} activeOpacity={0.88} onPress={() => onApprove(fp.id)} accessibilityRole="button">
-          <Text style={s.goT}>Approve</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={s.gh} activeOpacity={0.8} onPress={() => onEdit(fp)}
-          accessibilityRole="button" accessibilityLabel="Edit this focus point">
-          <Ionicons name="create-outline" size={17} color="rgba(255,255,255,0.8)" />
-        </TouchableOpacity>
         <TouchableOpacity style={s.gh} activeOpacity={0.8} onPress={() => onDelete(fp)}
           accessibilityRole="button" accessibilityLabel="Reject this focus point">
-          <Ionicons name="close" size={18} color="rgba(255,255,255,0.8)" />
+          <Ionicons name="close" size={20} color={Dome.fg1} />
         </TouchableOpacity>
+        <View style={{ flex: 1 }} />
+        <GhostButton label="Edit" onPress={() => onEdit(fp)} style={s.edit} accessibilityLabel="Edit this focus point" />
+        <GoldButton
+          label="Approve"
+          icon={<CheckIcon />}
+          onPress={() => onApprove(fp.id)}
+          style={s.go}
+        />
       </View>
-    </View>
+    </DomeCard>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={Dome.onGold} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M5 12.5l4.5 4.5L19 7.5" />
+    </Svg>
   );
 }
 
 const s = StyleSheet.create({
-  card: { backgroundColor: NAVY, borderRadius: 20, paddingVertical: 17, paddingHorizontal: 18, gap: 12, marginBottom: 10 },
-  cardSolo: { backgroundColor: L.INK },
+  card: { marginBottom: 10 },
+  // DC-Action: padding 20 18 18 22, +1 for the rim the kit draws on top.
+  in: { paddingTop: 21, paddingRight: 19, paddingBottom: 19, paddingLeft: 23 },
 
-  cb: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  tag: { flexShrink: 1, fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.3, textTransform: 'uppercase', color: L.GOLD },
-  ix: {
-    flexShrink: 1, paddingLeft: 9, borderLeftWidth: 1, borderLeftColor: 'rgba(255,255,255,0.24)',
-    fontFamily: Fonts.regular, fontSize: 11, color: 'rgba(255,255,255,0.7)',
-  },
-  ixB: { fontFamily: Fonts.semiBold, color: '#FFFFFF' },
-  lft: { marginLeft: 'auto', fontFamily: Fonts.semiBold, fontSize: 11, color: L.GOLD, fontVariant: ['tabular-nums'] },
+  cb: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  tag: { flex: 1, minWidth: 0, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  lft: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.gold, fontVariant: ['tabular-nums'] },
 
-  name: { fontFamily: Fonts.bold, fontSize: 28, letterSpacing: -1.05, lineHeight: 29, color: '#FFFFFF' },
-  cue: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: 'rgba(255,255,255,0.72)' },
+  name: { marginTop: 4, fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: Dome.fg1 },
+  cue: { marginTop: 6, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2 },
 
-  fold: { borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.18)' },
-  summary: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 11 },
-  summaryT: { fontFamily: Fonts.semiBold, fontSize: 12, color: 'rgba(255,255,255,0.7)' },
-  in: { paddingTop: 11, gap: 11 },
-  dt: { fontFamily: Fonts.semiBold, fontSize: 9, letterSpacing: 1.35, textTransform: 'uppercase', color: 'rgba(255,255,255,0.58)' },
-  dd: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19.5, color: '#FFFFFF', marginTop: 4 },
-  link: { fontFamily: Fonts.semiBold, fontSize: 12.5, color: L.GOLD },
+  fold: { marginTop: 14, borderTopWidth: 1, borderTopColor: Dome.hairline },
+  summary: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 12, alignSelf: 'flex-start' },
+  summaryT: { fontFamily: Fonts.regular, fontSize: 14, color: Dome.link },
+  foldIn: { paddingTop: 12, gap: 12 },
+  dt: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  dd: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg1, marginTop: 2 },
+  link: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.gold },
 
-  act: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  go: { flex: 1, height: 48, borderRadius: 999, backgroundColor: L.GOLD, alignItems: 'center', justifyContent: 'center' },
-  goT: { fontFamily: Fonts.semiBold, fontSize: 15, letterSpacing: -0.15, color: L.INK },
+  act: { marginTop: 18, flexDirection: 'row', alignItems: 'center', gap: 8 },
   gh: {
-    width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)',
-    alignItems: 'center', justifyContent: 'center',
+    width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)',
+    backgroundColor: 'rgba(255,255,255,0.04)', alignItems: 'center', justifyContent: 'center',
   },
+  edit: { paddingLeft: 20, paddingRight: 20, borderColor: 'rgba(255,255,255,0.42)' },
+  go: {},
 });

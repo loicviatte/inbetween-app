@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
-import HeroCardGradient from '../HeroCardGradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Fonts } from '../../theme';
+import { Dome } from '../../theme/dome';
+import { DomeCard, GoldButton } from '../dome';
 
-const GOLD = '#F6D27A';
+const GOLD = Dome.gold;
 
 function formatRecipients(names) {
   if (!names || names.length === 0) return 'your student';
@@ -32,8 +33,8 @@ export default function ApproveConfirmSheet({ fp, onConfirm, onCancel }) {
 
   return (
     <Pressable style={s.backdrop} onPress={busy ? undefined : onCancel}>
-      <Pressable style={s.card} onPress={() => { /* swallow */ }}>
-        <HeroCardGradient />
+      <Pressable onPress={() => { /* swallow */ }}>
+      <DomeCard tone="warm" contentStyle={s.card}>
 
         <View style={s.iconWrap}>
           <Ionicons name="paper-plane-outline" size={22} color={GOLD} />
@@ -45,21 +46,18 @@ export default function ApproveConfirmSheet({ fp, onConfirm, onCancel }) {
           <Text> will see this focus point and start working on it. Are you done editing?</Text>
         </Text>
 
-        <TouchableOpacity
-          style={[s.primaryBtn, busy && { opacity: 0.7 }]}
-          onPress={handleConfirm}
-          activeOpacity={0.85}
-          disabled={busy}
-        >
-          {busy ? (
-            <ActivityIndicator size="small" color="#0A0A0A" />
-          ) : (
-            <>
-              <Ionicons name="paper-plane" size={15} color="#0A0A0A" />
-              <Text style={s.primaryBtnText}>Yes, send it</Text>
-            </>
-          )}
-        </TouchableOpacity>
+        {busy ? (
+          <View style={[s.primaryBtn, { opacity: 0.7 }]}>
+            <ActivityIndicator size="small" color={Dome.onGold} />
+          </View>
+        ) : (
+          <GoldButton
+            label="Yes, send it"
+            icon={<Ionicons name="paper-plane" size={15} color={Dome.onGold} />}
+            onPress={handleConfirm}
+            full
+          />
+        )}
 
         <TouchableOpacity
           style={s.secondaryBtn}
@@ -69,84 +67,23 @@ export default function ApproveConfirmSheet({ fp, onConfirm, onCancel }) {
         >
           <Text style={s.secondaryBtnText}>Keep editing</Text>
         </TouchableOpacity>
+      </DomeCard>
       </Pressable>
     </Pressable>
   );
 }
 
 const s = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'center',
-    paddingHorizontal: 28,
-  },
-  card: {
-    borderRadius: 22,
-    paddingHorizontal: 24,
-    paddingTop: 22,
-    paddingBottom: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(240,194,74,0.28)',
-    overflow: 'hidden',
-  },
+  backdrop: { flex: 1, backgroundColor: 'rgba(3,5,9,0.66)', justifyContent: 'center', paddingHorizontal: 16 },
+  card: { paddingHorizontal: 23, paddingTop: 25, paddingBottom: 9 },
   iconWrap: {
-    alignSelf: 'center',
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(240,194,74,0.14)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(240,194,74,0.30)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
+    alignSelf: 'center', width: 48, height: 48, borderRadius: 24, backgroundColor: Dome.goldWash,
+    borderWidth: 1, borderColor: 'rgba(240,194,74,0.30)', alignItems: 'center', justifyContent: 'center', marginBottom: 16,
   },
-  title: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 20,
-    color: '#FFFFFF',
-    letterSpacing: -0.5,
-    textAlign: 'center',
-    marginBottom: 8,
-  },
-  body: {
-    fontFamily: Fonts.regular,
-    fontSize: 13.5,
-    color: 'rgba(255,255,255,0.78)',
-    lineHeight: 20,
-    textAlign: 'center',
-    marginBottom: 22,
-  },
-  bodyName: {
-    fontFamily: Fonts.semiBold,
-    color: GOLD,
-  },
-  primaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    paddingVertical: 13,
-    marginBottom: 4,
-  },
-  primaryBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: '#0A0A0A',
-    letterSpacing: 0.2,
-  },
-  secondaryBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-  },
-  secondaryBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13.5,
-    color: 'rgba(255,255,255,0.65)',
-    letterSpacing: 0.1,
-  },
+  title: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: Dome.fg1, textAlign: 'center', marginBottom: 8 },
+  body: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, textAlign: 'center', marginBottom: 22 },
+  bodyName: { fontFamily: Fonts.medium, color: GOLD },
+  primaryBtn: { height: 48, borderRadius: 24, backgroundColor: Dome.gold, alignItems: 'center', justifyContent: 'center' },
+  secondaryBtn: { alignItems: 'center', justifyContent: 'center', height: 48, marginTop: 4 },
+  secondaryBtnText: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
 });

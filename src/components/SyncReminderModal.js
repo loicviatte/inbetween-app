@@ -6,10 +6,10 @@
 // through DjiSyncContext. Mounted once at the coach-navigator level (next to
 // MicSyncFlowModal) so it covers every coach screen.
 //
-// Built to the "warm dark premium" design: one focal point (the student's
-// face, not a mic), one sentence, hairlines instead of cards, an ember glow
-// low on the screen. Escalation is temperature — gold at night 1, amber from
-// night 3 — never a warning triangle.
+// Drawn in the Dome design (the coach redesign's dark ground, glass and gold):
+// one focal point (the student's face, not a mic), one sentence, the waiting
+// lessons in one card, an ember glow low on the screen. Escalation is
+// temperature — gold at night 1, amber from night 3 — never a warning triangle.
 //
 // It is always skippable, but the way out costs more each night (see
 // skipDelayMsFor / asksReason):
@@ -40,30 +40,29 @@ import Svg, {
   Circle,
   Defs,
   Ellipse,
-  Image as SvgImage,
-  Pattern,
+  LinearGradient as SvgLinearGradient,
   RadialGradient,
-  Rect,
   Stop,
 } from 'react-native-svg';
 import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
+import { DomeBackground, DomeCard, GoldButton, DOME_TOP } from './dome';
 import { useDjiSync } from '../context/DjiSyncContext';
 import { skipDelayMsFor, asksReason, nightsWaiting, MAX_TIER } from '../services/syncReminder';
 import { dateLabel, weekdayLong, weekdayShort } from '../utils/dates';
 
-const GRAIN_IMG = require('../../assets/grain-warm.png');
 
-// ─── Palette ────────────────────────────────────────────────────────────
-const BG = '#0A0806';
-const GOLD = '#E8B530';
-const GOLD_S = '#F6D27A';
-const AMBER = '#E0872C';
-const AMBER_S = '#F3BA83';
-const FG = '#F8F3EA';
-const FG2 = 'rgba(248,243,234,0.54)';
-const FG3 = 'rgba(248,243,234,0.30)';
-const HAIR = 'rgba(255,235,200,0.10)';
-const HAIR2 = 'rgba(255,235,200,0.16)';
+// ─── Palette (Dome) ─────────────────────────────────────────────────────
+const BG = Dome.bg;
+const GOLD = Dome.gold;
+const GOLD_S = Dome.goldSoft;
+const AMBER = Dome.warning;
+const AMBER_S = '#F0B27A';
+const FG = Dome.fg1;
+const FG2 = Dome.fg2;
+const FG3 = Dome.fg3;
+const HAIR = Dome.hairline;
+const HAIR2 = 'rgba(255,255,255,0.16)';
 
 // Fixed by design: the lesson is taught, the notes are written — the import is
 // genuinely the last step. It's a statement, not a measurement.
@@ -225,38 +224,31 @@ function Avatar({ row, size, fontSize, fill }) {
 }
 
 /**
- * The ember low on the screen, the halo lifting the portrait, and the grain
- * over both.
- *
- * The grain is an SVG <Pattern> rather than an <Image resizeMode="repeat">:
- * that resize mode draws the texture ONCE at its natural size (a visible
- * 96pt square in the corner) instead of tiling. A pattern tiles for real, and
- * it costs nothing extra — the glows already needed this Svg layer.
+ * The Dome ground, and over it the ember low on the screen and the halo
+ * lifting the portrait — gold, or amber once the reminder runs hot.
  */
 function Backdrop({ hot }) {
-  const c = hot ? '224,135,44' : '232,181,48';
-  const h = hot ? '224,135,44' : '246,210,122';
+  const c = hot ? '214,138,60' : '240,194,74';
+  const h = hot ? '214,138,60' : '249,223,155';
   return (
-    <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
-      <Defs>
-        <RadialGradient id="emb" cx="50%" cy="50%" r="50%">
-          <Stop offset="0" stopColor={`rgb(${c})`} stopOpacity={hot ? 0.24 : 0.22} />
-          <Stop offset="0.45" stopColor={`rgb(${c})`} stopOpacity={0.06} />
-          <Stop offset="0.68" stopColor={`rgb(${c})`} stopOpacity={0} />
-        </RadialGradient>
-        <RadialGradient id="halo" cx="50%" cy="50%" r="50%">
-          <Stop offset="0" stopColor={`rgb(${h})`} stopOpacity={hot ? 0.12 : 0.11} />
-          <Stop offset="0.64" stopColor={`rgb(${h})`} stopOpacity={0} />
-        </RadialGradient>
-        <Pattern id="grain" patternUnits="userSpaceOnUse" x="0" y="0" width="96" height="96">
-          <SvgImage href={GRAIN_IMG} x="0" y="0" width="96" height="96" preserveAspectRatio="none" />
-        </Pattern>
-      </Defs>
-      <Ellipse cx="50%" cy="100%" rx="260" ry="200" fill="url(#emb)" />
-      <Ellipse cx="50%" cy="150" rx="150" ry="115" fill="url(#halo)" />
-      {/* Last, so the texture sits over the glows as it does in the mockup. */}
-      <Rect x="0" y="0" width="100%" height="100%" fill="url(#grain)" opacity={0.09} />
-    </Svg>
+    <>
+      <DomeBackground />
+      <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
+        <Defs>
+          <RadialGradient id="emb" cx="50%" cy="50%" r="50%">
+            <Stop offset="0" stopColor={`rgb(${c})`} stopOpacity={hot ? 0.22 : 0.18} />
+            <Stop offset="0.45" stopColor={`rgb(${c})`} stopOpacity={0.05} />
+            <Stop offset="0.68" stopColor={`rgb(${c})`} stopOpacity={0} />
+          </RadialGradient>
+          <RadialGradient id="halo" cx="50%" cy="50%" r="50%">
+            <Stop offset="0" stopColor={`rgb(${h})`} stopOpacity={hot ? 0.12 : 0.1} />
+            <Stop offset="0.64" stopColor={`rgb(${h})`} stopOpacity={0} />
+          </RadialGradient>
+        </Defs>
+        <Ellipse cx="50%" cy="100%" rx="260" ry="200" fill="url(#emb)" />
+        <Ellipse cx="50%" cy="200" rx="150" ry="115" fill="url(#halo)" />
+      </Svg>
+    </>
   );
 }
 
@@ -267,13 +259,13 @@ function SkipRing({ progress }) {
   const C = 2 * Math.PI * 8;
   return (
     <Svg width={14} height={14} viewBox="0 0 20 20">
-      <Circle cx="10" cy="10" r="8" fill="none" stroke="rgba(248,243,234,0.12)" strokeWidth="2" />
+      <Circle cx="10" cy="10" r="8" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="2" />
       <AnimatedCircle
         cx="10"
         cy="10"
         r="8"
         fill="none"
-        stroke="rgba(248,243,234,0.4)"
+        stroke="rgba(255,255,255,0.4)"
         strokeWidth="2"
         strokeLinecap="round"
         strokeDasharray={C}
@@ -509,8 +501,8 @@ export default function SyncReminderModal() {
           style={[
             s.safe,
             {
-              paddingTop: Math.max(insets.top, 10) + 6,
-              paddingBottom: Math.max(insets.bottom, 10),
+              paddingTop: Math.max(insets.top, DOME_TOP),
+              paddingBottom: Math.max(insets.bottom, 34) + 6,
             },
           ]}
         >
@@ -525,9 +517,7 @@ export default function SyncReminderModal() {
               >
                 <Animated.View style={[s.eyebrowRow, { marginTop: 'auto' }, rise(0)]}>
                   <View style={[s.eyebrowDot, { backgroundColor: accent }]} />
-                  <Text style={[s.eyebrow, { color: accentSoft }]}>
-                    {copy.eyebrow.toUpperCase()}
-                  </Text>
+                  <Text style={s.eyebrow}>{copy.eyebrow}</Text>
                 </Animated.View>
 
                 <Animated.View style={[s.focal, rise(1)]}>
@@ -614,7 +604,7 @@ export default function SyncReminderModal() {
                     </View>
                     <Text style={[s.progVal, { color: accentSoft }]}>{PROGRESS_PCT}%</Text>
                   </View>
-                  <Text style={s.progHint}>ONLY THE IMPORT IS LEFT</Text>
+                  <Text style={s.progHint}>Only the import is left</Text>
                 </Animated.View>
 
                 {/* Quiet hairline block — a card here would look like an alert */}
@@ -640,7 +630,7 @@ export default function SyncReminderModal() {
                         ],
                       }}
                     >
-                      <Ionicons name="chevron-down" size={14} color={FG3} />
+                      <Ionicons name="chevron-down" size={15} color={FG2} />
                     </Animated.View>
                   </TouchableOpacity>
 
@@ -708,7 +698,7 @@ export default function SyncReminderModal() {
                                 </Text>
                               </View>
                               <Text style={[s.lnights, n >= MAX_TIER && { color: accentSoft }]}>
-                                {n} {n === 1 ? 'NIGHT' : 'NIGHTS'}
+                                {n} {n === 1 ? 'night' : 'nights'}
                               </Text>
                             </View>
                           );
@@ -721,15 +711,14 @@ export default function SyncReminderModal() {
               </ScrollView>
 
               <Animated.View style={rise(6)}>
-                <TouchableOpacity style={s.cta} onPress={reminderImportNow} activeOpacity={0.9}>
-                  <LinearGradient
-                    colors={['#F2C654', '#E2A81C']}
-                    style={StyleSheet.absoluteFill}
-                  />
-                  <Text style={s.ctaText}>
-                    {hasFolderAccess ? 'Plug in and import' : 'Set up the mic'}
-                  </Text>
-                </TouchableOpacity>
+                <GoldButton
+                  label={hasFolderAccess ? 'Plug in and import' : 'Set up the mic'}
+                  onPress={reminderImportNow}
+                  full
+                  height={58}
+                  style={s.cta}
+                  textStyle={s.ctaText}
+                />
 
                 <TouchableOpacity
                   onPress={() => goDone('later', () => snoozeReminder?.())}
@@ -753,14 +742,14 @@ export default function SyncReminderModal() {
             <View style={s.view}>
               <View style={s.eyebrowRow}>
                 <View style={[s.eyebrowDot, { backgroundColor: accent }]} />
-                <Text style={[s.eyebrow, { color: accentSoft }]}>BEFORE YOU GO</Text>
+                <Text style={s.eyebrow}>Before you go</Text>
               </View>
               <Text style={[s.h1, s.h1Small]}>What is stopping the import?</Text>
               <Text style={[s.sub, { marginTop: 13 }]}>
                 So tomorrow’s reminder lands the right way.
               </Text>
 
-              <View style={{ marginTop: 20 }}>
+              <DomeCard tone="cool" style={s.optCard} contentStyle={s.optCardIn}>
                 {[
                   {
                     key: 'tomorrow',
@@ -788,7 +777,7 @@ export default function SyncReminderModal() {
                   return (
                     <TouchableOpacity
                       key={opt.key}
-                      style={[s.opt, idx === 0 && s.optFirst]}
+                      style={[s.opt, idx > 0 && s.optSep]}
                       onPress={() => setReason(opt.key)}
                       activeOpacity={0.75}
                     >
@@ -798,27 +787,24 @@ export default function SyncReminderModal() {
                           sel && { borderColor: tint, backgroundColor: tint },
                         ]}
                       >
-                        {sel && <Ionicons name="checkmark" size={12} color="#14110A" />}
+                        {sel && <Ionicons name="checkmark" size={13} color={Dome.onGold} />}
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={[s.optTitle, sel && { color: tintSoft }]}>{opt.title}</Text>
                         <Text style={s.optDesc}>{opt.desc}</Text>
                       </View>
-                      {opt.suggested && <Text style={s.suggested}>SUGGESTED</Text>}
+                      {opt.suggested && <Text style={s.suggested}>Suggested</Text>}
                     </TouchableOpacity>
                   );
                 })}
-              </View>
+              </DomeCard>
 
               <View style={{ flex: 1, minHeight: 10 }} />
 
-              <TouchableOpacity style={s.cta} onPress={onConfirmReason} activeOpacity={0.9}>
-                <LinearGradient colors={['#F2C654', '#E2A81C']} style={StyleSheet.absoluteFill} />
-                <Text style={s.ctaText}>Confirm</Text>
-              </TouchableOpacity>
+              <GoldButton label="Confirm" onPress={onConfirmReason} full height={58} style={s.cta} textStyle={s.ctaText} />
               <TouchableOpacity onPress={() => setView('a')} activeOpacity={0.7}>
                 <View style={s.backRow}>
-                  <Ionicons name="chevron-back" size={13} color={FG3} />
+                  <Ionicons name="chevron-back" size={14} color={Dome.link} />
                   <Text style={s.back}>Back to import</Text>
                 </View>
               </TouchableOpacity>
@@ -830,7 +816,7 @@ export default function SyncReminderModal() {
             <View style={s.view}>
               <View style={s.eyebrowRow}>
                 <View style={[s.eyebrowDot, { backgroundColor: AMBER }]} />
-                <Text style={[s.eyebrow, { color: AMBER_S }]}>MARK AS LOST</Text>
+                <Text style={s.eyebrow}>Mark as lost</Text>
               </View>
               <Text style={[s.h1, s.h1Small]}>
                 {count === 1 ? `${labelFor(oldest)} gets ` : `${cap(numWord(count))} lessons get `}
@@ -843,9 +829,9 @@ export default function SyncReminderModal() {
                 {count === 1 ? 'them' : 'your students'}.
               </Text>
 
-              <View style={s.affect}>
+              <DomeCard tone="cool" style={s.optCard} contentStyle={s.optCardIn}>
                 {rows.slice(0, 2).map((r) => (
-                  <View key={r.id} style={s.affectRow}>
+                  <View key={r.id} style={[s.affectRow, r !== rows[0] && s.affectSep]}>
                     <View style={s.lavatar}>
                       <Avatar row={r} size={24} fontSize={10.5} />
                     </View>
@@ -857,7 +843,7 @@ export default function SyncReminderModal() {
                   </View>
                 ))}
                 {count > 2 && (
-                  <View style={s.affectRow}>
+                  <View style={[s.affectRow, s.affectSep]}>
                     <View style={[s.lavatar, s.affectMore]}>
                       <Text style={s.affectMoreText}>+{count - 2}</Text>
                     </View>
@@ -866,7 +852,7 @@ export default function SyncReminderModal() {
                     </Text>
                   </View>
                 )}
-              </View>
+              </DomeCard>
 
               <Text style={s.reassure}>
                 If the {count === 1 ? 'file' : 'files'} ever appear on the receiver,{' '}
@@ -875,10 +861,7 @@ export default function SyncReminderModal() {
 
               <View style={{ flex: 1, minHeight: 10 }} />
 
-              <TouchableOpacity style={s.cta} onPress={() => setView('a')} activeOpacity={0.9}>
-                <LinearGradient colors={['#F2C654', '#E2A81C']} style={StyleSheet.absoluteFill} />
-                <Text style={s.ctaText}>Keep the reminder</Text>
-              </TouchableOpacity>
+              <GoldButton label="Keep the reminder" onPress={() => setView('a')} full height={58} style={s.cta} textStyle={s.ctaText} />
               <TouchableOpacity
                 onPress={() => goDone('lost', () => abandonReminderPending?.())}
                 activeOpacity={0.7}
@@ -893,8 +876,18 @@ export default function SyncReminderModal() {
           {/* ── D · acknowledgement, then it closes itself ─────────────── */}
           {view === 'done' && (
             <View style={[s.view, s.doneWrap]}>
-              <View style={[s.doneRing, { borderColor: `${accent}52` }]}>
-                <Ionicons name="checkmark" size={30} color={accent} />
+              <View style={s.doneRing}>
+                <Svg width={96} height={96} viewBox="0 0 132 132" style={StyleSheet.absoluteFill}>
+                  <Defs>
+                    <SvgLinearGradient id="srG" x1="0" y1="1" x2="1" y2="0">
+                      <Stop offset="0" stopColor={accent} stopOpacity="0.05" />
+                      <Stop offset="1" stopColor={accentSoft} />
+                    </SvgLinearGradient>
+                  </Defs>
+                  <Circle cx="66" cy="66" r="62" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="1.4" />
+                  <Circle cx="66" cy="66" r="62" fill="none" stroke="url(#srG)" strokeWidth="4" strokeLinecap="round" />
+                </Svg>
+                <Ionicons name="checkmark" size={38} color={FG} />
               </View>
               <View>
                 <Text style={s.doneH}>{DONE_COPY[doneKind]?.h ?? 'Done'}</Text>
@@ -926,17 +919,17 @@ const DONE_COPY = {
 const s = StyleSheet.create({
   stage: { flex: 1, backgroundColor: BG },
   safe: { flex: 1 },
-  view: { flex: 1, paddingHorizontal: 26, paddingBottom: 8 },
+  view: { flex: 1, paddingHorizontal: Dome.side, paddingBottom: 0 },
 
   zone: { flex: 1 },
   zoneContent: { flexGrow: 1 },
 
-  eyebrowRow: { flexDirection: 'row', alignItems: 'center', gap: 9, alignSelf: 'center' },
-  eyebrowDot: { width: 4, height: 4, borderRadius: 2 },
-  eyebrow: { fontFamily: Fonts.bold, fontSize: 9, letterSpacing: 3.2 },
+  eyebrowRow: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'center' },
+  eyebrowDot: { width: 6, height: 6, borderRadius: 3 },
+  eyebrow: { fontFamily: Fonts.regular, fontSize: 13.5, letterSpacing: 0.27, color: FG2 },
 
-  focal: { alignItems: "center", marginTop: 26 },
-  ring: { width: 104, height: 104, alignItems: "center", justifyContent: "center" },
+  focal: { alignItems: 'center', marginTop: 22 },
+  ring: { width: 104, height: 104, alignItems: 'center', justifyContent: 'center' },
   face: {
     width: 70,
     height: 70,
@@ -944,12 +937,12 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    backgroundColor: 'rgba(255,235,200,0.07)',
+    backgroundColor: Dome.avatar,
     borderWidth: 1,
     borderColor: HAIR2,
   },
   avFallback: { alignItems: 'center', justifyContent: 'center' },
-  avLetter: { fontFamily: Fonts.bold, color: FG },
+  avLetter: { fontFamily: Fonts.medium, color: FG },
 
   cluster: { flexDirection: 'row', alignItems: 'center' },
   clusterItem: {
@@ -959,209 +952,173 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    backgroundColor: 'rgba(255,235,200,0.07)',
+    backgroundColor: Dome.avatar,
     borderWidth: 1,
     borderColor: HAIR2,
   },
-  clusterMore: { backgroundColor: 'rgba(255,235,200,0.04)' },
-  clusterMoreText: { fontFamily: Fonts.semiBold, fontSize: 13, color: FG2 },
+  clusterMore: { backgroundColor: Dome.glassBottom },
+  clusterMoreText: { fontFamily: Fonts.medium, fontSize: 15, color: FG2 },
 
   h1: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 28,
-    marginTop: 26,
+    fontFamily: Fonts.medium,
+    fontSize: 29,
+    lineHeight: 34,
+    letterSpacing: -0.3,
+    marginTop: 22,
     color: FG,
-    letterSpacing: -0.9,
-    lineHeight: 33,
     textAlign: 'center',
+    paddingHorizontal: 6,
   },
-  h1Small: { fontSize: 26, marginTop: 26 },
+  h1Small: { fontSize: 26, lineHeight: 31, marginTop: 22 },
   sub: {
     fontFamily: Fonts.regular,
-    marginTop: 13,
-    fontSize: 14,
-    lineHeight: 21,
+    marginTop: 10,
+    fontSize: 16,
+    lineHeight: 24,
     color: FG2,
     textAlign: 'center',
     overflow: 'hidden',
+    paddingHorizontal: 6,
   },
 
-  prog: { alignSelf: "stretch", marginTop: 24 },
-  progRow: { flexDirection: 'row', alignItems: 'center', gap: 13 },
-  track: { flex: 1, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,235,200,0.11)' },
+  prog: { alignSelf: 'stretch', marginTop: 24, paddingHorizontal: 6 },
+  progRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  track: { flex: 1, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.12)' },
   fill: { height: '100%', borderRadius: 2, overflow: 'hidden' },
   fillHead: {
     position: 'absolute',
-    top: -1,
-    marginLeft: -2.5,
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
+    top: -1.5,
+    marginLeft: -3.5,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
   },
-  progVal: { fontFamily: Fonts.bold, fontSize: 12.5, letterSpacing: -0.1 },
+  progVal: { fontFamily: Fonts.medium, fontSize: 15 },
   progHint: {
-    marginTop: 11,
+    marginTop: 10,
     textAlign: 'center',
-    fontFamily: Fonts.bold,
-    fontSize: 9,
-    letterSpacing: 2.4,
+    fontFamily: Fonts.regular,
+    fontSize: 13.5,
     color: FG3,
   },
 
-  pending: { alignSelf: "stretch", marginTop: 26, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: HAIR },
-  pendHead: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 15 },
+  // The waiting lessons: one card, opened in place
+  pending: {
+    alignSelf: 'stretch',
+    marginTop: 24,
+    borderRadius: Dome.radiusCard,
+    backgroundColor: Dome.cardMid,
+    borderWidth: 1,
+    borderColor: Dome.border,
+    borderTopColor: Dome.borderTop,
+    paddingHorizontal: 18,
+  },
+  pendHead: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 12 },
   miniStack: { flexDirection: 'row', alignItems: 'center' },
   mini: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,235,200,0.08)',
+    backgroundColor: Dome.avatar,
     borderWidth: 1,
     borderColor: HAIR2,
   },
-  pendName: { flex: 1, fontFamily: Fonts.semiBold, fontSize: 14, color: FG, letterSpacing: -0.14 },
-  pendCount: { fontFamily: Fonts.semiBold, fontSize: 11.5, color: FG3 },
+  pendName: { flex: 1, fontFamily: Fonts.medium, fontSize: 16, color: FG },
+  pendCount: { fontFamily: Fonts.regular, fontSize: 13.5, color: FG2 },
 
-  rowsWrap: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: HAIR, paddingBottom: 8 },
+  rowsWrap: { borderTopWidth: 1, borderTopColor: HAIR, paddingBottom: 8 },
   lrow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
-  lrowSep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,235,200,0.06)' },
+  lrowSep: { borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.06)' },
   lavatar: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,235,200,0.07)',
+    backgroundColor: Dome.avatar,
     borderWidth: 1,
     borderColor: HAIR2,
   },
-  lname: { fontFamily: Fonts.semiBold, fontSize: 13.5, color: FG },
-  lmeta: { fontFamily: Fonts.regular, fontSize: 11, color: FG3, marginTop: 2 },
-  lnights: {
-    fontFamily: Fonts.bold,
-    fontSize: 9.5,
-    letterSpacing: 1.2,
-    color: FG3,
-  },
+  lname: { fontFamily: Fonts.medium, fontSize: 15, color: FG },
+  lmeta: { fontFamily: Fonts.regular, fontSize: 13, color: FG2, marginTop: 2 },
+  lnights: { fontFamily: Fonts.regular, fontSize: 13, color: FG3 },
 
-  cta: {
-    alignSelf: 'stretch',
-    height: 54,
-    borderRadius: 999,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 14,
-  },
-  ctaText: {
-    fontFamily: Fonts.bold,
-    fontSize: 16,
-    letterSpacing: -0.16,
-    color: '#14110A',
-  },
+  // Actions: the gold 58pt button, then 44pt text lines
+  cta: { marginTop: 14, shadowOpacity: 0.45, shadowRadius: 15, shadowOffset: { width: 0, height: 14 } },
+  ctaText: { fontSize: 18, letterSpacing: 0 },
   textBtn: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14.5,
-    color: FG,
+    fontFamily: Fonts.medium,
+    fontSize: 15,
+    color: Dome.link,
     textAlign: 'center',
-    paddingVertical: 14,
+    lineHeight: 44,
   },
-  exitRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  exit: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: FG3,
-    textAlign: 'center',
-    paddingVertical: 10,
-  },
-  exitLocked: { color: 'rgba(248,243,234,0.16)' },
+  exitRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 44 },
+  exit: { fontFamily: Fonts.regular, fontSize: 15, color: FG3, textAlign: 'center' },
+  exitLocked: { color: 'rgba(255,255,255,0.22)' },
 
-  opt: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingVertical: 17,
-    paddingHorizontal: 2,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: HAIR,
-  },
-  optFirst: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: HAIR },
+  optCard: { marginTop: 22 },
+  optCardIn: { paddingHorizontal: 19, paddingVertical: 1 },
+  opt: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 16 },
+  optSep: { borderTopWidth: 1, borderTopColor: HAIR },
   radio: {
-    width: 21,
-    height: 21,
+    width: 22,
+    height: 22,
     borderRadius: 11,
     borderWidth: 1.5,
-    borderColor: HAIR2,
+    borderColor: 'rgba(255,255,255,0.3)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  optTitle: { fontFamily: Fonts.semiBold, fontSize: 15.5, color: FG, letterSpacing: -0.16 },
-  optDesc: { fontFamily: Fonts.regular, fontSize: 11.5, color: FG3, marginTop: 3 },
-  suggested: {
-    fontFamily: Fonts.bold,
-    fontSize: 9,
-    letterSpacing: 1.6,
-    color: 'rgba(232,181,48,0.7)',
-  },
-  backRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
-  back: { fontFamily: Fonts.semiBold, fontSize: 13, color: FG3, paddingVertical: 14 },
+  optTitle: { fontFamily: Fonts.medium, fontSize: 16, color: FG },
+  optDesc: { fontFamily: Fonts.regular, fontSize: 13.5, color: FG2, marginTop: 2 },
+  suggested: { fontFamily: Fonts.regular, fontSize: 13, color: GOLD },
+  backRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 44 },
+  back: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.link },
 
-  affect: { marginTop: 22, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: HAIR },
-  affectRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 13,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: HAIR,
-  },
-  affectName: { fontFamily: Fonts.semiBold, fontSize: 14, color: FG },
-  affectMeta: { marginLeft: 'auto', fontFamily: Fonts.medium, fontSize: 11, color: FG3 },
-  affectMore: { backgroundColor: 'rgba(255,235,200,0.04)' },
-  affectMoreText: { fontFamily: Fonts.semiBold, fontSize: 10.5, color: FG2 },
+  affectRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14 },
+  affectSep: { borderTopWidth: 1, borderTopColor: HAIR },
+  affectName: { fontFamily: Fonts.medium, fontSize: 16, color: FG },
+  affectMeta: { marginLeft: 'auto', fontFamily: Fonts.regular, fontSize: 13, color: FG2 },
+  affectMore: { backgroundColor: Dome.glassBottom },
+  affectMoreText: { fontFamily: Fonts.medium, fontSize: 11, color: FG2 },
   reassure: {
-    marginTop: 18,
+    marginTop: 16,
     fontFamily: Fonts.regular,
-    fontSize: 12.5,
-    lineHeight: 19,
-    color: 'rgba(232,181,48,0.72)',
+    fontSize: 14,
+    lineHeight: 20,
+    color: FG2,
     textAlign: 'center',
+    paddingHorizontal: 6,
   },
   danger: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
+    fontFamily: Fonts.medium,
+    fontSize: 15,
     color: AMBER_S,
     textAlign: 'center',
-    paddingVertical: 16,
+    lineHeight: 44,
   },
 
-  doneWrap: { alignItems: 'center', justifyContent: 'center', gap: 18 },
-  doneRing: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    backgroundColor: 'rgba(232,181,48,0.1)',
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  doneWrap: { alignItems: 'center', justifyContent: 'center', gap: 24 },
+  doneRing: { width: 96, height: 96, alignItems: 'center', justifyContent: 'center' },
   doneH: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 21,
+    fontFamily: Fonts.medium,
+    fontSize: 29,
+    lineHeight: 34,
+    letterSpacing: -0.3,
     color: FG,
-    letterSpacing: -0.5,
     textAlign: 'center',
   },
   doneS: {
     fontFamily: Fonts.regular,
-    fontSize: 13.5,
-    lineHeight: 21,
+    fontSize: 16,
+    lineHeight: 22,
     color: FG2,
     textAlign: 'center',
-    marginTop: 7,
+    marginTop: 8,
   },
 });
