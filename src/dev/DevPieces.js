@@ -7,7 +7,8 @@ import CoachCardModal from '../components/CoachCardModal';
 import StyleTitle, { StyleMenu } from '../components/StyleTitle';
 import RootErrorBoundary from '../components/RootErrorBoundary';
 import { Text } from 'react-native';
-import { ThinkingLabel, DraftReply } from '../components/dome/AssistantSheet';
+import { ThinkingLabel, DraftReply, ActionCard, buildAction } from '../components/dome/AssistantSheet';
+import { ScrollView as DevScroll } from 'react-native';
 import { Fonts } from '../theme';
 
 function Thrower() { throw new Error('preview'); }
@@ -21,6 +22,27 @@ export default function DevPieces({ route }) {
         <DomeBackground />
         <Text style={{ fontFamily: Fonts.regular, fontSize: 17, lineHeight: 25, color: '#fff', marginBottom: 18 }}>Remind me what Marius said</Text>
         <ThinkingLabel style={{ fontFamily: Fonts.regular, fontSize: 15, color: '#b5b5b5' }} />
+      </View>
+    );
+  }
+  if (show === 'actions') {
+    const targets = {
+      F1: { type: 'focus', id: 'f1', studentId: 's1', studentName: 'Nina Farrow', name: 'Stay Left', subtitle: 'Remain on your partner’s left side throughout the pivot.' },
+      F2: { type: 'focus', id: 'f2', studentId: 's1', studentName: 'Nina Farrow', name: 'Knee Bounce', subtitle: 'Keep the bounce alive in the knees.' },
+      F3: { type: 'focus', id: 'f3', studentId: 's1', studentName: 'Nina Farrow', name: 'Hip Settle', subtitle: '' },
+    };
+    const cards = [
+      buildAction({ verb: 'approve', ref: 'F1', body: '' }, targets),
+      buildAction({ verb: 'edit', ref: 'F2', body: '{"name":"Knee-driven bounce","subtitle":"The bounce starts in the knees, never the hip."}' }, targets),
+      buildAction({ verb: 'reject', ref: 'F3', body: 'Already covered in Rib Cage Travel.' }, targets),
+    ];
+    return (
+      <View style={{ flex: 1, backgroundColor: '#05070b' }}>
+        <DomeBackground />
+        <DevScroll contentContainerStyle={{ paddingTop: top + 20, paddingHorizontal: 16, gap: 14, paddingBottom: 60 }}>
+          {cards.map((c, i) => <ActionCard key={i} action={c} onConfirm={() => {}} onDiscard={() => {}} />)}
+          <ActionCard action={{ ...cards[0], state: 'done' }} onConfirm={() => {}} onDiscard={() => {}} />
+        </DevScroll>
       </View>
     );
   }

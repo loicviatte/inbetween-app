@@ -19,8 +19,12 @@ import { DomeCard, Glass, GoldButton } from './index';
 import { Dome } from '../../theme/dome';
 import { Fonts } from '../../theme';
 import { callClaudeChat } from '../../services/ai/anthropic';
-import { loadStudentAssistant, loadCoachAssistant, splitRef, splitReply } from '../../services/ai/assistantContext';
-import { replyToQuestion } from '../../storage/coachStorage';
+import { loadStudentAssistant, loadCoachAssistant, splitRef, splitReply, splitAction } from '../../services/ai/assistantContext';
+import {
+  replyToQuestion, approveFocusPoint, editAndApproveFocusPoint, rejectPendingFocusPoint, approveAllPendingForStudent,
+  markQuestionCovered, dismissQuestion, respondToCoachRequest,
+} from '../../storage/coachStorage';
+import { approveCoupleFocusPoint, rejectCoupleFocusPoint } from '../../storage/coupleStorage';
 import { transcribeAudio } from '../../services/ai/transcribe';
 import { supabase } from '../../services/supabase/client';
 import { startTrainingSession } from '../../utils/algorithm';
@@ -109,11 +113,107 @@ export function DraftReply({ draft, onSend, onDiscard }) {
   );
 }
 
-function Answer({ msg, big, onSource, onCopy, onRate, onDraftSend, onDraftDiscard }) {
+// ─── Coach actions proposed by the assistant ─────────────────────────────────
+// The model proposes [[ACTION verb TAG]] (assistantContext ACTION_RULE); this
+// turns it into a card. Nothing happens until the coach taps the gold button.
+const firstOf = (n) => (n || '').split(' ')[0] || 'your student';
+export function buildAction(raw, targets) {
+  if (!raw || !targets) return null;
+  const t = targets[raw.ref];
+  if (!t) return null;
+  const v = raw.verb;
+  const base = { ref: raw.ref, verb: v, target: t, state: 'ready' };
+  if (t.type === 'focus' && v === 'approve') return { ...base, title: `Approve “${t.name}”`, sub: `For ${firstOf(t.studentName)}${t.subtitle ? ` · ${t.subtitle}` : ''}`, cta: 'Approve', done: `Approved for ${firstOf(t.studentName)}` };
+  if (t.type === 'focus' && v === 'edit') {
+    let f = {};
+    try { f = JSON.parse(raw.body || '{}') || {}; } catch { f = {}; }
+    return { ...base, title: `Change and approve for ${firstOf(t.studentName)}`, fields: { name: (f.name || t.name || '').toString(), subtitle: (f.subtitle ?? t.subtitle ?? '').toString() }, cta: 'Save and approve', done: `Approved for ${firstOf(t.studentName)}` };
+  }
+  if (t.type === 'focus' && v === 'reject') return { ...base, title: `Decline “${t.name}”`, sub: `${firstOf(t.studentName)} is told, with your reason.`, reason: raw.body || '', cta: 'Decline', done: 'Declined' };
+  if (t.type === 'student' && v === 'approve_all') {
+    const n = t.pendingCount || 0;
+    if (!n) return null;
+    return { ...base, title: `Approve ${n} focus point${n > 1 ? 's' : ''} for ${firstOf(t.studentName)}`, sub: 'Everything waiting for them, as it is.', cta: 'Approve all', done: `Approved for ${firstOf(t.studentName)}` };
+  }
+  if (t.type === 'coupleFocus' && v === 'approve') return { ...base, title: `Approve “${t.name}”`, sub: `For ${t.coupleName}${t.subtitle ? ` · ${t.subtitle}` : ''}`, cta: 'Approve', done: `Approved for ${t.coupleName}` };
+  if (t.type === 'coupleFocus' && v === 'reject') return { ...base, title: `Decline “${t.name}”`, sub: `${t.coupleName} are told, with your reason.`, reason: raw.body || '', cta: 'Decline', done: 'Declined' };
+  if (t.type === 'question' && v === 'covered') return { ...base, title: `Mark ${firstOf(t.studentName)}’s question as covered`, sub: `“${t.message}”`, cta: 'Mark as covered', done: 'Marked as covered' };
+  if (t.type === 'question' && v === 'dismiss') return { ...base, title: `Drop ${firstOf(t.studentName)}’s question`, sub: `“${t.message}”`, cta: 'Drop it', done: 'Dropped' };
+  if (t.type === 'request' && v === 'accept') return { ...base, title: `Accept ${t.studentName}`, sub: t.category ? `As your ${t.category} student` : 'As your student', cta: `Accept ${firstOf(t.studentName)}`, done: `${firstOf(t.studentName)} is linked` };
+  if (t.type === 'request' && v === 'decline') return { ...base, title: `Decline ${t.studentName}’s request`, sub: 'They can ask again later.', cta: 'Decline', done: 'Declined' };
+  return null;
+}
+
+export async function runAction(a) {
+  const t = a.target;
+  switch (`${t.type}:${a.verb}`) {
+    case 'focus:approve': return approveFocusPoint(t.id);
+    case 'focus:edit': {
+      const upd = {};
+      if (a.fields?.name?.trim()) upd.name = a.fields.name.trim();
+      if (a.fields?.subtitle != null) upd.subtitle = a.fields.subtitle.trim();
+      return editAndApproveFocusPoint(t.id, upd);
+    }
+    case 'focus:reject': return rejectPendingFocusPoint({ fpId: t.id, studentId: t.studentId, fpName: t.name, reason: a.reason || '' });
+    case 'student:approve_all': return approveAllPendingForStudent(t.id);
+    case 'coupleFocus:approve': return approveCoupleFocusPoint(t.id);
+    case 'coupleFocus:reject': return rejectCoupleFocusPoint({ fpId: t.id, coupleId: t.coupleId, fpName: t.name, reason: a.reason || '' });
+    case 'question:covered': return markQuestionCovered(t.id);
+    case 'question:dismiss': return dismissQuestion(t.id);
+    case 'request:accept': return respondToCoachRequest(t.id, true);
+    case 'request:decline': return respondToCoachRequest(t.id, false);
+    default: throw new Error('unknown action');
+  }
+}
+
+export function ActionCard({ action, onConfirm, onDiscard }) {
+  const [fields, setFields] = useState(action.fields || null);
+  const [reason, setReason] = useState(action.reason ?? null);
+  if (action.state === 'done') {
+    return <View style={st.draftDone}><Text style={st.draftDoneT}>{action.done} ✓</Text></View>;
+  }
+  if (action.state === 'discarded') return null;
+  const busy = action.state === 'running';
+  const editable = !!fields || reason != null;
+  return (
+    <DomeCard tone="cool" radius={22} contentStyle={st.draftIn}>
+      <View style={st.draftHead}>
+        <Text style={[st.draftLabel, { flex: 1 }]} numberOfLines={2}>{action.title}</Text>
+        {editable && !busy ? <Text style={st.draftHint}>Tap to edit</Text> : null}
+      </View>
+      {action.sub ? <Text style={st.draftQ} numberOfLines={3}>{action.sub}</Text> : null}
+      {fields ? (
+        <>
+          <TextInput style={[st.draftText, { minHeight: 0, fontFamily: Fonts.medium }]} value={fields.name} onChangeText={(name) => setFields((f) => ({ ...f, name }))} editable={!busy} accessibilityLabel="Focus point title" />
+          <TextInput style={st.draftText} value={fields.subtitle} onChangeText={(subtitle) => setFields((f) => ({ ...f, subtitle }))} multiline editable={!busy} accessibilityLabel="Focus point cue" />
+        </>
+      ) : null}
+      {reason != null ? (
+        <TextInput style={st.draftText} value={reason} onChangeText={setReason} multiline editable={!busy} placeholder="Reason (optional)" placeholderTextColor={Dome.fg3} accessibilityLabel="Reason for the student" />
+      ) : null}
+      <View style={st.draftRow}>
+        <TouchableOpacity onPress={onDiscard} disabled={busy} style={st.draftNo} accessibilityRole="button">
+          <Text style={st.draftNoT}>Not now</Text>
+        </TouchableOpacity>
+        <GoldButton
+          label={busy ? 'One moment…' : action.cta}
+          onPress={() => onConfirm({ fields, reason })}
+          disabled={busy || (fields && !fields.name?.trim())}
+          height={44}
+          full
+          style={{ flex: 1 }}
+        />
+      </View>
+    </DomeCard>
+  );
+}
+
+function Answer({ msg, big, onSource, onCopy, onRate, onDraftSend, onDraftDiscard, onActionConfirm, onActionDiscard }) {
   return (
     <View style={{ gap: 12 }}>
       <Text style={big ? st.aBig : st.a}>{msg.content}</Text>
       {msg.draft ? <DraftReply draft={msg.draft} onSend={onDraftSend} onDiscard={onDraftDiscard} /> : null}
+      {msg.action ? <ActionCard action={msg.action} onConfirm={onActionConfirm} onDiscard={onActionDiscard} /> : null}
       {msg.source ? (
         <TouchableOpacity style={st.source} onPress={() => onSource(msg.source)} activeOpacity={0.75} accessibilityRole="link">
           <DocIcon />
@@ -204,7 +304,7 @@ export function ThinkingLabel({ style }) {
 
 // The conversation. Memoized: typing in the field re-renders the sheet on every
 // key, and a long conversation used to re-render with it.
-const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate, onDraft }) {
+const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate, onDraft, onAction }) {
   return (
     <>
       {!msgs.length ? <ActivityIndicator color={Dome.gold} style={{ alignSelf: 'flex-start', marginTop: 4 }} /> : null}
@@ -220,6 +320,8 @@ const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate, 
           onRate={(r) => onRate(i, r)}
           onDraftSend={(text) => onDraft(i, 'send', text)}
           onDraftDiscard={() => onDraft(i, 'discard')}
+          onActionConfirm={(edits) => onAction(i, 'confirm', edits)}
+          onActionDiscard={() => onAction(i, 'discard')}
         />
       )))}
       {sending ? <ThinkingLabel style={st.typing} /> : null}
@@ -344,16 +446,21 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
       // The opening line lives in the system prompt: the API wants a user turn first.
       // A drafted reply goes back in the history (with its state), so "make it
       // shorter" or "send a different one" works on it.
-      const history = next.filter((m) => !m.greeting && !m.error).slice(-16).map((m) => (m.draft
-        ? { role: m.role, content: `${m.content}\n[[REPLY ${m.draft.ref}]]${m.draft.text}[[/REPLY]]${m.draft.state === 'sent' ? '\n(The coach sent this reply.)' : m.draft.state === 'discarded' ? '\n(The coach did not send this reply.)' : ''}` }
-        : { role: m.role, content: m.content }));
+      const history = next.filter((m) => !m.greeting && !m.error).slice(-16).map((m) => {
+        if (m.draft) return { role: m.role, content: `${m.content}\n[[REPLY ${m.draft.ref}]]${m.draft.text}[[/REPLY]]${m.draft.state === 'sent' ? '\n(The coach sent this reply.)' : m.draft.state === 'discarded' ? '\n(The coach did not send this reply.)' : ''}` };
+        if (m.action) return { role: m.role, content: `${m.content}\n[[ACTION ${m.action.verb} ${m.action.ref}]][[/ACTION]]${m.action.state === 'done' ? '\n(The coach confirmed it: done.)' : m.action.state === 'discarded' ? '\n(The coach did not do it.)' : ''}` };
+        return { role: m.role, content: m.content };
+      });
       const reply = await callClaudeChat(ctx?.system || 'You are the InBetween app assistant for dancers and coaches.', history, 600);
       // A coach's drafted reply to a student's question comes as [[REPLY Qn]]…[[/REPLY]].
       const { text: withoutDraft, reply: drafted } = splitReply(reply);
       const { text: answer, ref } = splitRef(withoutDraft);
       const target = drafted && ctx?.questions?.[drafted.ref];
       const draft = target ? { ref: drafted.ref, questionId: target.id, studentName: target.studentName, question: target.message, text: drafted.text, state: 'draft' } : null;
-      setMsgs((m) => [...m, { id: newId(), role: 'assistant', content: answer || '…', question: q, source: ref && ctx?.refs?.[ref] ? ctx.refs[ref] : null, draft }]);
+      // Any other coach action comes as [[ACTION verb TAG]] … [[/ACTION]].
+      const { text: shown, action: rawAction } = splitAction(answer);
+      const action = draft ? null : buildAction(rawAction, ctx?.targets);
+      setMsgs((m) => [...m, { id: newId(), role: 'assistant', content: shown || answer || '…', question: q, source: ref && ctx?.refs?.[ref] ? ctx.refs[ref] : null, draft, action }]);
     } catch {
       setMsgs((m) => [...m, { role: 'assistant', content: 'I could not answer just now. Check your connection and try again.', error: true }]);
     } finally {
@@ -408,6 +515,34 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
     } catch {
       setDraft({ state: 'draft' });
       Alert.alert('Could not send', 'Check your connection and try again.');
+    }
+  }, []);
+
+  // The coach confirms a proposed action: the one write, on that tap only.
+  const onAction = useCallback(async (i, what, edits) => {
+    const cur = msgsRef.current[i];
+    if (!cur?.action) return;
+    const setAction = (patch) => setMsgs((m) => m.map((x, k) => (k === i ? { ...x, action: { ...x.action, ...patch } } : x)));
+    if (what === 'discard') { setAction({ state: 'discarded' }); return; }
+    const a = { ...cur.action, fields: edits?.fields ?? cur.action.fields, reason: edits?.reason ?? cur.action.reason };
+    setAction({ state: 'running' });
+    try {
+      await runAction(a);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setAction({ state: 'done' });
+      // Done: it leaves what the assistant can still act on.
+      setCtx((c) => {
+        if (!c?.targets) return c;
+        const tg = { ...c.targets };
+        delete tg[a.ref];
+        if (a.verb === 'approve_all') {
+          for (const [k, v] of Object.entries(tg)) if (v.type === 'focus' && v.studentId === a.target.id) delete tg[k];
+        }
+        return { ...c, targets: tg };
+      });
+    } catch {
+      setAction({ state: 'ready' });
+      Alert.alert('Could not do it', 'Check your connection and try again.');
     }
   }, []);
 
@@ -507,7 +642,7 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
               keyboardShouldPersistTaps="handled"
               onContentSizeChange={() => chatting && scrollRef.current?.scrollToEnd({ animated: true })}
             >
-              <Messages msgs={msgs} sending={sending} big={!chatting} onSource={onSource} onRate={rate} onDraft={onDraft} />
+              <Messages msgs={msgs} sending={sending} big={!chatting} onSource={onSource} onRate={rate} onDraft={onDraft} onAction={onAction} />
             </ScrollView>
             {/* Half open: the messages are a grab area — a drag moves the sheet, a tap opens it. */}
             {!full ? <View style={StyleSheet.absoluteFill} {...pans.handle.panHandlers} /> : null}

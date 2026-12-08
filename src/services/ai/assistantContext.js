@@ -10,7 +10,8 @@ import {
   getFocusPoints,
   getMyCoach,
 } from '../../storage/storage';
-import { getMyStudents, getPendingQuestions } from '../../storage/coachStorage';
+import { getMyStudents, getPendingQuestions, getPendingFocusPoints, getPendingCoachRequests } from '../../storage/coachStorage';
+import { getPendingCoupleFocusPoints } from '../../storage/coupleStorage';
 import { longDate } from '../../utils/dates';
 
 const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
@@ -35,6 +36,21 @@ const REPLY_RULE =
   'message between [[REPLY Q1]] and [[/REPLY]] using that question\'s tag. Before the block, ask in one short ' +
   'sentence whether they want you to send it to the student, by first name. Never say it was sent: the coach ' +
   'sends it with a button. Only draft a reply for a question listed above, and only when the coach wants to answer it.';
+
+// Everything else the coach can do from the chat. Same principle: the model
+// proposes ONE action, the app shows it as a card, the coach confirms it.
+const ACTION_RULE =
+  'You can also propose an action the coach can confirm with one tap. Only when the coach asks for it (or clearly agrees ' +
+  'to your suggestion), end your message with exactly one block, after one short sentence asking to confirm. Never say it is done. ' +
+  'The blocks, using the tags listed above:\n' +
+  '[[ACTION approve F1]][[/ACTION]] approve a focus point as it is.\n' +
+  '[[ACTION edit F1]]{"name": "new title", "subtitle": "new one line cue"}[[/ACTION]] change it and approve it (keep a field out to leave it).\n' +
+  '[[ACTION reject F1]]short reason for the student[[/ACTION]] decline it (the student is told, with the reason).\n' +
+  '[[ACTION approve_all S1]][[/ACTION]] approve every focus point waiting for that student.\n' +
+  '[[ACTION approve C1]][[/ACTION]] or [[ACTION reject C1]]reason[[/ACTION]] for a couple focus point.\n' +
+  '[[ACTION covered Q1]][[/ACTION]] the question was answered in a lesson; [[ACTION dismiss Q1]][[/ACTION]] drop it without an answer.\n' +
+  '[[ACTION accept R1]][[/ACTION]] or [[ACTION decline R1]][[/ACTION]] a student asking to link.\n' +
+  'Only use tags listed above, one block per message.';
 
 const VOICE =
   'Answer in the language the user writes in. Keep answers short: two to four sentences, plain text, ' +
@@ -202,13 +218,16 @@ ${REF_RULE}`;
 export async function loadCoachAssistant() {
   const { data: auth } = await supabase.auth.getUser();
   const coachId = auth?.user?.id || null;
-  const [students, questions, meRow, taste] = await Promise.all([
+  const [students, questions, meRow, taste, pendingFps, pendingCouple, linkReqs] = await Promise.all([
     getMyStudents().catch(() => []),
     getPendingQuestions().catch(() => []),
     coachId
       ? supabase.from('users').select('name, dance_style').eq('id', coachId).maybeSingle().then((r) => r.data).catch(() => null)
       : null,
     loadTaste(coachId),
+    getPendingFocusPoints().catch(() => []),
+    getPendingCoupleFocusPoints().catch(() => []),
+    getPendingCoachRequests().catch(() => []),
   ]);
 
   const firstName = first(meRow?.name);
@@ -228,6 +247,16 @@ export async function loadCoachAssistant() {
     return bits.join(', ');
   }).join('\n') || 'No students yet.';
   const qList = (questions || []).map((q, i) => ({ ...q, ref: `Q${i + 1}` }));
+  // What the coach can act on from the chat, each with a tag the model uses in
+  // an [[ACTION …]] block (see ACTION_RULE).
+  const nameOf = Object.fromEntries(list.map((s) => [s.id, s.name]));
+  const fpList = (pendingFps || []).slice(0, 30).map((f, i) => ({ ...f, ref: `F${i + 1}`, studentName: nameOf[f.user_id] || 'A student' }));
+  const cfpList = (pendingCouple || []).slice(0, 20).map((f, i) => ({ ...f, ref: `C${i + 1}` }));
+  const reqList = (linkReqs || []).map((r, i) => ({ ...r, ref: `R${i + 1}` }));
+  const studentRef = Object.fromEntries(list.map((s) => [s.id, s.ref]));
+  const fpLines = fpList.map((f) => `[${f.ref}] for ${f.studentName} [${studentRef[f.user_id] || '?'}]: "${clip(f.name, 60)}"${f.subtitle ? ` — ${clip(f.subtitle, 140)}` : ''}${f.group_fp ? ' (group lesson)' : ''}`).join('\n');
+  const cfpLines = cfpList.map((f) => `[${f.ref}] for the couple ${f.coupleName}: "${clip(f.name, 60)}"${f.subtitle ? ` — ${clip(f.subtitle, 140)}` : ''}`).join('\n');
+  const reqLines = reqList.map((r) => `[${r.ref}] ${r.name} asks to be your ${r.category ? `${r.category} ` : ''}student`).join('\n');
   const questionLines = qList.map((q) => `[${q.ref}] ${q.studentName}: "${clip(q.message, 240)}"`).join('\n');
 
   const parts = [];
@@ -244,13 +273,14 @@ TODAY: ${longDate(new Date().toISOString())}
 
 STUDENTS
 ${studentLines}
-${questionLines ? `\nQUESTIONS WAITING FOR AN ANSWER\n${questionLines}\n` : ''}
+${questionLines ? `\nQUESTIONS WAITING FOR AN ANSWER\n${questionLines}\n` : ''}${fpLines ? `\nFOCUS POINTS WAITING FOR YOUR VALIDATION\n${fpLines}\n` : ''}${cfpLines ? `\nCOUPLE FOCUS POINTS WAITING FOR YOUR VALIDATION\n${cfpLines}\n` : ''}${reqLines ? `\nSTUDENTS ASKING TO LINK WITH YOU\n${reqLines}\n` : ''}
 You opened the conversation with: "${greeting}"
 
 ${taste}
 ${VOICE}
 ${REF_RULE}
-${qList.length ? REPLY_RULE : ''}`;
+${qList.length ? REPLY_RULE : ''}
+${ACTION_RULE}`;
 
   const chips = [];
   if (toValidate.length) chips.push({ label: toValidate.length === 1 ? `Validate ${first(toValidate[0].name)}’s focus point${fpCount > 1 ? 's' : ''}` : 'Validate focus points', action: 'validate' });
@@ -269,6 +299,14 @@ ${qList.length ? REPLY_RULE : ''}`;
     refs: Object.fromEntries(list.map((s) => [s.ref, { kind: 'student', id: s.id, name: s.name, label: `${s.name}` }])),
     // Questions the coach can answer from the chat: [[REPLY Q1]] … [[/REPLY]].
     questions: Object.fromEntries(qList.map((q) => [q.ref, { id: q.id, studentName: q.studentName, message: q.message }])),
+    // Everything an [[ACTION …]] can point at, by tag.
+    targets: {
+      ...Object.fromEntries(qList.map((q) => [q.ref, { type: 'question', id: q.id, studentName: q.studentName, message: q.message }])),
+      ...Object.fromEntries(fpList.map((f) => [f.ref, { type: 'focus', id: f.id, studentId: f.user_id, studentName: f.studentName, name: f.name, subtitle: f.subtitle || '' }])),
+      ...Object.fromEntries(cfpList.map((f) => [f.ref, { type: 'coupleFocus', id: f.id, coupleId: f.couple_id, coupleName: f.coupleName, name: f.name, subtitle: f.subtitle || '' }])),
+      ...Object.fromEntries(reqList.map((r) => [r.ref, { type: 'request', id: r.id, studentName: r.name, category: r.category || null }])),
+      ...Object.fromEntries(list.map((s) => [s.ref, { type: 'student', id: s.id, studentName: s.name, pendingCount: fpList.filter((f) => f.user_id === s.id).length }])),
+    },
     userId: coachId,
   };
 }
@@ -289,6 +327,18 @@ export function splitReply(text) {
   if (!m) return { text: text || '', reply: null };
   const draft = m[2].replace(/\*\*(.+?)\*\*/g, '$1').trim();
   return { text: (text || '').replace(m[0], '').trim(), reply: draft ? { ref: m[1].toUpperCase(), text: draft } : null };
+}
+
+// Pulls a proposed action out of the model's answer:
+//   { text, action: { verb, ref, body } | null }
+const VERBS = new Set(['approve', 'edit', 'reject', 'approve_all', 'covered', 'dismiss', 'accept', 'decline']);
+export function splitAction(text) {
+  const m = /\[\[\s*ACTION\s+([a-z_]+)\s+([A-Z]\d+)\s*\]\]([\s\S]*?)\[\[\s*\/\s*ACTION\s*\]\]/i.exec(text || '');
+  if (!m) return { text: text || '', action: null };
+  const verb = m[1].toLowerCase();
+  const rest = (text || '').replace(m[0], '').trim();
+  if (!VERBS.has(verb)) return { text: rest, action: null };
+  return { text: rest, action: { verb, ref: m[2].toUpperCase(), body: m[3].trim() } };
 }
 
 export function splitRef(text) {
