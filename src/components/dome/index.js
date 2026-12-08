@@ -28,7 +28,9 @@ const G165 = { start: { x: 0.37, y: 0 }, end: { x: 0.63, y: 1 } };
 // ─── Background ───────────────────────────────────────────────────────────────
 // Two radial lights over near-black, drawn once at screen size. `height` lets a
 // long page keep the lights at the top rather than stretched over its length.
-export function DomeBackground({ style, height }) {
+// Memoized (here and the faces below): these are SVG drawn on the main thread,
+// and a parent re-render (a 1 s timer, typing, a swipe) used to redraw them all.
+export const DomeBackground = React.memo(function DomeBackground({ style, height }) {
   const { width, height: winH } = useWindowDimensions();
   const h = height || winH;
   return (
@@ -51,7 +53,7 @@ export function DomeBackground({ style, height }) {
       </Svg>
     </View>
   );
-}
+});
 
 // Where content starts under the status bar. The designs put the first row at
 // 58pt (a Dynamic Island iPhone); phones with a taller safe area keep theirs.
@@ -83,14 +85,14 @@ export function DomeScreen({ children, edges = ['top', 'left', 'right'], style }
 // `inset 0 1px 0 rgba(255,255,255,.16)`; cards add a dark one at the bottom).
 // The inset is an SVG stroke following the exact rounded shape and fading out
 // down the sides — a top-only border bends wrongly on circles and pills.
-export function Rim({ radius, bottom = false }) {
+export const Rim = React.memo(function Rim({ radius, bottom = false }) {
   return (
     <>
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, k.rim, { borderRadius: radius }]} />
       <TopSheen radius={radius} inset={1} opacity={0.16} bottom={bottom} />
     </>
   );
-}
+});
 
 // A 1px light along the top edge of any rounded shape (CSS `inset 0 1px 0
 // rgba(255,255,255,a)`), drawn as an SVG stroke that follows the exact curve
@@ -98,7 +100,7 @@ export function Rim({ radius, bottom = false }) {
 // views — iOS draws a top-only border on a circle or pill as a flat segment.
 // inset: how far inside the shape's edge (1 when sitting inside a 1px rim).
 // bottom: also a dark line along the bottom (cards).
-export function TopSheen({ radius, opacity = 0.16, inset = 0, bottom = false }) {
+export const TopSheen = React.memo(function TopSheen({ radius, opacity = 0.16, inset = 0, bottom = false }) {
   const [size, setSize] = React.useState(null);
   const id = React.useMemo(() => `sheen${Math.random().toString(36).slice(2, 8)}`, []);
   const o = inset + 0.5;
@@ -135,7 +137,7 @@ export function TopSheen({ radius, opacity = 0.16, inset = 0, bottom = false }) 
       ) : null}
     </View>
   );
-}
+});
 
 // Whether the keyboard is up. A footer pinned above the keyboard drops its
 // home-indicator padding while it is (the keyboard already covers that area).
@@ -152,17 +154,25 @@ export function useKeyboardShown() {
 }
 
 // ─── Glass ────────────────────────────────────────────────────────────────────
-export function Glass({ style, children, radius = 22, shadow = true, ...rest }) {
+const GlassFace = React.memo(function GlassFace({ radius }) {
   return (
-    // An opaque base under the gradient: with nothing solid to trace, iOS drew
-    // the shadow offscreen from the pixels on every frame the view moved.
-    <View style={[{ borderRadius: radius }, shadow && sh.glass, shadow && { backgroundColor: Dome.glassBottom }, style]} {...rest}>
+    <>
       <LinearGradient
         colors={[Dome.glassTop, Dome.glassBottom]}
         {...G165}
         style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
       />
       <Rim radius={radius} />
+    </>
+  );
+});
+
+export function Glass({ style, children, radius = 22, shadow = true, ...rest }) {
+  return (
+    // An opaque base under the gradient: with nothing solid to trace, iOS drew
+    // the shadow offscreen from the pixels on every frame the view moved.
+    <View style={[{ borderRadius: radius }, shadow && sh.glass, shadow && { backgroundColor: Dome.glassBottom }, style]} {...rest}>
+      <GlassFace radius={radius} />
       {children}
     </View>
   );
@@ -171,41 +181,49 @@ export function Glass({ style, children, radius = 22, shadow = true, ...rest }) 
 // ─── Card ─────────────────────────────────────────────────────────────────────
 // tone "cool": a blue light from the top-left (lists, summaries, stat tiles).
 // tone "warm": a gold glow from the bottom-right (focus points, the hero card).
+// The card's look (gradient, light, rim), apart from its content so a content
+// update doesn't redraw it.
+const CardFace = React.memo(function CardFace({ tone, radius }) {
+  return (
+  <View style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden' }]} pointerEvents="none">
+    <LinearGradient
+      colors={tone === 'warm' ? ['#232733', Dome.cardMid, '#0f1116'] : [Dome.glassTop, Dome.cardMid, Dome.cardBottom]}
+      locations={[0, 0.55, 1]}
+      {...G165}
+      style={StyleSheet.absoluteFill}
+    />
+    <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
+      <Defs>
+        {tone === 'warm' ? (
+          <RadialGradient id="cardCool" gradientUnits="userSpaceOnUse" cx="0" cy="0" rx="90" ry="90" fx="0" fy="0">
+            <Stop offset="0" stopColor="#4a6a9a" stopOpacity="0.22" />
+            <Stop offset="0.6" stopColor="#4a6a9a" stopOpacity="0" />
+          </RadialGradient>
+        ) : (
+          <RadialGradient id="cardCool" gradientUnits="userSpaceOnUse" cx="0" cy="0" rx="120" ry="120" fx="0" fy="0">
+            <Stop offset="0" stopColor="#4a6a9a" stopOpacity="0.42" />
+            <Stop offset="0.42" stopColor="#2e4670" stopOpacity="0.14" />
+            <Stop offset="0.7" stopColor="#2e4670" stopOpacity="0" />
+          </RadialGradient>
+        )}
+        <RadialGradient id="cardWarm" gradientUnits="userSpaceOnUse" cx="100" cy="100" rx="95" ry="120" fx="100" fy="100">
+          <Stop offset="0" stopColor="#f0c24a" stopOpacity="0.30" />
+          <Stop offset="0.38" stopColor="#e8b530" stopOpacity="0.10" />
+          <Stop offset="0.66" stopColor="#e8b530" stopOpacity="0" />
+        </RadialGradient>
+      </Defs>
+      <Rect x="0" y="0" width="100" height="100" fill="url(#cardCool)" />
+      {tone === 'warm' ? <Rect x="0" y="0" width="100" height="100" fill="url(#cardWarm)" /> : null}
+    </Svg>
+    <Rim radius={radius} bottom />
+  </View>
+  );
+});
+
 export function DomeCard({ tone = 'cool', style, contentStyle, children, radius = Dome.radiusCard, onPress, accessibilityLabel, accessibilityRole, disabled, onLayout }) {
   const body = (
     <>
-      <View style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden' }]} pointerEvents="none">
-        <LinearGradient
-          colors={tone === 'warm' ? ['#232733', Dome.cardMid, '#0f1116'] : [Dome.glassTop, Dome.cardMid, Dome.cardBottom]}
-          locations={[0, 0.55, 1]}
-          {...G165}
-          style={StyleSheet.absoluteFill}
-        />
-        <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
-          <Defs>
-            {tone === 'warm' ? (
-              <RadialGradient id="cardCool" gradientUnits="userSpaceOnUse" cx="0" cy="0" rx="90" ry="90" fx="0" fy="0">
-                <Stop offset="0" stopColor="#4a6a9a" stopOpacity="0.22" />
-                <Stop offset="0.6" stopColor="#4a6a9a" stopOpacity="0" />
-              </RadialGradient>
-            ) : (
-              <RadialGradient id="cardCool" gradientUnits="userSpaceOnUse" cx="0" cy="0" rx="120" ry="120" fx="0" fy="0">
-                <Stop offset="0" stopColor="#4a6a9a" stopOpacity="0.42" />
-                <Stop offset="0.42" stopColor="#2e4670" stopOpacity="0.14" />
-                <Stop offset="0.7" stopColor="#2e4670" stopOpacity="0" />
-              </RadialGradient>
-            )}
-            <RadialGradient id="cardWarm" gradientUnits="userSpaceOnUse" cx="100" cy="100" rx="95" ry="120" fx="100" fy="100">
-              <Stop offset="0" stopColor="#f0c24a" stopOpacity="0.30" />
-              <Stop offset="0.38" stopColor="#e8b530" stopOpacity="0.10" />
-              <Stop offset="0.66" stopColor="#e8b530" stopOpacity="0" />
-            </RadialGradient>
-          </Defs>
-          <Rect x="0" y="0" width="100" height="100" fill="url(#cardCool)" />
-          {tone === 'warm' ? <Rect x="0" y="0" width="100" height="100" fill="url(#cardWarm)" /> : null}
-        </Svg>
-        <Rim radius={radius} bottom />
-      </View>
+      <CardFace tone={tone} radius={radius} />
       <View style={contentStyle}>{children}</View>
     </>
   );

@@ -69,7 +69,8 @@ function standing(s) {
 
 // Group readiness: one gold arc between the screen edges (artboard
 // DC-CoachHome), the figure and "group readiness · N students" under it.
-function ReadinessArc({ percent, count, W, bones }) {
+// Memoized: an SVG with a blur filter, costly to redraw.
+const ReadinessArc = React.memo(function ReadinessArc({ percent, count, W, bones }) {
   const k = W / 390;
   const half = 179 * k;
   const r = 250 * k;
@@ -128,14 +129,15 @@ function ReadinessArc({ percent, count, W, bones }) {
       </View>
     </View>
   );
-}
+});
 
 // Ten weeks of group practice: thin white bars, this week in gold with a glow,
 // a dashed average line across.
 const CH_H = 62;
 const CH_BASE = 58;
 const CH_SPAN = 52;
-function PracticeChart({ weeks, width, bones }) {
+// Memoized: an SVG with a blur filter, costly to redraw.
+const PracticeChart = React.memo(function PracticeChart({ weeks, width, bones }) {
   const vals = bones ? BONE_BARS.map((f) => f * 100) : weeks;
   const max = Math.max(1, ...vals);
   const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
@@ -192,7 +194,7 @@ function PracticeChart({ weeks, width, bones }) {
       </View>
     </View>
   );
-}
+});
 
 // The bars while a group switch loads.
 const BONE_BARS = [0.34, 0.5, 0.42, 0.62, 0.46, 0.7, 0.52, 0.64, 0.5, 0.8];

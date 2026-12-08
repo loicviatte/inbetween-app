@@ -267,7 +267,21 @@ function LessonRow({ item, minutes, onPress }) {
 }
 
 // A month's lessons in one cool card, hairlines between them.
-function LessonCard({ rows, minutesById, onOpen }) {
+// Memo comparison for list rows: handlers are left out (they only capture the
+// row's own data), arrays compare by their items.
+function sameProps(a, b, ignore, arrays) {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => {
+    if (ignore.includes(k)) return true;
+    if (arrays.includes(k) && Array.isArray(a[k]) && Array.isArray(b[k])) {
+      return a[k].length === b[k].length && a[k].every((x, n) => x === b[k][n]);
+    }
+    return a[k] === b[k];
+  });
+}
+
+const LessonCard = React.memo(function LessonCard({ rows, minutesById, onOpen }) {
   return (
     <DomeCard tone="cool" style={rw.card} contentStyle={rw.cardIn}>
       {rows.map((l, i) => (
@@ -278,7 +292,7 @@ function LessonCard({ rows, minutesById, onOpen }) {
       ))}
     </DomeCard>
   );
-}
+}, (a, b) => sameProps(a, b, ['onOpen'], ['rows']));
 
 const noteDate = (iso) => dayLabel(iso);
 

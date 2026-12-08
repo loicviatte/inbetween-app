@@ -126,7 +126,10 @@ function QuestionChip({ count }) {
 }
 
 // A student (or couple): name and chip, readiness, a bar, two lines.
-function Row({ name, readiness, trend, left, right, rightBright, rightTone, questions, reviewing, waiting, first, onPress, label }) {
+// Memoized on what it shows (onPress left out: callers pass handlers that only
+// capture the row's own data and a ref), so typing in the search doesn't redraw
+// every card.
+const Row = React.memo(function Row({ name, readiness, trend, left, right, rightBright, rightTone, questions, reviewing, waiting, first, onPress, label }) {
   const pct = readiness == null ? null : Math.max(0, Math.min(100, readiness));
   return (
     <DomeCard
@@ -166,7 +169,7 @@ function Row({ name, readiness, trend, left, right, rightBright, rightTone, ques
       </View>
     </DomeCard>
   );
-}
+}, (a, b) => Object.keys(a).every((k) => k === 'onPress' || a[k] === b[k]) && Object.keys(a).length === Object.keys(b).length);
 
 // The roster while a group switch loads: a section head and rows, as bones.
 function DBone({ w, h, r = 5, style }) {
@@ -508,6 +511,8 @@ export default function CoachHomeScreen({ navigation, route }) {
 
   const openStudent = (s) =>
     guardStudent(s, () => navigation.navigate('StudentDetail', { studentId: s.id, studentName: s.name }), () => refresh());
+  const openStudentRef = useRef(openStudent);
+  openStudentRef.current = openStudent;
 
 
   // The navigator draws the top bar and the Dome ground behind all tabs: this
@@ -547,7 +552,7 @@ export default function CoachHomeScreen({ navigation, route }) {
         reviewing={!!s.age_review_pending}
         waiting={s.age_check === 'minor_pending' && !s.age_review_pending}
         label={`${s.name}. ${readiness == null ? 'No readiness yet' : `${readiness}% ready`}. ${left}. ${status.text}`}
-        onPress={() => openStudent(s)}
+        onPress={() => openStudentRef.current(s)}
       />
     );
   }

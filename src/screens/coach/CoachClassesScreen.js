@@ -233,7 +233,21 @@ function ClassRow({ c, goldIds, onPress }) {
 }
 
 // A month's lessons in one cool card, hairlines between them.
-function MonthCard({ list, goldIds, onOpen }) {
+// Memo comparison for list rows: handlers are left out (they only capture the
+// row's own data), arrays compare by their items.
+function sameProps(a, b, ignore, arrays) {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => {
+    if (ignore.includes(k)) return true;
+    if (arrays.includes(k) && Array.isArray(a[k]) && Array.isArray(b[k])) {
+      return a[k].length === b[k].length && a[k].every((x, n) => x === b[k][n]);
+    }
+    return a[k] === b[k];
+  });
+}
+
+const MonthCard = React.memo(function MonthCard({ list, goldIds, onOpen }) {
   return (
     <DomeCard tone="cool" style={rw.card} contentStyle={rw.cardIn}>
       {list.map((c, i) => (
@@ -244,7 +258,7 @@ function MonthCard({ list, goldIds, onOpen }) {
       ))}
     </DomeCard>
   );
-}
+}, (a, b) => sameProps(a, b, ['onOpen'], ['list']));
 
 function MonthMarker({ title, count }) {
   return (

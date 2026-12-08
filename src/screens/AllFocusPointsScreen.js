@@ -143,7 +143,21 @@ function Head({ title, count }) {
 
 // An active focus point: a warm card while it still asks for drills, a cool
 // one once it's trained (then the button turns to "Again").
-function FocusCard({ item, kind, live, busy, disabled, onPractice }) {
+// Memo comparison for list rows: handlers are left out (they only capture the
+// row's own data), arrays compare by their items.
+function sameProps(a, b, ignore, arrays) {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => {
+    if (ignore.includes(k)) return true;
+    if (arrays.includes(k) && Array.isArray(a[k]) && Array.isArray(b[k])) {
+      return a[k].length === b[k].length && a[k].every((x, n) => x === b[k][n]);
+    }
+    return a[k] === b[k];
+  });
+}
+
+const FocusCard = React.memo(function FocusCard({ item, kind, live, busy, disabled, onPractice }) {
   const tier = TIER[item.tier] || NO_TIER;
   const { target, done, complete } = progressOf(item);
   const ghost = complete && !live;
@@ -201,7 +215,7 @@ function FocusCard({ item, kind, live, busy, disabled, onPractice }) {
       </View>
     </DomeCard>
   );
-}
+}, (a, b) => sameProps(a, b, ['onPractice'], []));
 
 // A retired focus point: one row of the Past card, still trainable.
 function PastRow({ item, kind, first, live, busy, disabled, onPractice }) {

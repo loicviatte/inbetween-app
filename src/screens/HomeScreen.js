@@ -204,7 +204,7 @@ function LessonTile({ lesson, onPress }) {
 // the screen width from the 390pt design.
 const ARC_R = [250, 228, 206];
 const GLOW_PAD = 30; // room around the arcs for the blurred glow (the design's filter region)
-function Dome3({ percent, arcs, onPress, disabled, label }) {
+const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, label }) {
   const W = Dimensions.get('window').width;
   const k = W / 390;
   const H = 182 * k;
@@ -287,7 +287,12 @@ function Dome3({ percent, arcs, onPress, disabled, label }) {
       <Text style={[dm.ready, { top: 158 * k }]} allowFontScaling={false}>ready</Text>
     </TouchableOpacity>
   );
-}
+}, (a, b) => a.percent === b.percent && a.disabled === b.disabled && a.label === b.label
+  && a.onPress === b.onPress
+  && a.arcs.length === b.arcs.length
+  && a.arcs.every((x, i) => (x?.done ?? null) === (b.arcs[i]?.done ?? null) && (x?.target ?? null) === (b.arcs[i]?.target ?? null)));
+// Memoized on what it draws: its blurred SVG glow is costly to redraw, and the
+// Train tab re-renders for many unrelated reasons.
 
 // How far an arc is filled: a focus point that has barely started still shows a visible stretch.
 function fracOf(a) {
@@ -1411,6 +1416,11 @@ export default function HomeScreen({ navigation }) {
     ? [dancers, 'parent’s account'].filter(Boolean).join(' · ')
     : (dancers || null);
 
+  // A stable handler for the memoized dome (it calls the latest openReadiness).
+  const openReadinessRef = useRef(openReadiness);
+  openReadinessRef.current = openReadiness;
+  const onDomePress = useCallback(() => openReadinessRef.current(), []);
+
   return (
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
     <DomeBackground />
@@ -1498,7 +1508,7 @@ export default function HomeScreen({ navigation }) {
               <Dome3
                 percent={sideReadiness?.percent ?? 0}
                 arcs={items.slice(0, 3).map((f) => progressOf(f))}
-                onPress={openReadiness}
+                onPress={onDomePress}
                 disabled={focuses.length === 0}
                 label={`${sideReadiness?.percent ?? 0}% ready. ${lead}. Open readiness`}
               />
