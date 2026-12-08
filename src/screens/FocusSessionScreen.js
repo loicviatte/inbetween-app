@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -15,6 +15,8 @@ import {
   UIManager,
   Alert,
   Image,
+  Easing,
+  AccessibilityInfo,
 } from 'react-native';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -295,9 +297,25 @@ const AnimatedSvgCircle = Animated.createAnimatedComponent(SvgCircle);
 const HOLD_R = 28;
 const HOLD_LEN = 2 * Math.PI * HOLD_R;
 
-function SessionControls({ paused, onPause, onResume, holdAnim, onHoldEnd, showAssistant, onAssistant }) {
+// DF-Motion-Timer: tapping Pause/Resume swaps the main button — the new one
+// arrives pressed (×0.92) and settles (230 ms) while its glyph grows in from
+// ×0.6 and fades up (200 ms). Only after a pause/resume tap (`pop`), never on
+// the session's first start.
+function SessionControls({ paused, onPause, onResume, holdAnim, onHoldEnd, showAssistant, onAssistant, pop = false, reduceMotion = false }) {
   const [holding, setHolding] = useState(false);
   const dim = holding ? 0.35 : 1;
+  const popAnim = useRef(new Animated.Value(pop && !reduceMotion ? 0 : 1)).current;
+  useEffect(() => {
+    if (!pop || reduceMotion) { popAnim.setValue(1); return undefined; }
+    const a = Animated.timing(popAnim, { toValue: 1, duration: 230, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    a.start();
+    return () => a.stop();
+  }, []);
+  const btnPop = { transform: [{ scale: popAnim.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }] };
+  const glyphPop = {
+    opacity: popAnim.interpolate({ inputRange: [0, 0.87, 1], outputRange: [0, 1, 1] }),
+    transform: [{ scale: popAnim.interpolate({ inputRange: [0, 0.87, 1], outputRange: [0.6, 1, 1] }) }],
+  };
   return (
     <View style={styles.ctlWrap}>
       <Text style={[styles.ctlHint, { opacity: holding ? 1 : 0 }]} accessibilityLiveRegion="polite">
@@ -337,22 +355,26 @@ function SessionControls({ paused, onPause, onResume, holdAnim, onHoldEnd, showA
           </Glass>
         </Pressable>
 
-        <View style={{ opacity: dim }}>
+        <Animated.View style={[{ opacity: dim }, btnPop]}>
           {paused ? (
             <TouchableOpacity onPress={onResume} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Resume" style={styles.ctlMainShadowGold}>
               <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={[styles.ctlMain, { paddingLeft: 3 }]}>
                 <TopSheen radius={42} opacity={0.5} />
-                <Svg width={30} height={30} viewBox="0 0 24 24">
-                  <SvgPath d="M8 5.2v13.6a1 1 0 0 0 1.5.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 8 5.2Z" fill={Dome.onGold} />
-                </Svg>
+                <Animated.View style={glyphPop}>
+                  <Svg width={30} height={30} viewBox="0 0 24 24">
+                    <SvgPath d="M8 5.2v13.6a1 1 0 0 0 1.5.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 8 5.2Z" fill={Dome.onGold} />
+                  </Svg>
+                </Animated.View>
               </LinearGradient>
             </TouchableOpacity>
           ) : (
             <TouchableOpacity onPress={onPause} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Pause" style={[styles.ctlMain, styles.ctlMainWhite]}>
-              <PauseGlyph size={28} color="#000000" />
+              <Animated.View style={glyphPop}>
+                <PauseGlyph size={28} color="#000000" />
+              </Animated.View>
             </TouchableOpacity>
           )}
-        </View>
+        </Animated.View>
 
         <View style={{ opacity: dim, width: 60, height: 60 }}>
           {showAssistant ? <AssistantButton onPress={onAssistant} /> : null}
@@ -363,9 +385,51 @@ function SessionControls({ paused, onPause, onResume, holdAnim, onHoldEnd, showA
 }
 
 
+// DF-Motion-Timer: the last digit of the time rolls up each second (the old
+// one leaves upward, the new one rises in from below, 280 ms,
+// cubic-bezier(.3,.7,.2,1)). A small child owns the animation so the screen
+// re-renders no more than its usual once a second.
+const ROLL_EASE = Easing.bezier(0.3, 0.7, 0.2, 1);
+function RollingDigit({ digit, style, height, reduceMotion }) {
+  const anim = useRef(new Animated.Value(1)).current;
+  const lastRef = useRef(digit);
+  const prevRef = useRef(null);
+  if (lastRef.current !== digit) { prevRef.current = lastRef.current; lastRef.current = digit; }
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    if (!mounted.current) { mounted.current = true; return undefined; }
+    if (reduceMotion) { anim.setValue(1); return undefined; }
+    anim.setValue(0);
+    const a = Animated.timing(anim, { toValue: 1, duration: 280, easing: ROLL_EASE, useNativeDriver: true });
+    a.start();
+    return () => a.stop();
+  }, [digit]);
+  return (
+    <View style={{ height, overflow: 'hidden' }}>
+      <Text style={[style, { opacity: 0 }]} allowFontScaling={false}>{digit}</Text>
+      {prevRef.current !== null ? (
+        <Animated.Text
+          allowFontScaling={false}
+          style={[style, styles.rollDigit, {
+            opacity: anim.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 0, 0] }),
+            transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [0, -height] }) }],
+          }]}
+        >{prevRef.current}</Animated.Text>
+      ) : null}
+      <Animated.Text
+        allowFontScaling={false}
+        style={[style, styles.rollDigit, {
+          opacity: anim.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 1, 1] }),
+          transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) }],
+        }]}
+      >{digit}</Animated.Text>
+    </View>
+  );
+}
+
 // The session timer drawn as a dome: a thin white arc with the gold
-// progress riding along it, the time in the middle.
-function ArcTimer({ width, progress, timeLeft, duration, overTime }) {
+// progress riding along it (a glowing dot on its tip), the time in the middle.
+function ArcTimer({ width, progress, timeLeft, duration, overTime, reduceMotion }) {
   const H = 192;
   const x0 = 16;
   const x1 = width - 16;
@@ -381,6 +445,8 @@ function ArcTimer({ width, progress, timeLeft, duration, overTime }) {
   const p = Math.max(0, Math.min(1, progress));
   const phi0 = Math.atan2(y0 - cy, x0 - cx);
   const tipX = cx + r * Math.cos(phi0 + p * theta);
+  const tipY = cy + r * Math.sin(phi0 + p * theta);
+  const timeStr = formatTime(timeLeft);
   const d = `M ${x0} ${y0} A ${r} ${r} 0 0 1 ${x1} ${y0}`;
   const dash = `${(p * arcLen).toFixed(1)} ${arcLen.toFixed(1)}`;
   const label = overTime > 0
@@ -410,8 +476,14 @@ function ArcTimer({ width, progress, timeLeft, duration, overTime }) {
           </>
         ) : null}
       </Svg>
+      {p > 0 ? (
+        <View pointerEvents="none" style={[styles.arcDot, { left: tipX - 5, top: tipY - 5 }]} />
+      ) : null}
       <View style={styles.arcCenter}>
-        <Text style={styles.arcTime}>{formatTime(timeLeft)}</Text>
+        <View style={styles.arcTimeRow}>
+          <Text style={[styles.arcTime, styles.arcTimeFlat]} allowFontScaling={false}>{timeStr.slice(0, -1)}</Text>
+          <RollingDigit digit={timeStr.slice(-1)} style={[styles.arcTime, styles.arcTimeFlat]} height={66} reduceMotion={reduceMotion} />
+        </View>
         {overTime > 0 ? (
           <Text style={styles.overTimeText}>+ {formatTime(overTime)}</Text>
         ) : (
@@ -612,6 +684,22 @@ export default function FocusSessionScreen({ route, navigation }) {
 
   // The app assistant (the same sheet as on the tabs), told about this focus point.
   const [asking, setAsking] = useState(false);
+
+  // DF-Motion-Timer: Reduce Motion skips every timer animation; a pause/resume
+  // tap cross-fades the running and paused layouts (250 ms) and pops the new
+  // main button (SessionControls `pop`). Not on the first start.
+  const [reduceMotion, setReduceMotion] = useState(false);
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion).catch(() => {});
+  }, []);
+  const pauseToggledRef = useRef(false);
+  const pauseFade = useRef(new Animated.Value(1)).current;
+  function fadeLayoutIn() {
+    pauseToggledRef.current = true;
+    if (reduceMotion) { pauseFade.setValue(1); return; }
+    pauseFade.setValue(0);
+    Animated.timing(pauseFade, { toValue: 1, duration: 250, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+  }
 
   const [timeLeft, setTimeLeft] = useState(15 * 60);
   // Partner-view: show the EXACT same in-progress screen as the partner who
@@ -905,6 +993,7 @@ export default function FocusSessionScreen({ route, navigation }) {
 
   function pauseSession() {
     if (intervalRef.current) clearInterval(intervalRef.current);
+    fadeLayoutIn();
     setSessionPaused(true);
     // Freeze HomeScreen countdown by storing remaining seconds
     const existing = getActiveSession();
@@ -915,6 +1004,7 @@ export default function FocusSessionScreen({ route, navigation }) {
   }
 
   function resumeSession() {
+    fadeLayoutIn();
     setSessionPaused(false);
     // Recalculate startedAt so elapsed math resumes from current timeLeft
     const newStartedAt = Date.now() - (duration * 60 - timeLeft) * 1000;
@@ -1098,7 +1188,7 @@ export default function FocusSessionScreen({ route, navigation }) {
 
       {isPaused ? (
         /* ── Paused (DX-Session-Paused) ── */
-        <View style={{ flex: 1 }}>
+        <Animated.View style={{ flex: 1, opacity: pauseFade }}>
           <View style={styles.pausedCenter} accessibilityRole="timer" accessibilityLabel={`Paused, ${formatTime(timeLeft)} left of ${duration} minutes`}>
             <Text style={styles.pausedEyebrow} numberOfLines={1}>Paused · {focusPoint?.name || '—'}</Text>
             <Text style={styles.pausedTime} allowFontScaling={false}>{formatTime(timeLeft)}</Text>
@@ -1116,18 +1206,20 @@ export default function FocusSessionScreen({ route, navigation }) {
             onHoldEnd={handleEndSession}
             showAssistant={dataReady}
             onAssistant={() => setAsking(true)}
+            pop={pauseToggledRef.current}
+            reduceMotion={reduceMotion}
           />
           </View>
-        </View>
+        </Animated.View>
       ) : (
-      <View style={{ flex: 1 }}>
+      <Animated.View style={{ flex: 1, opacity: pauseFade }}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
 
           {/* Timer — above the card once the session runs */}
           {sessionActive && !sessionDone && (
             compactTimer
               ? <LineTimer progress={progress} timeLeft={timeLeft} duration={duration} overTime={overTime} />
-              : <ArcTimer width={winW} progress={progress} timeLeft={timeLeft} duration={duration} overTime={overTime} />
+              : <ArcTimer width={winW} progress={progress} timeLeft={timeLeft} duration={duration} overTime={overTime} reduceMotion={reduceMotion} />
           )}
 
           {/* Focus Card — expands downward to include AI chat, same as "read more" */}
@@ -1267,6 +1359,8 @@ export default function FocusSessionScreen({ route, navigation }) {
               onHoldEnd={handleEndSession}
               showAssistant={dataReady}
               onAssistant={() => setAsking(true)}
+              pop={pauseToggledRef.current}
+              reduceMotion={reduceMotion}
             />
           )}
 
@@ -1277,7 +1371,7 @@ export default function FocusSessionScreen({ route, navigation }) {
           )}
 
         </View>
-      </View>
+      </Animated.View>
       )}
 
       {/* ── Modals (portal, position in the tree doesn't matter) ── */}
@@ -1488,6 +1582,22 @@ const styles = StyleSheet.create({
     // Michroma sits higher in RN than in CSS: drop the glyphs onto the design's line.
     transform: [{ translateY: 11 }],
     fontVariant: ['tabular-nums'],
+  },
+  // The time is a row (minutes + the rolling last digit): the Michroma drop
+  // moves to the row so the digit's clip box stays on the line box.
+  arcTimeRow: { flexDirection: 'row', transform: [{ translateY: 11 }] },
+  arcTimeFlat: { transform: [] },
+  rollDigit: { position: 'absolute', left: 0, right: 0, top: 0, textAlign: 'center' },
+  arcDot: {
+    position: 'absolute',
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#FFF3CF',
+    shadowColor: '#F9DF9B',
+    shadowOpacity: 0.8,
+    shadowRadius: 7,
+    shadowOffset: { width: 0, height: 0 },
   },
   arcCaption: {
     fontFamily: Fonts.regular,

@@ -19,6 +19,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput,
   ActivityIndicator, KeyboardAvoidingView, Platform, Animated, Easing, Linking, Keyboard, Modal, Alert, Image,
+  AccessibilityInfo,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -1405,7 +1406,7 @@ export default function OnboardingScreen({ navigation, route }) {
           <View style={s.fpList}>
             {a.focus.map((f, i) => (
               <Rise key={f.name + i} delay={0.1 + i * 0.06}>
-                <FpCard f={f} warm={i === 0} veiled={i > 0} />
+                {i === 0 ? <UnlockFpCard f={f} /> : <FpCard f={f} warm={i === 0} veiled={i > 0} />}
               </Rise>
             ))}
           </View>
@@ -2064,6 +2065,96 @@ function FpCard({ f, warm, veiled }) {
   );
 }
 
+// DO-Motion-Unlock: the first focus point unlocks once, as the step appears.
+// It starts veiled like the others; from 0.7 s its gold rim flickers on
+// (0.55 → .12 → .75 → .12 → .3 → 1 at 1.98 s, out by 3.7 s) while the card
+// ticks (×1.008, ×1.012, dips to .985 then swells to 1.045 at 2.06 s, back to
+// 1 at 2.45 s); at 1.86 s the blur clears (440 ms, cubic-bezier(.2,.8,.2,1))
+// and a light band sweeps across it (1.88 → 2.65 s). Rest = the plain warm
+// card. Reduce Motion: the plain card at once.
+const AnimatedBlurView = Animated.createAnimatedComponent(BlurView);
+const UNLOCK_MS = 3700;
+const unlockAt = (ms) => ms / UNLOCK_MS;
+function UnlockFpCard({ f }) {
+  const t = useRef(new Animated.Value(0)).current;       // native: rim, scale
+  const shine = useRef(new Animated.Value(0)).current;   // native: light band
+  const clear = useRef(new Animated.Value(0)).current;   // JS: blur + text opacity
+  const [done, setDone] = useState(false);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    let anim = null;
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled().catch(() => false).then((reduce) => {
+      if (!alive) return;
+      if (reduce) { setDone(true); return; }
+      anim = Animated.parallel([
+        Animated.timing(t, { toValue: 1, duration: UNLOCK_MS, easing: Easing.linear, useNativeDriver: true }),
+        Animated.timing(shine, { toValue: 1, delay: 1880, duration: 770, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+        Animated.timing(clear, { toValue: 1, delay: 1860, duration: 440, easing: Easing.bezier(0.2, 0.8, 0.2, 1), useNativeDriver: false }),
+      ]);
+      anim.start(({ finished }) => { if (finished && alive) setDone(true); });
+    });
+    return () => { alive = false; if (anim) anim.stop(); };
+  }, []);
+  const card = (
+    <DomeCard tone="warm" radius={26} contentStyle={s.fpc}>
+      {done ? (
+        <View>
+          <Text style={s.fpEb}>{[f.dance, f.tier === 'critical' ? 'critical' : 'this week'].filter(Boolean).join(' · ')}</Text>
+          <Text style={s.fpB}>{f.name}</Text>
+          <Text style={s.fpS}>{f.drills} drills · {f.minutes} min{f.subtitle ? ` · ${f.subtitle}` : ''}</Text>
+        </View>
+      ) : (
+        <View>
+          <Animated.View style={{ opacity: clear.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) }}>
+            <Text style={s.fpEb}>{[f.dance, f.tier === 'critical' ? 'critical' : 'this week'].filter(Boolean).join(' · ')}</Text>
+            <Text style={s.fpB}>{f.name}</Text>
+            <Text style={s.fpS}>{f.drills} drills · {f.minutes} min{f.subtitle ? ` · ${f.subtitle}` : ''}</Text>
+          </Animated.View>
+          <AnimatedBlurView
+            intensity={clear.interpolate({ inputRange: [0, 1], outputRange: [34, 0] })}
+            tint="dark"
+            style={[StyleSheet.absoluteFill, { margin: -6 }]}
+            pointerEvents="none"
+          />
+        </View>
+      )}
+    </DomeCard>
+  );
+  if (done) return card;
+  const band = w * 0.4;
+  return (
+    <Animated.View
+      onLayout={(e) => setW(e.nativeEvent.layout.width)}
+      style={{ transform: [{ scale: t.interpolate({
+        inputRange: [0, unlockAt(700), unlockAt(950), unlockAt(1200), unlockAt(1400), unlockAt(1680), unlockAt(1800), unlockAt(2060), unlockAt(2450), 1],
+        outputRange: [1, 1, 1.008, 1, 1.012, 1, 0.985, 1.045, 1, 1],
+      }) }] }}
+    >
+      {card}
+      {band > 0 ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 26, overflow: 'hidden' }]}>
+          <Animated.View style={{
+            position: 'absolute', top: -40, bottom: -40, left: -w * 0.45, width: band,
+            opacity: shine.interpolate({ inputRange: [0, 0.09, 1], outputRange: [0, 1, 0] }),
+            transform: [{ translateX: shine.interpolate({ inputRange: [0, 1], outputRange: [0, band * 4.2] }) }],
+          }}>
+            <LinearGradient
+              colors={['rgba(255,255,255,0)', 'rgba(255,247,222,0.5)', 'rgba(255,255,255,0)']}
+              start={{ x: 0, y: 0.45 }} end={{ x: 1, y: 0.55 }}
+              style={StyleSheet.absoluteFill}
+            />
+          </Animated.View>
+        </View>
+      ) : null}
+      <Animated.View pointerEvents="none" style={[s.unlockRim, { opacity: t.interpolate({
+        inputRange: [0, unlockAt(700), unlockAt(950), unlockAt(1230), unlockAt(1400), unlockAt(1680), unlockAt(1780), unlockAt(1980), unlockAt(2800), 1],
+        outputRange: [0, 0, 0.55, 0.12, 0.75, 0.12, 0.3, 1, 0.35, 0],
+      }) }]} />
+    </Animated.View>
+  );
+}
+
 // Sizes, spacing and colour below are the artboards' (1 CSS px = 1pt).
 const s = StyleSheet.create({
   phone: { flex: 1, backgroundColor: Dome.bg },
@@ -2268,6 +2359,10 @@ const s = StyleSheet.create({
   readySub: { marginTop: 14, marginBottom: 18, marginHorizontal: 22, fontFamily: Fonts.regular, fontSize: 16, lineHeight: 22, color: T.ink2 },
   fpList: { gap: 10, paddingHorizontal: Dome.side },
   fpc: { paddingTop: 17, paddingBottom: 17, paddingLeft: 23, paddingRight: 21 },
+  unlockRim: {
+    position: 'absolute', top: -1, left: -1, right: -1, bottom: -1, borderRadius: 27,
+    borderWidth: 1.5, borderColor: '#F9DF9B',
+  },
   fpEb: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: T.ink2 },
   fpB: { marginTop: 3, fontFamily: Fonts.medium, fontSize: 18, lineHeight: 23, color: T.ink },
   fpS: { marginTop: 5, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 17, color: T.ink2 },

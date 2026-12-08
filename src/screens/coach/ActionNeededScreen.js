@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -11,6 +11,8 @@ import {
   Platform,
   UIManager,
   Alert,
+  Animated,
+  Easing,
 } from 'react-native';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -65,6 +67,7 @@ import ApproveConfirmSheet from '../../components/coach/ApproveConfirmSheet';
 import RejectFocusSheet from '../../components/coach/RejectFocusSheet';
 import ReconcileFocusSheet from '../../components/coach/ReconcileFocusSheet';
 import { supabase } from '../../services/supabase/client';
+import { RollNumber, Collapsible, isReduceMotion } from '../../components/motion/ActionNeededMotion';
 
 function daysAgoLabel(date) {
   const n = Math.floor((Date.now() - new Date(date).getTime()) / 86400000);
@@ -104,6 +107,40 @@ export default function ActionNeededScreen({ navigation, route }) {
   const [reconcileGroups, setReconcileGroups] = useState([]);
   const [reconciling, setReconciling] = useState(null);
   const [coachName, setCoachName] = useState('your coach');
+
+  // Approve motion (DC-Motion-Approve): an approved card confirms, slides out,
+  // and the list closes up; only then does it leave the data. key → 'out'
+  // (confirming / sliding out) | 'gone' (counted out; folding away).
+  const [leaving, setLeaving] = useState({});
+  const removersRef = useRef({});
+  const leaveTimersRef = useRef({});
+  const finishLeave = useCallback((key) => {
+    clearTimeout(leaveTimersRef.current[key]);
+    delete leaveTimersRef.current[key];
+    const remove = removersRef.current[key];
+    delete removersRef.current[key];
+    if (remove) remove();
+    setLeaving((l) => {
+      if (!(key in l)) return l;
+      const n = { ...l };
+      delete n[key];
+      return n;
+    });
+  }, []);
+  const animateOut = useCallback((key, remove) => {
+    if (isReduceMotion()) { remove(); return; }
+    removersRef.current[key] = remove;
+    setLeaving((l) => ({ ...l, [key]: 'out' }));
+    // Never hold the data on the animation: out of the list by 2.5 s whatever happens.
+    clearTimeout(leaveTimersRef.current[key]);
+    leaveTimersRef.current[key] = setTimeout(() => finishLeave(key), 2500);
+  }, [finishLeave]);
+  const markGone = useCallback((key) => {
+    setLeaving((l) => (l[key] === 'out' ? { ...l, [key]: 'gone' } : l));
+  }, []);
+  useEffect(() => () => {
+    Object.values(leaveTimersRef.current).forEach(clearTimeout);
+  }, []);
 
   const studentMap = {};
   for (const s of students) studentMap[s.id] = s;
@@ -194,17 +231,17 @@ export default function ActionNeededScreen({ navigation, route }) {
   const handleApprove = async (fpId) => {
     try {
       await approveFocusPoint(fpId);
-      setPendingFPs(prev => prev.filter(fp => fp.id !== fpId));
+      animateOut(`fp-${fpId}`, () => setPendingFPs(prev => prev.filter(fp => fp.id !== fpId)));
       setDone((d) => ({ ...d, approved: d.approved + 1 }));
       refresh();
     } catch {}
   };
 
-  const handleApproveGroup = async (rowIds) => {
+  const handleApproveGroup = async (rowIds, animKey) => {
     try {
       await Promise.all(rowIds.map(id => approveFocusPoint(id)));
       const set = new Set(rowIds);
-      setPendingFPs(prev => prev.filter(fp => !set.has(fp.id)));
+      animateOut(animKey, () => setPendingFPs(prev => prev.filter(fp => !set.has(fp.id))));
       setDone((d) => ({ ...d, approved: d.approved + 1 }));
       refresh();
     } catch {}
@@ -225,7 +262,10 @@ export default function ActionNeededScreen({ navigation, route }) {
   const handleConfirmApprove = async () => {
     if (!approvingFp) return;
     if (approvingFp._rows) {
-      await handleApproveGroup(approvingFp._rows.map(r => r.id));
+      await handleApproveGroup(
+        approvingFp._rows.map(r => r.id),
+        `g-${approvingFp.shared_group_id || approvingFp.id}`,
+      );
     } else {
       await handleApprove(approvingFp.id);
     }
@@ -280,7 +320,7 @@ export default function ActionNeededScreen({ navigation, route }) {
   const handleApproveCouple = async (fp) => {
     try {
       await approveCoupleFocusPoint(fp.id);
-      setPendingCoupleFPs(prev => prev.filter(x => x.id !== fp.id));
+      animateOut(`c-${fp.id}`, () => setPendingCoupleFPs(prev => prev.filter(x => x.id !== fp.id)));
       refresh();
     } catch {}
   };
@@ -384,9 +424,20 @@ export default function ActionNeededScreen({ navigation, route }) {
   }
   const groupAggregates = Array.from(groupAggMap.values());
   const soloFPs = pendingFPs.filter((fp) => !fp.group_fp);
-  const toValidate = soloFPs.length + groupAggregates.length + pendingCoupleFPs.length;
-  const totalCount = toValidate + questions.length + mergeRequests.length + reconcileGroups.length;
-  const allClear = !fpLoading && totalCount === 0;
+  // Every card still on screen (an approved one stays until it has left)…
+  const validateKeys = [
+    ...groupAggregates.map((agg) => `g-${agg.shared_group_id || agg.id}`),
+    ...soloFPs.map((fp) => `fp-${fp.id}`),
+    ...pendingCoupleFPs.map((fp) => `c-${fp.id}`),
+  ];
+  const toValidateAll = validateKeys.length;
+  // …but the counts drop as soon as it is on its way out.
+  const toValidate = validateKeys.filter((k) => leaving[k] !== 'gone').length;
+  const otherWaiting = questions.length + mergeRequests.length + reconcileGroups.length;
+  const totalCount = toValidate + otherWaiting;
+  const allClear = !fpLoading && toValidateAll + otherWaiting === 0;
+  // The last card going takes the whole section with it.
+  const validateClosing = toValidateAll > 0 && validateKeys.every((k) => leaving[k] === 'gone');
 
   const expand = (key) => {
     LayoutAnimation.configureNext(EXPAND_ANIMATION);
@@ -461,7 +512,13 @@ export default function ActionNeededScreen({ navigation, route }) {
             {/* Hero: everything waiting, then what it is */}
             <View style={s.hero}>
               <View style={{ flexShrink: 1 }}>
-                <Text style={s.heroN} allowFontScaling={false}>{fpLoading && totalCount === 0 ? '–' : totalCount}</Text>
+                <RollNumber
+                  value={fpLoading && totalCount === 0 ? '–' : totalCount}
+                  style={s.heroN}
+                  lineHeight={96}
+                  duration={420}
+                  allowFontScaling={false}
+                />
                 <Text style={s.heroL}>need you</Text>
               </View>
               <View style={s.heroSide}>
@@ -469,7 +526,7 @@ export default function ActionNeededScreen({ navigation, route }) {
                   <React.Fragment key={label}>
                     {i > 0 && <View style={s.heroLine} />}
                     <View style={s.heroStat}>
-                      <Text style={s.heroStatN}>{n}</Text>
+                      <RollNumber value={n} style={s.heroStatN} lineHeight={30} duration={350} />
                       <Text style={s.heroStatL}>{label}</Text>
                     </View>
                   </React.Fragment>
@@ -491,8 +548,11 @@ export default function ActionNeededScreen({ navigation, route }) {
             )}
 
             {/* ── Focus points to validate ── */}
-            {toValidate > 0 && (
-              <>
+            {toValidateAll > 0 && (
+              <Collapsible
+                closing={validateClosing}
+                onClosed={() => validateKeys.forEach(finishLeave)}
+              >
                 <SectionHead title="To validate" count={toValidate} style={s.sectionHead} />
                 <View style={s.stack}>
                 {groupAggregates.map((agg) => {
@@ -508,6 +568,10 @@ export default function ActionNeededScreen({ navigation, route }) {
                       onEdit={() => setEditingFp(agg)}
                       onDelete={() => handleReject(agg)}
                       onShowContext={setContextFp}
+                      leaving={!!leaving[`g-${key}`]}
+                      collapse={leaving[`g-${key}`] === 'gone' && !validateClosing}
+                      onGone={() => markGone(`g-${key}`)}
+                      onExited={() => finishLeave(`g-${key}`)}
                     />
                   );
                 })}
@@ -522,6 +586,10 @@ export default function ActionNeededScreen({ navigation, route }) {
                     onEdit={setEditingFp}
                     onDelete={handleReject}
                     onShowContext={setContextFp}
+                    leaving={!!leaving[`fp-${fp.id}`]}
+                    collapse={leaving[`fp-${fp.id}`] === 'gone' && !validateClosing}
+                    onGone={() => markGone(`fp-${fp.id}`)}
+                    onExited={() => finishLeave(`fp-${fp.id}`)}
                   />
                 ))}
                 {pendingCoupleFPs.map((fp) => (
@@ -534,6 +602,10 @@ export default function ActionNeededScreen({ navigation, route }) {
                     onApprove={() => handleApproveCouple(fp)}
                     onEdit={() => setEditingFp(fp)}
                     onDelete={() => handleRejectCouple(fp)}
+                    leaving={!!leaving[`c-${fp.id}`]}
+                    collapse={leaving[`c-${fp.id}`] === 'gone' && !validateClosing}
+                    onGone={() => markGone(`c-${fp.id}`)}
+                    onExited={() => finishLeave(`c-${fp.id}`)}
                   />
                 ))}
                 </View>
@@ -546,7 +618,7 @@ export default function ActionNeededScreen({ navigation, route }) {
                     textStyle={s.bulkT}
                   />
                 )}
-              </>
+              </Collapsible>
             )}
 
             {/* ── Questions students asked ── */}
@@ -755,7 +827,73 @@ function lessonLabel(src, groupFp) {
   return [head, when].filter(Boolean).join(' · ');
 }
 
-function ValidateCard({ fp, isExpanded, onToggle, studentName, onApprove, onEdit, onDelete, onShowContext }) {
+// Approve motion (DC-Motion-Approve, board t = 1.3 s → our t0 = the approval
+// landing): a gold rim lights (180 ms) and fades (570 ms); at +550 the card
+// slides out right (46 pt, 0.97, fade; 340 ms); at +750 the counts drop
+// (onGone) and the card's height folds to nothing (480 ms) so the rows below
+// close up; then onExited takes it out of the data.
+const LEAVE_DELAY = 120; // the confirm sheet fading off the card
+const LEAVE_GONE_AT = 750;
+const STACK_GAP = 10; // s.stack
+
+function ValidateCard({ fp, isExpanded, onToggle, studentName, onApprove, onEdit, onDelete, onShowContext, leaving = false, collapse = false, onGone, onExited }) {
+  const press = useRef(new Animated.Value(1)).current;
+  const rim = useRef(new Animated.Value(0)).current;
+  const exit = useRef(new Animated.Value(0)).current;
+  const fold = useRef(new Animated.Value(0)).current;
+  const heightRef = useRef(0);
+  const [foldH, setFoldH] = useState(null);
+  const leaveStarted = useRef(false);
+  const foldStarted = useRef(false);
+  const cbRef = useRef({ onGone, onExited });
+  cbRef.current = { onGone, onExited };
+
+  // The Approve pill gives under the finger (0.93), then springs back.
+  const pressApprove = () => {
+    if (!isReduceMotion()) {
+      press.stopAnimation();
+      Animated.sequence([
+        Animated.timing(press, { toValue: 0.93, duration: 140, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+        Animated.timing(press, { toValue: 1, duration: 230, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      ]).start();
+    }
+    onApprove(fp.id);
+  };
+
+  useEffect(() => {
+    if (!leaving || leaveStarted.current) return;
+    leaveStarted.current = true;
+    Animated.sequence([
+      Animated.delay(LEAVE_DELAY),
+      Animated.parallel([
+        Animated.sequence([
+          Animated.timing(rim, { toValue: 1, duration: 180, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+          Animated.timing(rim, { toValue: 0, duration: 570, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+        ]),
+        Animated.sequence([
+          Animated.delay(550),
+          Animated.timing(exit, { toValue: 1, duration: 340, easing: Easing.bezier(0.5, 0, 0.8, 0.4), useNativeDriver: true }),
+        ]),
+      ]),
+    ]).start();
+    const t = setTimeout(() => cbRef.current.onGone?.(), LEAVE_DELAY + LEAVE_GONE_AT);
+    return () => clearTimeout(t);
+  }, [leaving, rim, exit]);
+
+  useEffect(() => {
+    if (!collapse || foldStarted.current) return;
+    foldStarted.current = true;
+    const h = heightRef.current;
+    if (!h) { cbRef.current.onExited?.(); return; }
+    setFoldH(h);
+    Animated.timing(fold, { toValue: 1, duration: 480, easing: Easing.bezier(0.4, 0, 0.2, 1), useNativeDriver: false })
+      .start(({ finished }) => { if (finished) cbRef.current.onExited?.(); });
+  }, [collapse, fold]);
+
+  useEffect(() => () => {
+    press.stopAnimation(); rim.stopAnimation(); exit.stopAnimation(); fold.stopAnimation();
+  }, [press, rim, exit, fold]);
+
   const hoursLeft = fp.coach_review_deadline
     ? Math.max(0, Math.ceil((new Date(fp.coach_review_deadline) - Date.now()) / 3600000))
     : null;
@@ -780,7 +918,23 @@ function ValidateCard({ fp, isExpanded, onToggle, studentName, onApprove, onEdit
   const meta = [(studentName || '').trim(), lessonLabel(src, fp.group_fp)].filter(Boolean).join(' · ');
   const hasFold = !!studentNote || !!fp.drill || !!fp.context || !!onShowContext;
 
+  // Folding: height to 0 and the stack's 10 pt gap pulled back with it.
+  const foldStyle = foldH == null ? null : {
+    height: fold.interpolate({ inputRange: [0, 1], outputRange: [foldH, 0] }),
+    marginBottom: fold.interpolate({ inputRange: [0, 1], outputRange: [0, -STACK_GAP] }),
+    overflow: 'hidden',
+  };
+  const exitStyle = leaving ? {
+    opacity: exit.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
+    transform: [
+      { translateX: exit.interpolate({ inputRange: [0, 1], outputRange: [0, 46] }) },
+      { scale: exit.interpolate({ inputRange: [0, 1], outputRange: [1, 0.97] }) },
+    ],
+  } : null;
+
   return (
+    <Animated.View style={foldStyle} onLayout={(e) => { heightRef.current = e.nativeEvent.layout.height; }}>
+    <Animated.View style={exitStyle} pointerEvents={leaving ? 'none' : 'auto'}>
     <DomeCard tone="warm" style={s.vCard} contentStyle={s.vIn}>
       <Text style={s.vMeta} numberOfLines={2}>
         {meta}
@@ -833,17 +987,22 @@ function ValidateCard({ fp, isExpanded, onToggle, studentName, onApprove, onEdit
         </TouchableOpacity>
         <View style={s.vActR}>
           <GhostButton label="Edit" onPress={() => onEdit(fp)} height={48} style={s.edit} accessibilityLabel="Edit this focus point" />
+          <Animated.View style={{ transform: [{ scale: press }] }}>
           <GoldButton
             label="Approve"
             icon={<CheckIcon />}
-            onPress={() => onApprove(fp.id)}
+            onPress={pressApprove}
             height={48}
             style={s.approve}
             textStyle={s.approveT}
           />
+          </Animated.View>
         </View>
       </View>
     </DomeCard>
+    {leaving && <Animated.View pointerEvents="none" style={[s.vRim, { opacity: rim }]} />}
+    </Animated.View>
+    </Animated.View>
   );
 }
 
@@ -1066,7 +1225,7 @@ const s = StyleSheet.create({
   // The design's h2 is 17px at line-height normal (21.4) against the kit's 22.
   sectionHead: { paddingTop: 26, paddingBottom: 9.4 },
   card: { marginHorizontal: Dome.side },
-  stack: { gap: 10 },
+  stack: { gap: STACK_GAP },
   listIn: { paddingVertical: 5 }, // 4pt + the card's 1pt rim
 
   skel: { marginHorizontal: Dome.side, marginTop: 26, borderRadius: Dome.radiusCard, borderWidth: 1, borderColor: Dome.rowLine, paddingTop: 20, paddingBottom: 18, paddingLeft: 22, paddingRight: 18 },
@@ -1091,6 +1250,12 @@ const s = StyleSheet.create({
   edit: { paddingLeft: 20, paddingRight: 20, borderColor: 'rgba(255,255,255,0.42)' },
   approve: { shadowOpacity: 0.5 },
   approveT: { letterSpacing: 0 },
+  // The gold rim an approved card lights before it leaves.
+  vRim: {
+    position: 'absolute', top: -1, bottom: -1, left: Dome.side - 1, right: Dome.side - 1,
+    borderRadius: Dome.radiusCard + 1, borderWidth: 1.5, borderColor: '#f9df9b',
+    shadowColor: '#f9df9b', shadowOpacity: 0.5, shadowRadius: 11, shadowOffset: { width: 0, height: 0 },
+  },
   bulk: { alignSelf: 'flex-start', marginLeft: Dome.side, marginTop: 12, paddingLeft: 18, paddingRight: 18, borderColor: 'rgba(255,255,255,0.42)' },
   bulkT: { fontSize: 15 },
 

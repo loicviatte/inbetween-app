@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,9 @@ import {
   TouchableOpacity,
   Modal,
   FlatList,
+  Animated,
+  Easing,
+  AccessibilityInfo,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -162,8 +165,69 @@ function QuestionRow({ q }) {
 
 // Summary / Focus points / Notes — the glass pill of DL-ClassDetail, with the
 // design's widths (the middle tab carries the longest label).
+// DL-Motion-Tabs: the white pill slides (left + width, 320 ms,
+// cubic-bezier(.3,.8,.2,1)) to the tapped tab; it carries a black copy of the
+// labels that counter-slides, so the label under it reads black at every
+// frame. Until every tab is measured the selected tab draws its own pill.
 const TAB_FLEX = { summary: 1, focus: 1.35, notes: 0.9 };
-function LessonTabs({ options, value, onChange }) {
+const PILL_EASE = Easing.bezier(0.3, 0.8, 0.2, 1);
+function TabLabel({ o, on }) {
+  return (
+    <Text style={[s.tabText, on && s.tabTextOn]} numberOfLines={1}>
+      {o.label}
+      {o.badge != null ? (
+        <Text style={[s.tabBadge, on && { color: '#000000' }]}>{` ${o.badge}`}</Text>
+      ) : null}
+    </Text>
+  );
+}
+function LessonTabs({ options, value, onChange, reduceMotion }) {
+  const [frames, setFrames] = useState({});
+  const index = Math.max(0, options.findIndex((o) => o.key === value));
+  const pos = useRef(new Animated.Value(index)).current;
+  const shownRef = useRef(index);
+  const measured = options.every((o) => frames[o.key]);
+  useEffect(() => {
+    if (shownRef.current === index) return undefined;
+    shownRef.current = index;
+    if (reduceMotion || !measured) { pos.setValue(index); return undefined; }
+    const a = Animated.timing(pos, { toValue: index, duration: 320, easing: PILL_EASE, useNativeDriver: false });
+    a.start();
+    return () => a.stop();
+  }, [index]);
+  const onTabLayout = (key) => (e) => {
+    const { x, y, width, height } = e.nativeEvent.layout;
+    setFrames((f) => {
+      const o = f[key];
+      if (o && o.x === x && o.y === y && o.w === width && o.h === height) return f;
+      return { ...f, [key]: { x, y, w: width, h: height } };
+    });
+  };
+  let pill = null;
+  if (measured) {
+    const range = options.map((_, i) => i);
+    const xs = options.map((o) => frames[o.key].x);
+    const ws = options.map((o) => frames[o.key].w);
+    const single = options.length < 2;
+    const left = single ? xs[0] : pos.interpolate({ inputRange: range, outputRange: xs, extrapolate: 'clamp' });
+    const width = single ? ws[0] : pos.interpolate({ inputRange: range, outputRange: ws, extrapolate: 'clamp' });
+    const innerLeft = single ? -xs[0] : pos.interpolate({ inputRange: range, outputRange: xs.map((x) => -x), extrapolate: 'clamp' });
+    const f0 = frames[options[0].key];
+    pill = (
+      <Animated.View pointerEvents="none" style={[s.tabPill, { top: f0.y, height: f0.h, left, width }]}>
+        <Animated.View style={{ position: 'absolute', top: 0, left: innerLeft }}>
+          {options.map((o) => {
+            const f = frames[o.key];
+            return (
+              <View key={o.key} style={[s.tab, { position: 'absolute', top: 0, left: f.x, width: f.w, height: f.h }]}>
+                <TabLabel o={o} on />
+              </View>
+            );
+          })}
+        </Animated.View>
+      </Animated.View>
+    );
+  }
   return (
     <Glass radius={24} style={s.tabs} accessibilityRole="tablist" accessibilityLabel="Lesson sections">
       {options.map((o) => {
@@ -172,20 +236,17 @@ function LessonTabs({ options, value, onChange }) {
           <TouchableOpacity
             key={o.key}
             onPress={() => onChange(o.key)}
+            onLayout={onTabLayout(o.key)}
             activeOpacity={0.75}
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
-            style={[s.tab, { flex: TAB_FLEX[o.key] || 1 }, on && s.tabOn]}
+            style={[s.tab, { flex: TAB_FLEX[o.key] || 1 }, on && !measured && s.tabOn]}
           >
-            <Text style={[s.tabText, on && s.tabTextOn]} numberOfLines={1}>
-              {o.label}
-              {o.badge != null ? (
-                <Text style={[s.tabBadge, on && { color: '#000000' }]}>{` ${o.badge}`}</Text>
-              ) : null}
-            </Text>
+            <TabLabel o={o} on={on && !measured} />
           </TouchableOpacity>
         );
       })}
+      {pill}
     </Glass>
   );
 }
@@ -244,6 +305,21 @@ export default function ClassDetailScreen({ route, navigation }) {
   const [pickerVisible, setPickerVisible] = useState(false);
   const [coveredQuestions, setCoveredQuestions] = useState([]);
   const [summaryOpen, setSummaryOpen] = useState(false);
+
+  // DL-Motion-Tabs: the new tab's content fades in (220 ms ease-out) as the
+  // pill slides; Reduce Motion switches at once.
+  const [reduceMotion, setReduceMotion] = useState(false);
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion).catch(() => {});
+  }, []);
+  const tabFade = useRef(new Animated.Value(1)).current;
+  function changeTab(key) {
+    if (key === activeTab) return;
+    setActiveTab(key);
+    if (reduceMotion) { tabFade.setValue(1); return; }
+    tabFade.setValue(0);
+    Animated.timing(tabFade, { toValue: 1, duration: 220, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+  }
 
   async function load() {
     const [inputs, notes, linked, covered] = await Promise.all([
@@ -360,7 +436,8 @@ export default function ClassDetailScreen({ route, navigation }) {
         <View style={s.tabsWrap}>
           <LessonTabs
             value={activeTab}
-            onChange={setActiveTab}
+            onChange={changeTab}
+            reduceMotion={reduceMotion}
             options={[
               { key: 'summary', label: 'Summary' },
               { key: 'focus', label: 'Focus points', badge: focusPoints.length > 0 ? focusPoints.length : null },
@@ -369,6 +446,7 @@ export default function ClassDetailScreen({ route, navigation }) {
           />
         </View>
 
+        <Animated.View style={{ opacity: tabFade }}>
         {/* ── Summary tab ── */}
         {activeTab === 'summary' && (
           <>
@@ -463,6 +541,7 @@ export default function ClassDetailScreen({ route, navigation }) {
             )}
           </>
         )}
+        </Animated.View>
       </ScrollView>
 
       {/* The page fades out under the foot's note button. */}
@@ -542,6 +621,7 @@ const s = StyleSheet.create({
     minWidth: 0,
   },
   tabOn: { backgroundColor: '#FFFFFF' },
+  tabPill: { position: 'absolute', borderRadius: 19, backgroundColor: '#FFFFFF', overflow: 'hidden' },
   tabText: {
     fontFamily: Fonts.regular,
     fontSize: 15,

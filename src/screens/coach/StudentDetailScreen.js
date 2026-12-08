@@ -47,6 +47,7 @@ import FocusPointEditSheet from '../../components/FocusPointEditSheet';
 import QuestionSheet, { splitFocusTag } from '../../components/coach/QuestionSheet';
 import { StyleMenu } from '../../components/StyleTitle';
 import { Pulse, FadeIn } from '../../components/GroupSwitchSkeleton';
+import { useIntroOnce, RollNumber, IntroBarFill, AnimatedPath, useDrawOffset } from '../../components/motion/coachMotion';
 import { useCoachData } from '../../context/CoachDataContext';
 import { daysAgo, dayLabel, agoLabel } from '../../utils/dates';
 
@@ -146,7 +147,26 @@ export function DetailTop({ onBack, title, sub, canSwitch, category, onSelect, i
 // Drawn for a 390pt screen; every measure scales with the width so wider phones
 // keep the dome's top (and its glow) inside the box.
 const ARC0 = { x0: 16, y: 101.5, r: 250, h: 150 };
-export function ReadyArc({ percent, label = 'ready for next private' }) {
+// With `intro` (first open, DC-Motion-Student): the gold share draws 300→1500 ms
+// and the figure's digits roll in 300→1280 / 340→1400 ms. Without it, static.
+const READY_ROLL = (i) => ({ delay: 300 + 40 * i, duration: 980 + 80 * i });
+const BIG_TEXT_PROPS = { allowFontScaling: false };
+
+// The lit share and its glow, drawn along the arc (lit = its length).
+function ReadyLit({ d: path, lit, intro }) {
+  const offset = useDrawOffset(intro, 300, 1200, lit);
+  const dash = [lit, lit + 20];
+  return (
+    <>
+      {[16, 11].map((w) => (
+        <AnimatedPath key={w} d={path} fill="none" stroke="url(#arcGold)" strokeWidth={w} strokeLinecap="round" opacity={0.06} strokeDasharray={dash} strokeDashoffset={offset} />
+      ))}
+      <AnimatedPath d={path} fill="none" stroke="url(#arcGold)" strokeWidth={5} strokeLinecap="round" strokeDasharray={dash} strokeDashoffset={offset} />
+    </>
+  );
+}
+
+export function ReadyArc({ percent, label = 'ready for next private', intro = null }) {
   const { width } = useWindowDimensions();
   const k = width / 390;
   const ARC = { x0: ARC0.x0 * k, y: ARC0.y * k, r: ARC0.r * k };
@@ -182,7 +202,9 @@ export function ReadyArc({ percent, label = 'ready for next private' }) {
           </SvgLinear>
         </Defs>
         <Path d={full} fill="none" stroke="url(#arcLine)" strokeWidth={1} />
-        {p > 0 ? (
+        {p > 0 && intro ? (
+          <ReadyLit d={lit} lit={ARC.r * Math.abs(a - a0) + 1} intro={intro} />
+        ) : p > 0 ? (
           <>
             {/* The glow: a blurred 16pt stroke at 50%, as widening faint strokes. */}
             {[16, 11].map((w) => (
@@ -194,7 +216,11 @@ export function ReadyArc({ percent, label = 'ready for next private' }) {
       </Svg>
       <View style={[d.arcText, { top: 60 * k }]} pointerEvents="none">
         <View style={d.bigWrap}>
-          <Text style={d.big} allowFontScaling={false}>{percent == null ? '—' : percent}</Text>
+          {intro && percent != null ? (
+            <RollNumber value={percent} style={d.big} lineHeight={76} intro={intro} timing={READY_ROLL} textProps={BIG_TEXT_PROPS} />
+          ) : (
+            <Text style={d.big} allowFontScaling={false}>{percent == null ? '—' : percent}</Text>
+          )}
           {percent != null ? <Text style={d.bigPct}>%</Text> : null}
         </View>
         <Text style={d.arcLabel}>{label}</Text>
@@ -252,7 +278,9 @@ export function SectionTitle({ title, right }) {
 }
 
 // The focus points card: name, a bar of how far they've got, "x of y".
-export function FocusCard({ rows, onPress }) {
+// With `intro` (first open): each bar fills from the left, 1300 ms + 140 ms a
+// row, 650 ms each.
+export function FocusCard({ rows, onPress, intro = null }) {
   return (
     <DomeCard style={d.cardM}>
       {rows.map((f, i) => {
@@ -263,7 +291,11 @@ export function FocusCard({ rows, onPress }) {
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={d.fpName} numberOfLines={2}>{f.name}</Text>
               <View style={d.fpBarRow}>
-                <View style={d.fpTrack}><View style={[d.fpFill, { width: `${ratio * 100}%` }]} /></View>
+                <View style={d.fpTrack}>
+                  {intro
+                    ? <IntroBarFill style={[d.fpFill, { width: `${ratio * 100}%` }]} intro={intro} delay={1300 + 140 * Math.min(i, 9)} duration={650} />
+                    : <View style={[d.fpFill, { width: `${ratio * 100}%` }]} />}
+                </View>
                 <Text style={[d.fpOf, complete && { color: Dome.fg1 }]}>{f.progress}</Text>
               </View>
             </View>
@@ -675,6 +707,9 @@ export default function StudentDetailScreen({ route, navigation }) {
   const oldestQuestion = questions.length ? questions[questions.length - 1] : null;
   const oldestDays = oldestQuestion ? daysAgo(oldestQuestion.created_at) : 0;
 
+  // The first-open motion (DC-Motion-Student): once, when the student's data
+  // first shows. Above the early return below (hook count must not change).
+  const intro = useIntroOnce(!loading);
 
   if (loading) {
     return <StudentDetailSkeleton name={studentName} onBack={() => navigation.goBack()} />;
@@ -711,7 +746,7 @@ export default function StudentDetailScreen({ route, navigation }) {
       >
         <FadeIn>
           {/* ── Readiness ── */}
-          <ReadyArc percent={hasReadiness ? pct : null} label={hasReadiness ? 'ready for next private' : 'no private logged yet'} />
+          <ReadyArc percent={hasReadiness ? pct : null} label={hasReadiness ? 'ready for next private' : 'no private logged yet'} intro={intro} />
           <Figures
             left={{ n: sessions.length, unit: '×', label: lastClassDate ? 'since last private' : 'last 14 days' }}
             right={{ n: hasReadiness ? readiness.minutesRemaining : '—', label: 'minutes left' }}
@@ -839,7 +874,7 @@ export default function StudentDetailScreen({ route, navigation }) {
           {focusRows.length === 0 ? (
             <Text style={st.empty}>No focus points yet. They appear after a private lesson is processed.</Text>
           ) : (
-            <FocusCard rows={focusRows} onPress={openFocus} />
+            <FocusCard rows={focusRows} onPress={openFocus} intro={intro} />
           )}
 
           {/* ── Practice since the last private, down to the lesson ── */}

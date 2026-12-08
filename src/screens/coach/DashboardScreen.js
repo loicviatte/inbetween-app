@@ -37,6 +37,7 @@ import { useDjiSync } from '../../context/DjiSyncContext';
 import PullLogo, { usePullRefresh } from '../../components/PullLogo';
 import { PULL_REST } from '../../components/usePullDown';
 import { useGroupSwitch, Pulse, Bone, FadeIn } from '../../components/GroupSwitchSkeleton';
+import { useIntroOnce, RollNumber, IntroBarFill, AnimatedPath, AnimatedLine, useDrawOffset, IntroRiseLine, useIntroOpacity } from '../../components/motion/coachMotion';
 
 // ─── Coach ▸ Home (Dome redesign: artboards DC-CoachHome, -Filter, -Scrolled,
 // DX-Empty-Students) ─────────────────────────────────────────────────────────
@@ -70,7 +71,10 @@ function standing(s) {
 // Group readiness: one gold arc between the screen edges (artboard
 // DC-CoachHome), the figure and "group readiness · N students" under it.
 // Memoized: an SVG with a blur filter, costly to redraw.
-const ReadinessArc = React.memo(function ReadinessArc({ percent, count, W, bones }) {
+// First open (DC-Motion-Home): the gold arc draws 300→1600 ms, the figure's
+// digits roll in 300→1380 / 340→1500 ms.
+const ARC_ROLL = (i) => ({ delay: 300 + 40 * i, duration: 1080 + 80 * i });
+const ReadinessArc = React.memo(function ReadinessArc({ percent, count, W, bones, intro }) {
   const k = W / 390;
   const half = 179 * k;
   const r = 250 * k;
@@ -104,12 +108,7 @@ const ReadinessArc = React.memo(function ReadinessArc({ percent, count, W, bones
             </Filter>
           </Defs>
           <Path d={d} fill="none" stroke="url(#chG)" strokeWidth={1} />
-          {!bones && f > 0 ? (
-            <>
-              <Path d={d} fill="none" stroke="url(#chA)" strokeWidth={16} strokeLinecap="round" strokeDasharray={[len * f, len]} filter="url(#chB)" opacity={0.5} />
-              <Path d={d} fill="none" stroke="url(#chA)" strokeWidth={5} strokeLinecap="round" strokeDasharray={[len * f, len]} />
-            </>
-          ) : null}
+          {!bones && f > 0 ? <ArcLit d={d} lit={len * f} len={len} intro={intro} /> : null}
         </Svg>
       </View>
       <View style={[st.arcFig, { top: 60 * k }]}>
@@ -117,7 +116,7 @@ const ReadinessArc = React.memo(function ReadinessArc({ percent, count, W, bones
           <Pulse><Bone w={110} h={52} r={12} style={st.boneDark} /></Pulse>
         ) : (
           <FadeIn style={st.arcNumRow}>
-            <Text style={st.arcNum} allowFontScaling={false}>{percent}</Text>
+            <RollNumber value={percent} style={st.arcNum} lineHeight={60} intro={intro} timing={ARC_ROLL} textProps={ARC_TEXT_PROPS} />
             <View style={st.arcPctBox}>
               <Text style={st.arcPct} allowFontScaling={false}>%</Text>
             </View>
@@ -131,13 +130,33 @@ const ReadinessArc = React.memo(function ReadinessArc({ percent, count, W, bones
   );
 });
 
+const ARC_TEXT_PROPS = { allowFontScaling: false };
+
+// The lit share of the arc and its glow, drawn along the arc on first open.
+function ArcLit({ d, lit, len, intro }) {
+  const offset = useDrawOffset(intro, 300, 1300, lit);
+  return (
+    <>
+      <AnimatedPath d={d} fill="none" stroke="url(#chA)" strokeWidth={16} strokeLinecap="round" strokeDasharray={[lit, len + 20]} strokeDashoffset={offset} filter="url(#chB)" opacity={0.5} />
+      <AnimatedPath d={d} fill="none" stroke="url(#chA)" strokeWidth={5} strokeLinecap="round" strokeDasharray={[lit, len + 20]} strokeDashoffset={offset} />
+    </>
+  );
+}
+
+// The dashed average line fades in (1500→1900 ms) once the bars have risen.
+function AvgLine({ intro, width, y }) {
+  const op = useIntroOpacity(intro, 1500, 400);
+  return <AnimatedLine x1="0" y1={y} x2={width} y2={y} stroke="url(#wkA)" strokeWidth={1} strokeDasharray={[3, 4]} opacity={op} />;
+}
+
 // Ten weeks of group practice: thin white bars, this week in gold with a glow,
 // a dashed average line across.
 const CH_H = 62;
 const CH_BASE = 58;
 const CH_SPAN = 52;
 // Memoized: an SVG with a blur filter, costly to redraw.
-const PracticeChart = React.memo(function PracticeChart({ weeks, width, bones }) {
+// First open: each bar rises from its base, 900 ms + 70 ms a bar, 500 ms each.
+const PracticeChart = React.memo(function PracticeChart({ weeks, width, bones, intro }) {
   const vals = bones ? BONE_BARS.map((f) => f * 100) : weeks;
   const max = Math.max(1, ...vals);
   const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
@@ -170,22 +189,23 @@ const PracticeChart = React.memo(function PracticeChart({ weeks, width, bones })
         </Defs>
         {!bones && avg > 0 ? (
           <>
-            <Line x1="0" y1={avgY} x2={width} y2={avgY} stroke="url(#wkA)" strokeWidth={1} strokeDasharray={[3, 4]} />
+            <AvgLine intro={intro} width={width} y={avgY} />
             <SvgText x="0" y={avgY - 3} fontFamily={Fonts.regular} fontSize={13} fill={Dome.fg2}>avg</SvgText>
           </>
         ) : null}
         {vals.map((v, i) => {
           const y2 = Math.min(topOf(v), CH_BASE - 0.01);
           if (bones) return <Line key={i} x1={xOf(i)} y1={CH_BASE} x2={xOf(i)} y2={y2} stroke="rgba(255,255,255,0.12)" strokeWidth={4} strokeLinecap="round" />;
+          const rise = { intro, delay: 900 + 70 * i, duration: 500 };
           if (i === last) {
             return (
               <G key={i}>
-                {v > 0 ? <Line x1={xOf(i)} y1={CH_BASE} x2={xOf(i)} y2={y2} stroke={Dome.gold} strokeWidth={9} strokeLinecap="round" filter="url(#wkB)" opacity={0.5} /> : null}
-                <Line x1={xOf(i)} y1={CH_BASE} x2={xOf(i)} y2={y2} stroke="url(#wkL)" strokeWidth={4} strokeLinecap="round" />
+                {v > 0 ? <IntroRiseLine {...rise} x1={xOf(i)} y1={CH_BASE} x2={xOf(i)} y2={y2} stroke={Dome.gold} strokeWidth={9} strokeLinecap="round" filter="url(#wkB)" opacity={0.5} /> : null}
+                <IntroRiseLine {...rise} x1={xOf(i)} y1={CH_BASE} x2={xOf(i)} y2={y2} stroke="url(#wkL)" strokeWidth={4} strokeLinecap="round" />
               </G>
             );
           }
-          return <Line key={i} x1={xOf(i)} y1={CH_BASE} x2={xOf(i)} y2={y2} stroke="url(#wkW)" strokeWidth={4} strokeLinecap="round" />;
+          return <IntroRiseLine key={i} {...rise} x1={xOf(i)} y1={CH_BASE} x2={xOf(i)} y2={y2} stroke="url(#wkW)" strokeWidth={4} strokeLinecap="round" />;
         })}
       </Svg>
       <View style={st.chartFoot}>
@@ -214,7 +234,8 @@ function SquareBones() {
 }
 
 // A student: name, readiness and its bar, then where they stand.
-function StudentSquare({ s, readiness, onPress }) {
+// First open: its bar fills from the left, 1700 ms + 100 ms a square, 600 ms.
+function StudentSquare({ s, readiness, onPress, intro, order }) {
   const reviewing = !!s.age_review_pending;
   const waiting = isAwaitingVerification(s) && !reviewing;
   const pct = readiness == null ? null : Math.max(0, Math.min(100, readiness));
@@ -239,7 +260,7 @@ function StudentSquare({ s, readiness, onPress }) {
         {pct != null && <Text style={st.sqPctSign}>%</Text>}
       </View>
       <View style={st.sqBar}>
-        <View style={[st.sqBarFill, { width: `${pct ?? 0}%` }]} />
+        <IntroBarFill style={[st.sqBarFill, { width: `${pct ?? 0}%` }]} intro={intro} delay={1700 + 100 * Math.min(order || 0, 9)} duration={600} />
       </View>
       <View style={st.sqMetaRow}>
         {never ? <View style={st.sqDot} /> : null}
@@ -533,6 +554,10 @@ export default function DashboardScreen({ navigation }) {
   ].filter(Boolean);
   const firstTab = toValidate ? 'focus' : questions ? 'questions' : duplicates ? 'merge' : 'focus';
   const noStudents = !bones && allStudents.length === 0;
+  // The first-open motion (DC-Motion-Home): once, when the data first shows
+  // (not while the bones are up), never again on a refresh or a group switch.
+  // Above the early return below: a hook after it would change the hook count.
+  const intro = useIntroOnce(!bones && !noStudents);
 
   const startLesson = async () => {
     // Local-recording mode: no audio session active during the class.
@@ -631,8 +656,8 @@ export default function DashboardScreen({ navigation }) {
         {nudge}
 
         {/* ── Group readiness, ten weeks of practice ── */}
-        <ReadinessArc percent={groupReadiness} count={students.length} W={W} bones={bones} />
-        <PracticeChart weeks={groupWeeks} width={W - 44} bones={bones} />
+        <ReadinessArc percent={groupReadiness} count={students.length} W={W} bones={bones} intro={intro} />
+        <PracticeChart weeks={groupWeeks} width={W - 44} bones={bones} intro={intro} />
 
         {/* ── What's waiting on the coach ── */}
         {bones ? (
@@ -646,7 +671,7 @@ export default function DashboardScreen({ navigation }) {
             onPress={() => navigation.navigate('ActionNeeded', { tab: firstTab })}
             accessibilityLabel={total ? `${total} need you: ${waitingParts.join(', ')}` : 'Nothing waiting on you'}
           >
-            <Text style={st.waitN}>{total}</Text>
+            <RollNumber value={total} style={st.waitN} lineHeight={36} intro={intro} timing={WAIT_ROLL} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={st.waitT} numberOfLines={1}>{total ? 'need you' : 'Nothing waiting'}</Text>
               <Text style={[st.meta, { marginTop: 2 }]} numberOfLines={1}>
@@ -699,11 +724,11 @@ export default function DashboardScreen({ navigation }) {
             </Text>
           ) : (
             <FadeIn style={{ gap: 10 }}>
-              {pairs(sorted).map((row) => (
+              {pairs(sorted).map((row, r) => (
                 <View key={row[0].id} style={st.gridRow}>
-                  {row.map((s) => (
+                  {row.map((s, c) => (
                     <View key={s.id} style={st.cell}>
-                      <StudentSquare s={s} readiness={readinessByStudent[s.id] ?? null} onPress={() => openStudent(s)} />
+                      <StudentSquare s={s} readiness={readinessByStudent[s.id] ?? null} onPress={() => openStudent(s)} intro={intro} order={r * 2 + c} />
                     </View>
                   ))}
                   {row.length === 1 ? <View style={st.cell} /> : null}
@@ -772,6 +797,9 @@ export default function DashboardScreen({ navigation }) {
     </View>
   );
 }
+
+// "N need you" rolls in 1400→2000 ms.
+const WAIT_ROLL = (i) => ({ delay: 1400 + 40 * i, duration: 600 + 80 * i });
 
 function pairs(rows) {
   const out = [];

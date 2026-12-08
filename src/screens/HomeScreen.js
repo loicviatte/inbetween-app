@@ -20,6 +20,7 @@ import * as Haptics from 'expo-haptics';
 import TabHeader, { useIsParentAccount } from '../components/TabHeader';
 import StyleTitle from '../components/StyleTitle';
 import { useDomeTabBarSpace } from '../components/dome/DomeTabBar';
+import { RollingNumber, reduceMotion, EASE } from '../components/motion/studentMotion';
 import { DomeBackground, DomeCard, GlassIconButton, GoldButton, GhostButton, Segmented, SectionHead, Initials } from '../components/dome';
 import { PlayIcon, ReplayIcon, ArrowUpRight } from '../components/dome/icons';
 import { Dome, DomeType } from '../theme/dome';
@@ -204,7 +205,15 @@ function LessonTile({ lesson, onPress }) {
 // the screen width from the 390pt design.
 const ARC_R = [250, 228, 206];
 const GLOW_PAD = 30; // room around the arcs for the blurred glow (the design's filter region)
-const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, label }) {
+// Motion (board DM-Motion-Home): when readiness goes up — back on Train after a
+// session — the figure rolls from the old value to the new and the arcs grow
+// from where they were; on the first paint of the screen they fill from zero.
+const AnimatedPath = Animated.createAnimatedComponent(Path);
+const DOME_START = 120;                                   // ms after the data lands
+const DOME_ARC_MS = 1100;                                 // arcs: 1200→2300 on the board
+const DOME_ROLL = { units: [DOME_START, 750], others: [DOME_START + 50, 500], samples: 6 };
+const DOME_MARK_DELAY = DOME_START + 1300;         // a newly drilled mark: 2500→3000
+const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, label, animKey, introRef }) {
   const W = Dimensions.get('window').width;
   const k = W / 390;
   const H = 182 * k;
@@ -220,6 +229,42 @@ const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, labe
   // The % sits 5pt after the number without moving it off centre (a 0-wide box in the design).
   const [pctW, setPctW] = useState(0);
   const P = GLOW_PAD * k;
+
+  // One value per arc (its drawn fraction), JS driver: it feeds SVG props.
+  const fracs = shown.map(fracOf);
+  const motion = useRef(null);
+  if (!motion.current) {
+    const intro = !!introRef && !introRef.current && !reduceMotion();
+    motion.current = { intro, vals: [0, 1, 2].map((i) => new Animated.Value(intro ? 0 : (fracs[i] || 0))) };
+  }
+  const numRef = useRef(null);
+  const prevRef = useRef(null);
+  const fracKey = fracs.join(',');
+  // Layout effect: the new figure must not paint before its roll covers it.
+  React.useLayoutEffect(() => {
+    const prev = prevRef.current;
+    prevRef.current = { key: animKey, pc, fracs };
+    const { vals } = motion.current;
+    let from = null;
+    let grow = false;
+    if (!prev) {
+      // (the figure's own intro roll is RollingNumber's introFrom)
+      if (motion.current.intro) { introRef.current = true; grow = true; }
+    } else if (prev.key === animKey && !reduceMotion()) {
+      if (pc > prev.pc) from = prev.pc;
+      grow = fracs.some((f, i) => f > (prev.fracs[i] || 0));
+    }
+    if (grow) {
+      Animated.parallel(vals.map((v, i) => Animated.timing(v, {
+        toValue: fracs[i] || 0, delay: DOME_START, duration: DOME_ARC_MS, easing: EASE, useNativeDriver: false,
+      }))).start();
+    } else {
+      vals.forEach((v, i) => { v.stopAnimation(); v.setValue(fracs[i] || 0); });
+    }
+    if (from !== null && pc > from) numRef.current?.roll(from, pc, DOME_ROLL);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [animKey, pc, fracKey]);
+  useEffect(() => () => motion.current.vals.forEach((v) => v.stopAnimation()), []);
   return (
     <TouchableOpacity
       activeOpacity={0.8}
@@ -262,13 +307,16 @@ const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, labe
             const d = `M ${cx - half} ${y} A ${r} ${r} 0 0 1 ${cx + half} ${y}`;
             const len = r * 2 * Math.asin(Math.min(1, half / r));
             const frac = fracOf(a);
+            // [len, len] offset len·(1 − v) draws the same stretch as [len·v, len].
+            const v = motion.current.vals[i];
+            const off = v.interpolate({ inputRange: [0, 1], outputRange: [len, 0] });
             return (
               <G key={i}>
                 <Path d={d} fill="none" stroke="url(#domeGuide)" strokeWidth={1} />
                 {frac > 0 ? (
                   <>
-                    <Path d={d} fill="none" stroke={`url(#domeGold${i})`} strokeWidth={16 * k} strokeLinecap="round" strokeDasharray={[len * frac, len]} filter="url(#domeSoft)" opacity={0.55} />
-                    <Path d={d} fill="none" stroke={`url(#domeGold${i})`} strokeWidth={5 * k} strokeLinecap="round" strokeDasharray={[len * frac, len]} />
+                    <AnimatedPath d={d} fill="none" stroke={`url(#domeGold${i})`} strokeWidth={16 * k} strokeLinecap="round" strokeDasharray={[len, len]} strokeDashoffset={off} filter="url(#domeSoft)" opacity={v.interpolate({ inputRange: [0, 0.015, 1], outputRange: [0, 0.55, 0.55] })} />
+                    <AnimatedPath d={d} fill="none" stroke={`url(#domeGold${i})`} strokeWidth={5 * k} strokeLinecap="round" strokeDasharray={[len, len]} strokeDashoffset={off} opacity={v.interpolate({ inputRange: [0, 0.015, 1], outputRange: [0, 1, 1] })} />
                   </>
                 ) : null}
               </G>
@@ -277,7 +325,14 @@ const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, labe
         </Svg>
       </View>
       <View style={[dm.figure, { top: figTop * k }]} pointerEvents="none">
-        <Text style={[dm.num, { fontSize: fs * k, lineHeight: 78 * k }]} allowFontScaling={false}>{pc}</Text>
+        <RollingNumber
+          ref={numRef}
+          value={pc}
+          introFrom={motion.current.intro ? 0 : null}
+          timing={DOME_ROLL}
+          style={[dm.num, { fontSize: fs * k, lineHeight: 78 * k }]}
+          allowFontScaling={false}
+        />
         <Text
           style={[dm.pct, { fontSize: 28 * k, marginRight: -(5 + pctW) }]}
           allowFontScaling={false}
@@ -288,7 +343,7 @@ const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, labe
     </TouchableOpacity>
   );
 }, (a, b) => a.percent === b.percent && a.disabled === b.disabled && a.label === b.label
-  && a.onPress === b.onPress
+  && a.onPress === b.onPress && a.animKey === b.animKey
   && a.arcs.length === b.arcs.length
   && a.arcs.every((x, i) => (x?.done ?? null) === (b.arcs[i]?.done ?? null) && (x?.target ?? null) === (b.arcs[i]?.target ?? null)));
 // Memoized on what it draws: its blurred SVG glow is costly to redraw, and the
@@ -326,6 +381,43 @@ function cornerStops(boxH, endX) {
   return out;
 }
 const TICKS_MAX = 6; // past this many drills the steps show as one bar
+// The drill marks. A mark that turns on while the card is up (a drill just
+// done) grows in from the left, after the dome has rolled (DM-Motion-Home).
+function DrillTicks({ done, target }) {
+  const prevDone = useRef(done);
+  const grow = useRef(new Animated.Value(1)).current;
+  const [fresh, setFresh] = useState(null); // [from, to) of the marks growing
+  // Before paint, so a new mark never flashes on before it grows.
+  React.useLayoutEffect(() => {
+    const from = prevDone.current;
+    prevDone.current = done;
+    if (done > from && !reduceMotion()) {
+      grow.stopAnimation();
+      grow.setValue(0);
+      setFresh([from, done]);
+      Animated.timing(grow, { toValue: 1, delay: DOME_MARK_DELAY, duration: 500, easing: EASE, useNativeDriver: true })
+        .start(({ finished }) => { if (finished) setFresh(null); });
+    } else if (done !== from) {
+      grow.stopAnimation();
+      grow.setValue(1);
+      setFresh(null);
+    }
+  }, [done, grow]);
+  useEffect(() => () => grow.stopAnimation(), [grow]);
+  return (
+    <View style={fc.ticks}>
+      {Array.from({ length: target }).map((_, i) => (
+        fresh && i >= fresh[0] && i < fresh[1] ? (
+          <View key={i} style={[fc.tick, { overflow: 'hidden' }]}>
+            <Animated.View style={[StyleSheet.absoluteFill, fc.tickOn, { borderRadius: 3, transformOrigin: 'left', transform: [{ scaleX: grow }] }]} />
+          </View>
+        ) : (
+          <View key={i} style={[fc.tick, i < done && fc.tickOn]} />
+        )
+      ))}
+    </View>
+  );
+}
 function FocusSlide({ width, height, couple, focus, done, target, action, who }) {
   const full = target > 0 && done >= target;
   const frac = target > 0 ? Math.min(1, done / target) : 0;
@@ -377,11 +469,7 @@ function FocusSlide({ width, height, couple, focus, done, target, action, who })
                 <View style={[fc.barFill, { width: `${Math.round(frac * 100)}%` }]} />
               </View>
             ) : (
-              <View style={fc.ticks}>
-                {Array.from({ length: target }).map((_, i) => (
-                  <View key={i} style={[fc.tick, i < done && fc.tickOn]} />
-                ))}
-              </View>
+              <DrillTicks done={done} target={target} />
             )}
             <Text style={fc.stepsTxt} numberOfLines={1}>{done} of {target} drilled</Text>
           </View>
@@ -1410,6 +1498,9 @@ export default function HomeScreen({ navigation }) {
   const openReadinessRef = useRef(openReadiness);
   openReadinessRef.current = openReadiness;
   const onDomePress = useCallback(() => openReadinessRef.current(), []);
+  // The dome fills from zero once per mount of Train; after that it only moves
+  // when readiness goes up on the same side and style.
+  const domeIntroRef = useRef(false);
 
   if (isLoading) {
     return <HomeSkeleton />;
@@ -1511,6 +1602,8 @@ export default function HomeScreen({ navigation }) {
                 percent={sideReadiness?.percent ?? 0}
                 arcs={items.slice(0, 3).map((f) => progressOf(f))}
                 onPress={onDomePress}
+                animKey={`${shownMode}:${category || 'all'}`}
+                introRef={domeIntroRef}
                 disabled={focuses.length === 0}
                 label={`${sideReadiness?.percent ?? 0}% ready. ${lead}. Open readiness`}
               />

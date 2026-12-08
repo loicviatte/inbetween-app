@@ -6,8 +6,8 @@
 //
 // Every figure comes from getStudentDashboard(), which derives them all from one
 // practice_logs query, so no two cards can disagree.
-import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Animated } from 'react-native';
 import Svg, { Circle, Defs, FeGaussianBlur, Filter, Line, LinearGradient, Path, Polyline, Stop, Text as SvgText } from 'react-native-svg';
 import { Fonts } from '../theme';
 import { Dome, DomeType, DomeText } from '../theme/dome';
@@ -18,9 +18,25 @@ import { categoryFromStyle } from '../utils/danceCategory';
 import { getMyCouple } from '../storage/coupleStorage';
 import { openFocusSession } from '../utils/openFocusSession';
 import { StatsBones } from './ProfileSkeleton';
+import { RollingNumber, reduceMotion, ramp, pop, invEase, EASE_OUT, EASE_LINE } from './motion/studentMotion';
 
 const TRACK = 'rgba(255,255,255,0.10)';
 const DOT_FILL = '#0b0e15';
+
+// ─── First-open motion (board DS-Motion-Stats) ───────────────────────────────
+// Once per mount, when the numbers first show: the grid fades in, the trend line
+// draws itself and each dot pops as the line reaches it, this week's minutes
+// roll up, then the readiness marks, momentum, streak and dance bars grow in.
+// Two clocks in ms: `j` (JS driver) for the SVG props, `n` (native) for views.
+// At rest both sit past their last step, so everything reads its final frame.
+const CLOCK_J_END = 2100;
+const CLOCK_N_END = 3100;
+const STATS_ROLL = { units: [300, 1100], others: [350, 900], samples: 8 };
+const LINE_T0 = 500;
+const LINE_MS = 1250;
+const AnimatedLine = Animated.createAnimatedComponent(Line);
+const AnimatedPolyline = Animated.createAnimatedComponent(Polyline);
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 const fmtMonthDay = (iso) => {
   if (!iso) return '';
@@ -29,11 +45,11 @@ const fmtMonthDay = (iso) => {
 };
 
 // ─── small pieces ────────────────────────────────────────────────────────────
-function Meter({ percent, style, ...a11y }) {
+function Meter({ percent, style, clock, ...a11y }) {
   const w = Math.max(0, Math.min(100, percent || 0));
   return (
     <View style={[s.meter, style]} {...a11y}>
-      <View style={[s.meterFill, { width: `${w}%` }]} />
+      <Animated.View style={[s.meterFill, { width: `${w}%` }, clock ? { transformOrigin: 'left', transform: [{ scaleX: ramp(clock, 2100, 700) }] } : null]} />
     </View>
   );
 }
@@ -88,8 +104,9 @@ function weekRange(iso) {
 }
 
 // This week's minutes (or the picked week's) over the ten-week line.
-function TrendHero({ trend, onOpen }) {
+function TrendHero({ trend, onOpen, clock, intro }) {
   const [w, setW] = useState(0);
+  const numRef = useRef(null);
   const [sel, setSel] = useState(trend.length - 1);   // this week until they pick
   const H = 94;                          // plot bottom (the 0 line)
   const AXIS = 46;                       // room for the right-hand scale
@@ -127,6 +144,20 @@ function TrendHero({ trend, onOpen }) {
   const isThisWeek = sel === trend.length - 1;
   const last = trend.length - 1;
 
+  // The line's length, and when the drawing line reaches each dot.
+  const seg = [0];
+  for (let i = 1; i < trend.length; i++) {
+    seg.push(seg[i - 1] + Math.hypot(x(i) - x(i - 1), y(trend[i].minutes) - y(trend[i - 1].minutes)));
+  }
+  const L = seg[seg.length - 1];
+  const dotT = (i) => LINE_T0 - 20 + LINE_MS * invEase(EASE_LINE, L > 0 ? seg[i] / L : 0);
+  // [L+1, L+5] at offset L+3 shows nothing; at 0, the whole line.
+  const dash = L > 1 ? {
+    strokeDasharray: [L + 1, L + 5],
+    strokeDashoffset: ramp(clock, LINE_T0, LINE_MS, L + 3, 0, EASE_LINE),
+  } : null;
+  const gridO = ramp(clock, 150, 400, 0, 1, EASE_OUT);
+
   return (
     <View style={s.hero}>
       <TouchableOpacity
@@ -138,7 +169,7 @@ function TrendHero({ trend, onOpen }) {
       >
         <View style={s.heroLeft}>
           <View style={s.heroNumRow}>
-            <Text style={s.heroNum} allowFontScaling={false} numberOfLines={1}>{cur.minutes}</Text>
+            <RollingNumber ref={numRef} value={cur.minutes} introFrom={intro ? 0 : null} timing={STATS_ROLL} style={s.heroNum} allowFontScaling={false} numberOfLines={1} />
             <Text style={s.heroUnit}>min</Text>
           </View>
           <Text style={s.heroWeek}>{isThisWeek ? 'this week' : weekRange(cur.week)}</Text>
@@ -180,7 +211,7 @@ function TrendHero({ trend, onOpen }) {
 
               {[top, top / 2, 0].map((v) => (
                 <React.Fragment key={v}>
-                  <Line x1="0" y1={y(v)} x2={plotW} y2={y(v)} stroke="url(#trendGrid)" strokeWidth={1} />
+                  <AnimatedLine x1="0" y1={y(v)} x2={plotW} y2={y(v)} stroke="url(#trendGrid)" strokeWidth={1} opacity={gridO} />
                   <SvgText x={w} y={y(v) + 4} textAnchor="end" fill={Dome.fg2} fontSize={12} fontFamily={Fonts.regular}>
                     {`${Math.round(v)}`}
                   </SvgText>
@@ -188,17 +219,17 @@ function TrendHero({ trend, onOpen }) {
               ))}
 
               {/* a soft glow under the line (10px stroke, 5px blur, 40%), then the line */}
-              <Polyline points={pts} fill="none" stroke="url(#trendLine)" strokeWidth={10} strokeLinejoin="miter" filter="url(#trendBlur)" opacity={0.4} />
-              <Polyline points={pts} fill="none" stroke="url(#trendLine)" strokeWidth={2.2} strokeLinejoin="miter" strokeLinecap="round" />
+              <AnimatedPolyline points={pts} fill="none" stroke="url(#trendLine)" strokeWidth={10} strokeLinejoin="miter" filter="url(#trendBlur)" opacity={0.4} {...dash} />
+              <AnimatedPolyline points={pts} fill="none" stroke="url(#trendLine)" strokeWidth={2.2} strokeLinejoin="miter" strokeLinecap="round" {...dash} />
 
               {/* the picked week */}
-              <Line x1={x(sel)} y1={PAD_T} x2={x(sel)} y2={H} stroke="rgba(255,255,255,0.45)" strokeWidth={1} strokeDasharray="2 4" />
+              <AnimatedLine x1={x(sel)} y1={PAD_T} x2={x(sel)} y2={H} stroke="rgba(255,255,255,0.45)" strokeWidth={1} strokeDasharray="2 4" opacity={ramp(clock, 1650, 400, 0, 1, EASE_OUT)} />
 
               {trend.map((t, i) => (
                 i === sel ? null : (
-                  <Circle
+                  <AnimatedCircle
                     key={t.week}
-                    cx={x(i)} cy={y(t.minutes)} r={3.2}
+                    cx={x(i)} cy={y(t.minutes)} r={pop(clock, dotT(i), 180, 200, 1.45, 3.2)}
                     fill={DOT_FILL}
                     stroke={Dome.gold}
                     strokeOpacity={0.35 + (0.6 * i) / Math.max(1, last)}
@@ -206,7 +237,7 @@ function TrendHero({ trend, onOpen }) {
                   />
                 )
               ))}
-              <Circle cx={x(sel)} cy={y(cur.minutes)} r={5} fill={Dome.goldSoft} stroke={DOT_FILL} strokeWidth={2} />
+              <AnimatedCircle cx={x(sel)} cy={y(cur.minutes)} r={pop(clock, dotT(sel), 180, 200, 1.9, 5)} fill={Dome.goldSoft} stroke={DOT_FILL} strokeWidth={2} />
 
               {ticks.map((t) => (
                 <SvgText
@@ -251,7 +282,7 @@ function EmptyHero({ onOpen }) {
 }
 
 // "3 of 3" over a row of segments, one per training the focus point asks for.
-function FocusProgress({ done, target }) {
+function FocusProgress({ done, target, clock, base = 0 }) {
   const n = Math.max(0, Math.min(target || 0, 8));
   return (
     <View style={s.fProg}>
@@ -259,7 +290,10 @@ function FocusProgress({ done, target }) {
       {n > 0 ? (
         <View style={s.fSegs}>
           {Array.from({ length: n }).map((_, i) => (
-            <View key={i} style={[s.fSeg, i < done && s.fSegOn]} />
+            <Animated.View
+              key={i}
+              style={[s.fSeg, i < done && s.fSegOn, clock ? { transformOrigin: 'left', transform: [{ scaleX: ramp(clock, 1500 + 90 * (base + i), 340) }] } : null]}
+            />
           ))}
         </View>
       ) : null}
@@ -279,6 +313,27 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
   const [modeState, setModeState] = useState('solo'); // 'solo' | 'couple'
   const mode = modeProp ?? modeState;
   const setMode = onChangeMode ?? setModeState;
+
+  // First-open motion: decided on the first render that has numbers, played once.
+  // (Hooks here, above the loading early return.)
+  const clocksRef = useRef(null);
+  if (!clocksRef.current) {
+    clocksRef.current = { j: new Animated.Value(CLOCK_J_END), n: new Animated.Value(CLOCK_N_END) };
+  }
+  const clocks = clocksRef.current;
+  const introPendingRef = useRef(true);
+  const introStartRef = useRef(false);
+  const introAnimRef = useRef(null);
+  useEffect(() => {
+    if (!introStartRef.current) return;
+    introStartRef.current = false;
+    introAnimRef.current = Animated.parallel([
+      Animated.timing(clocks.j, { toValue: CLOCK_J_END, duration: CLOCK_J_END, easing: (t) => t, useNativeDriver: false }),
+      Animated.timing(clocks.n, { toValue: CLOCK_N_END, duration: CLOCK_N_END, easing: (t) => t, useNativeDriver: true }),
+    ]);
+    introAnimRef.current.start();
+  }, [data, loading, clocks]);
+  useEffect(() => () => introAnimRef.current?.stop(), []);
 
   useEffect(() => {
     getMyCouple()
@@ -337,6 +392,17 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
     );
   }
 
+  let intro = false;
+  if (introPendingRef.current) {
+    introPendingRef.current = false;
+    if (!reduceMotion()) {
+      intro = true;
+      clocks.j.setValue(0);
+      clocks.n.setValue(0);
+      introStartRef.current = true;
+    }
+  }
+
   const {
     readiness, trend, momentum, streakWeeks,
     weeksTrained, trendWeeks, dances, totalDanceSessions, lessonCount, lastLesson,
@@ -350,6 +416,9 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
   // trained together and the focus points of their last couple lesson.
   const focuses = readiness?.focuses || [];
   const topDance = dances[0];
+  // Each readiness mark's place in the stagger, counted down the card.
+  const segBase = [];
+  focuses.reduce((n, f, i) => { segBase[i] = n; return n + Math.max(0, Math.min(f.target || 0, 8)); }, 0);
 
   return (
     <View style={s.root}>
@@ -357,7 +426,7 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
 
       {/* ── this week · trend ── */}
       {trend.some((t) => t.minutes > 0) ? (
-        <TrendHero trend={trend} onOpen={() => openDetail('trend')} />
+        <TrendHero trend={trend} onOpen={() => openDetail('trend')} clock={clocks.j} intro={intro} />
       ) : (
         <EmptyHero onOpen={() => openDetail('trend')} />
       )}
@@ -393,7 +462,7 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
                 <View style={s.fText}>
                   <Text style={s.fName} numberOfLines={2}>{f.name}</Text>
                 </View>
-                <FocusProgress done={f.done ?? 0} target={f.target ?? 0} />
+                <FocusProgress done={f.done ?? 0} target={f.target ?? 0} clock={clocks.n} base={segBase[i]} />
                 <Chevron />
               </TouchableOpacity>
             </React.Fragment>
@@ -427,7 +496,7 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
             <Text style={s.tNum} allowFontScaling={false}>{momentum.score ?? '–'}</Text>
             {momentum.score !== null ? ' /100' : ''}
           </Text>
-          <Meter percent={momentum.score ?? 0} style={s.tMeter} />
+          <Meter percent={momentum.score ?? 0} style={s.tMeter} clock={clocks.n} />
           <View style={s.tFoot}>
             <Text style={s.tFootMain} numberOfLines={1}>{momentum.band || 'Not enough practice yet'}</Text>
             {momentum.score !== null ? (
@@ -451,8 +520,8 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
             {` ${streakWeeks === 1 ? 'week' : 'weeks'}`}
           </Text>
           <View style={s.sq}>
-            {trend.map((t) => (
-              <View key={t.week} style={[s.sqCell, t.minutes > 0 && s.sqOn]} />
+            {trend.map((t, i) => (
+              <Animated.View key={t.week} style={[s.sqCell, t.minutes > 0 && s.sqOn, { transform: [{ scale: pop(clocks.n, 2150 + 60 * i, 140, 160, 1.35) }] }]} />
             ))}
           </View>
           <View style={s.tFoot}>
@@ -476,12 +545,12 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
                 : 'Where you train'
             }
           >
-            {dances.map((d) => (
+            {dances.map((d, i) => (
               <View key={d.name} style={s.drow}>
                 <Text style={[s.dn, d.sessions === 0 && s.dMuted]} numberOfLines={1}>{d.name}</Text>
                 <View style={s.dt}>
                   {d.sessions > 0 && (
-                    <View style={[s.dtFill, { width: `${(d.sessions / topDance.sessions) * 100}%` }]} />
+                    <Animated.View style={[s.dtFill, { width: `${(d.sessions / topDance.sessions) * 100}%`, transformOrigin: 'left', transform: [{ scaleX: ramp(clocks.n, 2500 + 100 * i, 600) }] }]} />
                   )}
                 </View>
                 <Text style={[s.dv, d.sessions === 0 && s.dMuted]}>{d.sessions}</Text>
