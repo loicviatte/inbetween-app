@@ -88,11 +88,10 @@ alter table public.couple_focus_points
   add column if not exists audience_confidence numeric,
   add column if not exists needs_check boolean not null default false;
 
--- ─── 4. Practice "with partner" ──────────────────────────────────────────────
--- A dancer's own session done with their partner. Tied to the couple (not to
--- users.couple_id) so the history survives a split; one row = counted once.
-alter table public.practice_logs
-  add column if not exists couple_id uuid references public.couples(id) on delete set null;
+-- ─── 4. Practice ─────────────────────────────────────────────────────────────
+-- Nothing to add: training together = training a couple focus point
+-- (couple_practice_logs, one row for the pair). A solo point is always a solo
+-- session, partner present or not (decided: no "with partner" on solo points).
 
 -- ─── 5. Who may see the couple's shared points ──────────────────────────────
 -- Today: both dancers have an account. Extension point for "both subscribed".
