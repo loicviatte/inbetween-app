@@ -174,7 +174,7 @@ export default function CoachAppNavigator({ navigationRef }) {
         <CoachStack.Screen
           name="Notifications"
           getComponent={() => require('../screens/NotificationsScreen').default}
-          options={{ animation: 'slide_from_left' }}
+          options={{ animation: 'slide_from_right' }}
         />
         <CoachStack.Screen
           name="StartClass"

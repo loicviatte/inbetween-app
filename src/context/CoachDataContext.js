@@ -64,7 +64,7 @@ export function CoachDataProvider({ children }) {
   }, []);
 
   const computeUnread = useCallback((notifs) => {
-    return (notifs || []).filter((n) => !n.read || n.type === 'merge_request_student').length;
+    return (notifs || []).filter((n) => !n.read).length;
   }, []);
 
   const loadAll = useCallback(async () => {

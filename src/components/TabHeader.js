@@ -120,9 +120,9 @@ export default function TabHeader({ navigation, onProfilePress, editMode = false
           return !respondedIds.has(n.data?.class_input_id) &&
                  !locallyRespondedAttendance.has(n.data?.class_input_id);
         }
-        // Counts until the dancer (or the coach) decides it.
+        // Counts while unread and still waiting on a decision (opened = read).
         if (n.type === 'merge_request_student') {
-          return openMerges ? openMerges.has(n.data?.merge_request_id) : !n.read;
+          return !n.read && (openMerges ? openMerges.has(n.data?.merge_request_id) : true);
         }
         return !n.read;
       }).length;

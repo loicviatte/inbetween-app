@@ -107,7 +107,7 @@ export default function StudentAppNavigator() {
         <Stack.Screen
           name="Notifications"
           getComponent={() => require('../screens/NotificationsScreen').default}
-          options={{ animation: 'slide_from_left' }}
+          options={{ animation: 'slide_from_right' }}
         />
         <Stack.Screen
           name="NotificationSettings"
