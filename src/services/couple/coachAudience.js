@@ -28,9 +28,9 @@
 //      }]
 //    }]
 //    Only lessons the caller coaches (latin/ballroom_couple_coach_id), only
-//    status 'pending_coach' rows of that class. It is the ONE place a coach
-//    reads a guest's pending point (focus_points.guest_id, RLS hides it
-//    otherwise), and only until it is approved.
+//    status 'pending_coach' rows of that class. Never a guest's point nor a
+//    guest couple's shared point (those are kept, out of everyone's sight).
+//    Built: migration 20261209c.
 //
 // 2. RPC coach_set_focus_audience(
 //      p_table text,            -- 'focus_points' | 'couple_focus_points'
