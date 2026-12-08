@@ -17,9 +17,11 @@ import Svg, { Path } from 'react-native-svg';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Fonts } from '../theme';
 import { Dome, DomeText } from '../theme/dome';
-import { DomeScreen, DomeCard, Glass, BackPill, GhostButton, Initials } from '../components/dome';
+import { DomeScreen, DomeCard, Glass, BackPill, GhostButton, Initials, CoupleTone } from '../components/dome';
+import PairAvatars, { initialsOf } from '../components/couple/home/PairAvatars';
 import { ArrowUpRight } from '../components/dome/icons';
-import { getClassInputs, getNotesLinkedToClass, getNotes, saveNote } from '../storage/storage';
+import { getClassInputs, getNotesLinkedToClass, getNotes, saveNote, getUser } from '../storage/storage';
+import { getMyCouple } from '../storage/coupleStorage';
 import { getQuestionsCoveredInClass } from '../storage/coachStorage';
 import { SkeletonBox } from '../components/Skeleton';
 import { longDate, dayLabel } from '../utils/dates';
@@ -296,7 +298,9 @@ function LinkedNoteCard({ note, onPress }) {
 // ─── Main screen ──────────────────────────────────────────────────────
 
 export default function ClassDetailScreen({ route, navigation }) {
-  const { inputId } = route.params;
+  // `preview` (DEV only, src/dev/DevCoupleHome): { item, pair, questions, notes }
+  // handed in whole — nothing is fetched.
+  const { inputId, preview } = route.params;
   const insets = useSafeAreaInsets();
   const [item, setItem] = useState(null);
   const [linkedNotes, setLinkedNotes] = useState([]);
@@ -305,6 +309,8 @@ export default function ClassDetailScreen({ route, navigation }) {
   const [pickerVisible, setPickerVisible] = useState(false);
   const [coveredQuestions, setCoveredQuestions] = useState([]);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  // A couple lesson: the pair it was for ({ initials: [you, partner], partnerName }).
+  const [pair, setPair] = useState(null);
 
   // DL-Motion-Tabs: the new tab's content fades in (220 ms ease-out) as the
   // pill slides; Reduce Motion switches at once.
@@ -322,6 +328,14 @@ export default function ClassDetailScreen({ route, navigation }) {
   }
 
   async function load() {
+    if (preview) {
+      setItem(preview.item || null);
+      setPair(preview.pair || null);
+      setLinkedNotes(preview.notes || []);
+      setAllNotes(preview.notes || []);
+      setCoveredQuestions(preview.questions || []);
+      return;
+    }
     const [inputs, notes, linked, covered] = await Promise.all([
       getClassInputs(), getNotes(), getNotesLinkedToClass(inputId),
       getQuestionsCoveredInClass(inputId).catch(() => []),
@@ -331,11 +345,20 @@ export default function ClassDetailScreen({ route, navigation }) {
     setLinkedNotes(linked);
     setAllNotes(notes);
     setCoveredQuestions(covered || []);
+    if (found?.lesson_type === 'couple') {
+      // The partner is read off the dancer's current couple — only when it is
+      // the couple this lesson was for.
+      const [me, cv] = await Promise.all([getUser().catch(() => null), getMyCouple().catch(() => null)]);
+      if (cv && (!found.couple_id || found.couple_id === cv.coupleId)) {
+        setPair({ initials: [initialsOf(me?.name), initialsOf(cv.partner?.name)], partnerName: cv.partner?.name || 'your partner' });
+      }
+    }
   }
 
   useEffect(() => { load(); }, [inputId]);
 
   function handleToggleNote(note) {
+    if (preview) return;
     const isLinked = note.linked_class_input_id === inputId;
     const updated = { ...note, linked_class_input_id: isLinked ? null : inputId };
     if (isLinked) {
@@ -394,10 +417,11 @@ export default function ClassDetailScreen({ route, navigation }) {
         ),
       )
     : [];
+  const isCoupleLesson = item.lesson_type === 'couple';
   const lessonTypeLabel = item.lesson_type
-    ? (isPrivateLesson(item.lesson_type)
-        ? 'Private'
-        : item.lesson_type === 'couple' ? 'Couple' : 'Group')
+    ? (isCoupleLesson
+        ? 'Private, couple'
+        : isPrivateLesson(item.lesson_type) ? 'Private' : 'Group')
     : null;
   const metaLine = [
     formatDate(item.created_at),
@@ -408,6 +432,7 @@ export default function ClassDetailScreen({ route, navigation }) {
   const summaryLong = summary.length > 220;
 
   return (
+    <CoupleTone on={isCoupleLesson}>
     <DomeScreen>
       <ScrollView
         contentContainerStyle={{ paddingBottom: bottomPad }}
@@ -430,6 +455,15 @@ export default function ClassDetailScreen({ route, navigation }) {
               </Text>
             </View>
           )}
+          {isCoupleLesson && pair ? (
+            <PairAvatars
+              initials={pair.initials}
+              size={28}
+              label={`you and ${pair.partnerName}`}
+              labelStyle={s.pairText}
+              style={s.pairRow}
+            />
+          ) : null}
         </View>
 
         {/* ── Tabs (Summary / Focus points / Notes) ── */}
@@ -572,6 +606,7 @@ export default function ClassDetailScreen({ route, navigation }) {
         onDone={() => setPickerVisible(false)}
       />
     </DomeScreen>
+    </CoupleTone>
   );
 }
 
@@ -593,6 +628,8 @@ const s = StyleSheet.create({
     gap: 9,
     marginTop: 12,
   },
+  pairRow: { marginTop: 10 },
+  pairText: { fontSize: 15 },
   teacherText: {
     flexShrink: 1,
     fontFamily: Fonts.regular,

@@ -21,7 +21,8 @@ import TabHeader, { useIsParentAccount } from '../components/TabHeader';
 import StyleTitle from '../components/StyleTitle';
 import { useDomeTabBarSpace } from '../components/dome/DomeTabBar';
 import { RollingNumber, reduceMotion, EASE } from '../components/motion/studentMotion';
-import { DomeBackground, DomeCard, GlassIconButton, GoldButton, GhostButton, Segmented, SectionHead, Initials } from '../components/dome';
+import { DomeBackground, DomeCard, GlassIconButton, GoldButton, GhostButton, SectionHead, CoupleTone } from '../components/dome';
+import PairAvatars, { initialsOf } from '../components/couple/home/PairAvatars';
 import { PlayIcon, ReplayIcon, ArrowUpRight } from '../components/dome/icons';
 import { Dome, DomeType } from '../theme/dome';
 import PullLogo, { usePullRefresh } from '../components/PullLogo';
@@ -90,6 +91,23 @@ const CAROUSEL_PAD = 26;
 const PULL_TRIGGER = 64;
 const PULL_REST = 52;
 const pullDamp = (dy) => Math.min(Math.max(0, dy) * 0.5, 120);
+
+// Solo + couple readiness as one plan: the server's own count (drills done,
+// capped at each target, over the sum of the targets), across both.
+function mergeReadiness(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const focuses = [...(a.focuses || []), ...(b.focuses || [])];
+  let done = 0; let target = 0;
+  focuses.forEach((f) => { const t = f.target ?? 0; target += t; done += Math.min(f.done ?? 0, t); });
+  return { ...b, focuses, percent: target > 0 ? Math.round((done / target) * 100) : 0 };
+}
+// The newest of two reviewed lessons (the Last lesson tile on a mixed Train).
+function newerLesson(a, b) {
+  if (!a) return b || null;
+  if (!b) return a;
+  return new Date(b.created_at) > new Date(a.created_at) ? b : a;
+}
 
 function formatTime(seconds) {
   const s = Math.max(0, Math.floor(seconds));
@@ -453,11 +471,7 @@ function FocusSlide({ width, height, couple, focus, done, target, action, who })
         </View>
       ) : null}
       {couple && who ? (
-        <View style={fc.who}>
-          <Initials initials={who[0]} size={24} />
-          <Initials initials={who[1]} size={24} gold style={{ marginLeft: -8 }} />
-          <Text style={fc.whoTxt}>Couple focus</Text>
-        </View>
+        <PairAvatars initials={who.initials} size={24} label={`with ${who.partner}`} style={fc.who} />
       ) : null}
       <Text style={fc.title} numberOfLines={2}>{focus.name}</Text>
       {focus.subtitle ? <Text style={fc.desc} numberOfLines={2}>{focus.subtitle}</Text> : null}
@@ -555,11 +569,14 @@ function TrainSwitchSkeleton({ cardWidth }) {
   );
 }
 
-export default function HomeScreen({ navigation }) {
+// `preview` (DEV only, src/dev/DevCoupleHome): the screen's data handed in
+// whole — nothing is fetched, nothing is written.
+export default function HomeScreen({ navigation, preview }) {
   // Pre-mount sibling tabs (LOG + PROFILE) shortly after TRAIN settles, so
   // a tap on either feels instant instead of paying parse + first-fetch
   // cost. Idempotent: subsequent calls are no-ops once the screen renders.
   useEffect(() => {
+    if (preview) return undefined; // the preview's navigator holds none of these
     const t = setTimeout(() => {
       try { navigation.preload?.('LOG'); } catch {}
       try { navigation.preload?.('PROFILE'); } catch {}
@@ -613,6 +630,7 @@ export default function HomeScreen({ navigation }) {
   // nothing to train, it decides Train's first steps: a studio, then a coach.
   const [coachLink, setCoachLink] = useState(undefined);
   useFocusEffect(useCallback(() => {
+    if (preview) { setCoachLink(preview.coachLink ?? null); return undefined; }
     let alive = true;
     (category ? getMyCoachForCategory(category) : getMyCoach())
       .then((c) => { if (alive) setCoachLink(c || null); })
@@ -996,7 +1014,7 @@ export default function HomeScreen({ navigation }) {
   // the first Latin↔Ballroom toggle is instant instead of a ~cold round-trip.
   // Re-runs after each switch to keep the newly-opposite style warm.
   useEffect(() => {
-    if (!showFilter || isLoading || !category) return;
+    if (preview || !showFilter || isLoading || !category) return;
     const other = category === 'latin' ? 'ballroom' : 'latin';
     if (categoryCacheRef.current[other]) return;
     let cancelled = false;
@@ -1016,6 +1034,26 @@ export default function HomeScreen({ navigation }) {
       subjectRef.current = subjectVersion();
       lastLoadRef.current = 0;
       categoryCacheRef.current = {};
+    }
+    if (preview) {
+      const cs = preview.coupleSlots || [];
+      const ss = preview.slots || [];
+      setUser(preview.user || null);
+      setCategory(preview.category ?? null);
+      setShowFilter(!!preview.showFilter);
+      setSlot1(ss[0] || null); setSlot2(ss[1] || null); setSlot3(ss[2] || null);
+      setReadiness(preview.readiness || null);
+      setCouple(preview.couple || null);
+      setCoupleSlots({ slot1: cs[0] || null, slot2: cs[1] || null, slot3: cs[2] || null });
+      setCoupleReadiness(preview.coupleReadiness || null);
+      setLessons(preview.lessons || { solo: null, couple: null });
+      setWeekActivity(preview.weekActivity || {});
+      setUnseenAnswers(0);
+      hasLoadedRef.current = true;
+      setIsLoading(false);
+      setInitialLoadDone(true);
+      fadeAnim.setValue(1);
+      return undefined;
     }
     const isFirst = !hasLoadedRef.current;
     if (isFirst) setIsLoading(true);
@@ -1172,7 +1210,7 @@ export default function HomeScreen({ navigation }) {
     navigation.navigate('StatsDetail', {
       kind: 'readiness',
       data: { ...data, readiness: sideReadiness },
-      scope: `${styleName}${paired ? (isCouple ? ' · Couple' : ' · Solo') : ''}`,
+      scope: `${styleName}${paired ? (isCouple ? ' · Couple' : isMixed ? '' : ' · Solo') : ''}`,
       coupleId: isCouple ? couple?.coupleId : undefined,
     });
   }
@@ -1246,8 +1284,10 @@ export default function HomeScreen({ navigation }) {
   // follows the filter.
   const soloVisible = soloInStyle || soloSessionActive;
   const coupleVisible = paired && (coupleInStyle || coupleInProgress);
-  const showTabs = soloVisible && coupleVisible;
-  const viewMode = showTabs ? mode : coupleVisible ? 'couple' : 'solo';
+  // Both sides on screen: the couple's focus points sit among the dancer's own
+  // (DP-Couple-Home), each labelled with the partner — no Solo/Couple tabs.
+  const mixedSides = soloVisible && coupleVisible;
+  const viewMode = mixedSides ? 'mixed' : coupleVisible ? 'couple' : 'solo';
 
   // Solo ↔ Couple slide. The tabs answer the tap at once; everything below
   // them slides out towards the side being left, the other side's content is
@@ -1284,11 +1324,6 @@ export default function HomeScreen({ navigation }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewMode]);
   const modeSlideStyle = { opacity: modeSlideO, transform: [{ translateX: modeSlideX }] };
-  function tapMode(next) {
-    if (next === viewMode) return;
-    modeTapRef.current = true;
-    setMode(next);
-  }
 
   // A running session (yours or your partner's) opens its own tab.
   const forcedMode = soloSessionActive ? 'solo' : coupleInProgress ? 'couple' : null;
@@ -1305,7 +1340,7 @@ export default function HomeScreen({ navigation }) {
 
   useEffect(() => {
     const cid = couple?.coupleId;
-    if (!cid) return;
+    if (!cid || preview) return;
     // Only a real change re-renders: the 4s poll used to hand back a new object
     // each time, so the Train tab re-rendered every 4s, even behind a session.
     const lockKey = (l) => (l ? `${l.lockedByUserId}|${l.coupleFocusPointId}|${l.startedAt}|${l.durationMinutes}|${l.focusPointName || ''}` : '');
@@ -1347,22 +1382,30 @@ export default function HomeScreen({ navigation }) {
 
   // ─── The side on screen ──────────────────────────────────────────────────
   const isCouple = shownMode === 'couple';
-  const items = (isCouple
-    ? [coupleSlots.slot1, coupleSlots.slot2, coupleSlots.slot3]
-    : [slot1, slot2, slot3]).filter(Boolean);
-  // A session started on a focus that isn't among the three cards (e.g. from All
+  const isMixed = shownMode === 'mixed';
+  const coupleItems = (isCouple || isMixed) ? [coupleSlots.slot1, coupleSlots.slot2, coupleSlots.slot3].filter(Boolean) : [];
+  const soloItems = isCouple ? [] : [slot1, slot2, slot3].filter(Boolean);
+  const items = [...coupleItems, ...soloItems];
+  // Which cards are the pair's (ids are uuids from two tables, never shared).
+  const coupleIds = new Set(coupleItems.map((f) => f.id));
+  // A session started on a focus that isn't among the cards (e.g. from All
   // focus points) still gets its card, first, so it can be resumed from here.
-  const liveId = isCouple
+  const liveCouple = (isCouple || isMixed) && (coupleSessionActive || (!!partnerLock && !soloSessionActive));
+  const liveId = liveCouple
     ? (coupleSessionActive ? activeSession?.focusPointId : partnerLock?.coupleFocusPointId)
-    : (soloSessionActive ? activeSession?.focusPointId : null);
+    : (!isCouple && soloSessionActive ? activeSession?.focusPointId : null);
   if (liveId && !items.some((f) => f.id === liveId)) {
     items.unshift({
       id: liveId,
-      name: (partnerLock && !coupleSessionActive && isCouple) ? partnerLock.focusName : (activeFocusName || 'Focus point'),
+      name: (partnerLock && !coupleSessionActive && liveCouple) ? partnerLock.focusName : (activeFocusName || 'Focus point'),
       subtitle: null,
     });
   }
-  const sideReadiness = isCouple ? coupleReadiness : readiness;
+  if (liveId && liveCouple) coupleIds.add(liveId);
+  const isCoupleFocus = (f) => !!f && coupleIds.has(f.id);
+  // Mixed: one readiness over both plans, counted the way the server counts
+  // each (drills done, capped at the target, over the sum of the targets).
+  const sideReadiness = isCouple ? coupleReadiness : isMixed ? mergeReadiness(coupleReadiness, readiness) : readiness;
   const focuses = sideReadiness?.focuses ?? [];
   const progressOf = (fp) => {
     const r = focuses.find((f) => f.focusPointId === fp.id);
@@ -1416,12 +1459,13 @@ export default function HomeScreen({ navigation }) {
   const seeAllCount = Math.max(focuses.length, items.length);
 
   const partnerFirst = firstName(couple?.partner?.name) || 'Partner';
-  const who = isCouple
-    ? [(firstName(user?.name).charAt(0) || '·').toUpperCase(), partnerFirst.charAt(0).toUpperCase()]
+  const who = couple
+    ? { initials: [initialsOf(user?.name), initialsOf(couple?.partner?.name)], partner: partnerFirst }
     : null;
 
   function actionFor(fp, idx, full) {
-    if (isCouple && partnerLock && fp.id === partnerLock.coupleFocusPointId && !coupleSessionActive) {
+    const cpl = isCoupleFocus(fp);
+    if (cpl && partnerLock && fp.id === partnerLock.coupleFocusPointId && !coupleSessionActive) {
       return {
         kind: 'partner',
         label: `${partnerFirst} is training`,
@@ -1437,7 +1481,7 @@ export default function HomeScreen({ navigation }) {
         }),
       };
     }
-    const mine = isCouple ? coupleSessionActive : soloSessionActive;
+    const mine = cpl ? coupleSessionActive : soloSessionActive;
     if (mine && fp.id === activeSession?.focusPointId) {
       return {
         kind: 'progress',
@@ -1449,7 +1493,7 @@ export default function HomeScreen({ navigation }) {
           sessionId: activeSession?.sessionId,
           rank: activeSession?.rank,
           sessionCount: activeSession?.sessionCount,
-          ...(isCouple ? { couple: true, coupleId: activeSession?.coupleId } : {}),
+          ...(cpl ? { couple: true, coupleId: activeSession?.coupleId } : {}),
         }),
       };
     }
@@ -1457,7 +1501,8 @@ export default function HomeScreen({ navigation }) {
     if (starting) return { kind: 'starting' };
     return {
       kind: full ? 'again' : 'start',
-      onPress: () => (isCouple ? handleStartCoupleSession(fp) : handleStartSession(fp, idx, sessionCount)),
+      // The rank counts the dancer's own cards only (slot1/2/3).
+      onPress: () => (cpl ? handleStartCoupleSession(fp) : handleStartSession(fp, Math.max(0, soloItems.indexOf(fp)), sessionCount)),
     };
   }
 
@@ -1483,7 +1528,9 @@ export default function HomeScreen({ navigation }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveIdx, carouselKey]);
 
-  const lesson = isCouple ? lessons.couple : lessons.solo;
+  const lesson = isCouple ? lessons.couple
+    : isMixed ? newerLesson(lessons.solo, lessons.couple)
+    : lessons.solo;
 
   const styleName = category === 'ballroom' ? 'Ballroom'
     : category === 'latin' ? 'Latin'
@@ -1515,6 +1562,7 @@ export default function HomeScreen({ navigation }) {
 
 
   return (
+    <CoupleTone on={paired}>
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
     <DomeBackground />
     <SafeAreaView style={s.safe} edges={['left', 'right']}>
@@ -1577,16 +1625,6 @@ export default function HomeScreen({ navigation }) {
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={Dome.gold} colors={[Dome.gold]} />
         ) : undefined}
       >
-        {showTabs ? (
-          <Segmented
-            options={[{ key: 'solo', label: 'Solo' }, { key: 'couple', label: 'Couple' }]}
-            value={viewMode}
-            onChange={(k) => { if (!anyInProgress) tapMode(k); }}
-            height={40}
-            style={s.tabs}
-          />
-        ) : null}
-
         {/* Swap the dome + cards for a skeleton while they load — either a
             not-yet-prefetched style toggle, or the very first load before the
             slots resolve. After the first load resolves, an empty side is the
@@ -1650,7 +1688,7 @@ export default function HomeScreen({ navigation }) {
                   top={24}
                   title="Focus points"
                   link={`See all ${seeAllCount}`}
-                  onLink={() => navigation.navigate('AllFocusPoints', { category, tab: shownMode, canSwitch: showFilter })}
+                  onLink={() => navigation.navigate('AllFocusPoints', { category, tab: isCouple ? 'couple' : 'solo', canSwitch: showFilter })}
                 />
 
                 <ScrollView
@@ -1680,7 +1718,7 @@ export default function HomeScreen({ navigation }) {
                         key={f.id}
                         width={cardWidth}
                         height={carouselH > 0 ? carouselH - CAROUSEL_PAD : null}
-                        couple={isCouple}
+                        couple={isCoupleFocus(f)}
                         who={who}
                         focus={f}
                         done={done}
@@ -1701,13 +1739,13 @@ export default function HomeScreen({ navigation }) {
       </Animated.View>
     </SafeAreaView>
     </View>
+    </CoupleTone>
   );
 }
 
 // ─── Main styles ──────────────────────────────────────────────────────────────
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: 'transparent' },
-  tabs: { marginTop: 14, marginHorizontal: Dome.side },
   pullSpinner: { position: 'absolute', top: (PULL_REST - 27) / 2, left: 0, right: 0, alignItems: 'center' },
   scrollContent: { flexGrow: 1 },
   hero: { alignItems: 'center', paddingTop: 6 },
@@ -1756,8 +1794,7 @@ const fc = StyleSheet.create({
   card: { minHeight: CAROUSEL_MIN - CAROUSEL_PAD },
   inner: { flex: 1, paddingTop: 22, paddingRight: 18, paddingBottom: 18, paddingLeft: 22 },
   corner: { position: 'absolute', right: 0, bottom: 0, width: 130 },
-  who: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
-  whoTxt: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, marginLeft: 8 },
+  who: { marginTop: -4, marginBottom: 10 },
   title: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: Dome.fg1 },
   desc: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, marginTop: 8, paddingRight: 6 },
   foot: { marginTop: 'auto', paddingTop: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },

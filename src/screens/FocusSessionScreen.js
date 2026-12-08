@@ -36,17 +36,22 @@ import Svg, {
 import { useFocusEffect } from '@react-navigation/native';
 import { Fonts } from '../theme';
 import { Dome, DomeType, DomeText } from '../theme/dome';
-import { DomeBackground, Glass, DomeCard, BackPill, GoldButton, GhostButton, useDomeTop, TopSheen } from '../components/dome';
+import { DomeBackground, Glass, DomeCard, BackPill, GoldButton, GhostButton, useDomeTop, TopSheen, CoupleTone } from '../components/dome';
 import { PlayIcon } from '../components/dome/icons';
 
 // Sessions shorter than this don't count as a real practice — the prompt
 // asks the user to keep training or cancel outright.
 const MIN_SESSION_SECONDS = 180; // 3 minutes
-import { getFocusPointById, getClassInputsForFocus, getLessonReadiness, getMyCoach } from '../storage/storage';
+import { getFocusPointById, getClassInputsForFocus, getLessonReadiness, getMyCoach, getUser } from '../storage/storage';
 import { completeTrainingSession, getSessionLabel, startTrainingSession } from '../utils/algorithm';
 import SessionDoneFlow from '../components/SessionDoneFlow';
 import { categoryFromDances } from '../utils/danceCategory';
-import { acquireCoupleLock, heartbeatCoupleLock, releaseCoupleLock, completeCoupleTrainingSession, getCoupleFocusPointById, getCoupleLock, getCoupleReadiness } from '../storage/coupleStorage';
+import { acquireCoupleLock, heartbeatCoupleLock, releaseCoupleLock, completeCoupleTrainingSession, getCoupleFocusPointById, getCoupleLock, getCoupleReadiness, getMyCouple } from '../storage/coupleStorage';
+import { supabase } from '../services/supabase/client';
+import { redirectFocus, getPartnerState } from '../services/couple/guestPartner';
+import PairAvatars from '../components/couple/session/PairAvatars';
+import NotForMeSheet from '../components/couple/session/NotForMeSheet';
+import { GUEST_LIVE } from '../services/couple/guestPartner';
 import {
   setActiveSession,
   getActiveSession,
@@ -656,11 +661,15 @@ export default function FocusSessionScreen({ route, navigation }) {
   const { focusPointId, sessionId, rank = 0, sessionCount = 0, couple = false, coupleId = null,
     partnerView = false, partnerStartedAt = null, partnerDuration = null,
     focusPointData = null } = route.params || {};
+  // DEV ONLY (src/dev/DevCoupleSession): render a state with sample names and
+  // no network — { state: 'start'|'active'|'sheet', me, partner, coach,
+  // fromCouple, duration, timeLeft }. Ignored in release builds.
+  const preview = __DEV__ ? (route.params?.preview || null) : null;
   const [focusPoint, setFocusPoint] = useState(null);
   const [classInputs, setClassInputs] = useState([]);
   const [notesLoading, setNotesLoading] = useState(true);
   const [selectedInput, setSelectedInput] = useState(null);
-  const [duration, setDuration] = useState(15);
+  const [duration, setDuration] = useState(preview?.duration || 15);
   const [sessionActive, setSessionActive] = useState(false);
   const [sessionPaused, setSessionPaused] = useState(false);
   const [sessionDone, setSessionDone] = useState(false);
@@ -701,7 +710,40 @@ export default function FocusSessionScreen({ route, navigation }) {
     Animated.timing(pauseFade, { toValue: 1, duration: 250, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
   }
 
-  const [timeLeft, setTimeLeft] = useState(15 * 60);
+  const [timeLeft, setTimeLeft] = useState(preview?.timeLeft ?? (preview?.duration || 15) * 60);
+
+  // DEV ONLY: the running layout (DP-Couple-Active) without a real session.
+  useEffect(() => {
+    if (preview?.state === 'active') setSessionActive(true);
+  }, []);
+
+  // The pair, for a couple session ("Couple focus · with Theo", AL TL) and for
+  // the "?" sheet ("It's for Theo"). First names / full names, read only.
+  const [pair, setPair] = useState(preview ? { me: preview.me || '', partner: preview.partner || '' } : null);
+  // The dancer's own focus point came from a couple lesson → the "?" (Not for me).
+  const [fromCoupleLesson, setFromCoupleLesson] = useState(!!preview?.fromCouple);
+  const [notForMeOpen, setNotForMeOpen] = useState(preview?.state === 'sheet');
+  useEffect(() => {
+    if (preview || !(couple || fromCoupleLesson)) return undefined;
+    let alive = true;
+    (async () => {
+      try {
+        const [me, ps] = await Promise.all([
+          getUser().catch(() => null),
+          getPartnerState().catch(() => ({ kind: 'none' })),
+        ]);
+        let partner = ps?.kind === 'guest' ? ps.firstName : ps?.kind === 'linked' ? ps.name : '';
+        if (!partner) {
+          const c = await getMyCouple().catch(() => null);
+          partner = c?.partner?.name && c.partner.name !== 'Partner' ? c.partner.name : '';
+        }
+        if (alive) setPair({ me: me?.name || '', partner: partner || '' });
+      } catch { /* labels fall back to plain copy */ }
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [couple, fromCoupleLesson]);
+  const partnerFirst = (pair?.partner || '').trim().split(/\s+/)[0] || '';
   // Partner-view: show the EXACT same in-progress screen as the partner who
   // started it — flip sessionActive on with their timing and mirror the chrono.
   // No acquire / heartbeat / completion (no _startInterval); just a read-only
@@ -797,7 +839,16 @@ export default function FocusSessionScreen({ route, navigation }) {
         // Coach-notes feed is solo-scoped (queries the student's class_inputs),
         // so skip it for couple to avoid showing mismatched notes.
         if (!couple) {
-          const inputs = await getClassInputsForFocus(fp.name);
+          // The "?" shows only on a point that came from a couple lesson: one
+          // read of its source class (the point itself is the dancer's own —
+          // getFocusPointById filters on user_id).
+          const clsId = fp.source_class_input_id || fp.class_input_id;
+          if (clsId && !partnerView && !preview) {
+            supabase.from('class_inputs').select('lesson_type').eq('id', clsId).maybeSingle()
+              .then(({ data }) => { if (data?.lesson_type === 'couple') setFromCoupleLesson(true); })
+              .catch(() => {});
+          }
+          const inputs = preview ? [] : await getClassInputsForFocus(fp.name).catch(() => []);
           setClassInputs(inputs);
         }
       }
@@ -1034,8 +1085,27 @@ export default function FocusSessionScreen({ route, navigation }) {
   }
 
   useEffect(() => {
+    if (preview) { setCoachFirst(preview.coach || ''); return; }
     getMyCoach().then((c) => setCoachFirst((c?.name || '').trim().split(/\s+/)[0] || '')).catch(() => {});
   }, []);
+
+  // "?" → Confirm: hand the point to the partner, the couple, or the coach.
+  // It is no longer the dancer's, so the screen closes.
+  async function handleRedirect(choice) {
+    try {
+      await redirectFocus(focusPointId, choice);
+    } catch (err) {
+      Alert.alert(
+        'Could not save',
+        err?.code === 'GUEST_NOT_LIVE'
+          ? "This isn't switched on yet. Your focus point stays as it is."
+          : 'Please check your connection and try again.',
+      );
+      return;
+    }
+    setNotForMeOpen(false);
+    navigation.goBack();
+  }
 
   // When the end flow opens: how long it was, and what it did to readiness.
   // The session isn't saved yet, so the readiness read now is the "before";
@@ -1161,7 +1231,16 @@ export default function FocusSessionScreen({ route, navigation }) {
 
   const domeTop = useDomeTop();
   const progress = sessionActive ? 1 - timeLeft / (duration * 60) : sessionDone ? 1 : 0;
-  const slotLabel = rank === 0 ? 'Main focus' : 'Secondary focus';
+  const slotLabel = couple ? 'Couple focus' : rank === 0 ? 'Main focus' : 'Secondary focus';
+  // DP-Couple-Active: while a couple session runs, the card names the partner
+  // and shows the pair's initials.
+  const withPartner = couple && sessionActive && !!partnerFirst;
+  const cardLabel = withPartner
+    ? `Couple focus · with ${partnerFirst}`
+    : `${slotLabel} · ${getSessionLabel(sessionCount).toLowerCase()}`;
+  // DP-NotForMe-Start: the "?" on the start of the dancer's own point from a couple lesson.
+  // Hidden in the live app until the guest-partner backend is on (GUEST_LIVE); the dev preview shows it.
+  const showNotForMe = (GUEST_LIVE || !!preview) && !couple && !partnerView && fromCoupleLesson && !sessionActive && !sessionDone;
 
   const dataReady = !!focusPoint;
   const { width: winW } = useWindowDimensions();
@@ -1177,6 +1256,7 @@ export default function FocusSessionScreen({ route, navigation }) {
     : !!focusPoint?.context;
 
   return (
+    <CoupleTone on={!!couple}>
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
     <DomeBackground />
     <View style={[styles.safe, { paddingTop: domeTop }]}>
@@ -1224,7 +1304,7 @@ export default function FocusSessionScreen({ route, navigation }) {
 
           {/* Focus Card — expands downward to include AI chat, same as "read more" */}
           <DomeCard
-            tone={couple ? 'warm' : 'cool'}
+            tone="cool"
             style={[styles.focusCard, sessionActive && { marginTop: compactTimer ? 18 : 10 }]}
             contentStyle={[styles.focusCardInner, sessionActive && !contextExpanded && { paddingTop: 17, paddingBottom: 13 }]}
           >
@@ -1235,7 +1315,14 @@ export default function FocusSessionScreen({ route, navigation }) {
             {dataReady && (
             <Animated.View style={{ opacity: contentFade }}>
 
-            <Text style={styles.sessionLabel}>{slotLabel} · {getSessionLabel(sessionCount).toLowerCase()}</Text>
+            {withPartner ? (
+              <View style={styles.labelRow}>
+                <Text style={[styles.sessionLabel, { flex: 1 }]} numberOfLines={1}>{cardLabel}</Text>
+                <PairAvatars me={pair?.me} partner={pair?.partner} size={24} />
+              </View>
+            ) : (
+              <Text style={[styles.sessionLabel, showNotForMe && { paddingRight: 30 }]}>{cardLabel}</Text>
+            )}
             <Text style={[styles.focusName, sessionActive && styles.focusNameActive]}>{focusPoint?.name || '—'}</Text>
 
             {/* Subtitle / context / coach note */}
@@ -1279,6 +1366,20 @@ export default function FocusSessionScreen({ route, navigation }) {
 
             </Animated.View>
             )}
+            {showNotForMe ? (
+              <TouchableOpacity
+                onPress={() => setNotForMeOpen(true)}
+                activeOpacity={0.7}
+                style={styles.notForMeBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Not for me?"
+                accessibilityHint="Say who this focus point is really for"
+              >
+                <View style={styles.notForMeRing}>
+                  <Text style={styles.notForMeText} allowFontScaling={false}>?</Text>
+                </View>
+              </TouchableOpacity>
+            ) : null}
           </DomeCard>
 
           {/* Middle area: drill + duration — overflow:hidden clips as the card expands, same as "read more" */}
@@ -1298,8 +1399,10 @@ export default function FocusSessionScreen({ route, navigation }) {
               const chips = drillLines
                 .slice(1)
                 .filter((l) => l.length <= 40); // long extra lines aren't chip material
+              // DP-Couple-Start: a couple drill is danced together.
+              if (couple && !chips.some((c) => /partner/i.test(c))) chips.push('With partner');
               return (
-                <View style={[styles.drillCard, { flexShrink: 1, overflow: 'hidden' }]}>
+                <View style={[styles.drillCard, couple && !sessionActive && { marginTop: 16 }, { flexShrink: 1, overflow: 'hidden' }]}>
                   <LinearGradient
                     colors={['rgba(255,255,255,0.75)', 'rgba(255,255,255,0.06)']}
                     style={styles.drillRail}
@@ -1330,7 +1433,7 @@ export default function FocusSessionScreen({ route, navigation }) {
             ) : !sessionActive ? (
               // Always sits at the bottom, right above Start session, however
               // long the focus point and drill above it are.
-              <View style={{ marginTop: 'auto', paddingTop: 16, paddingBottom: 6, flexShrink: 0 }}>
+              <View style={{ marginTop: 'auto', paddingTop: 16, paddingBottom: 13, flexShrink: 0 }}>
                 <DurationPicker value={duration} onChange={(d) => { setDuration(d); setTimeLeft(d * 60); }} />
               </View>
             ) : null}
@@ -1417,6 +1520,16 @@ export default function FocusSessionScreen({ route, navigation }) {
         coachFirst={coachFirst}
         onSave={handleSave}
         onAgain={couple ? null : handleAgain}
+        pair={couple && partnerFirst ? { me: pair?.me || '', partner: pair?.partner || '', partnerFirst } : null}
+        couple={!!couple}
+      />
+
+      <NotForMeSheet
+        visible={notForMeOpen}
+        partnerFirst={partnerFirst}
+        coachFirst={coachFirst}
+        onConfirm={handleRedirect}
+        onClose={() => setNotForMeOpen(false)}
       />
 
       {/* Overrun safety modal: shown when chrono runs OVERRUN_FIRST_PROMPT_SEC
@@ -1465,6 +1578,7 @@ export default function FocusSessionScreen({ route, navigation }) {
       </DomeDialog>
     </View>
     </View>
+    </CoupleTone>
   );
 }
 
@@ -1493,6 +1607,37 @@ const styles = StyleSheet.create({
   },
   sessionLabel: {
     ...DomeText.meta,
+  },
+  labelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  // DP-NotForMe-Start: a 28pt ring in a 44pt target, 8pt in from the card's corner.
+  notForMeBtn: {
+    position: 'absolute',
+    top: 9,
+    right: 9,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  notForMeRing: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  notForMeText: {
+    fontFamily: Fonts.medium,
+    fontSize: 15,
+    lineHeight: 19,
+    color: Dome.fg1,
   },
   focusName: {
     ...DomeText.h1,

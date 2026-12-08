@@ -42,6 +42,9 @@ import { SkeletonBox } from '../components/Skeleton';
 import { StyleMenu, MENU_W } from '../components/StyleTitle';
 import { dayLabel } from '../utils/dates';
 import { categoryFromDances } from '../utils/danceCategory';
+import { getPartnerState, keptCouplePointsCount } from '../services/couple/guestPartner';
+import CoupleTeaserCard from '../components/couple/CoupleTeaserCard';
+import InviteGuestSheet from '../components/couple/InviteGuestSheet';
 
 const SIDE = Dome.side;
 const BONE = 'rgba(255,255,255,0.08)';
@@ -290,6 +293,23 @@ export default function AllFocusPointsScreen({ navigation, route }) {
   const scrollRef = useRef(null);
   const wantPast = useRef(route?.params?.view === 'past');
   const [pastAt, setPastAt] = useState(null);
+  // A guest partner (no account yet): the couple's focus points stay hidden —
+  // the Couple side shows only how many wait, and the way to invite them.
+  const [guest, setGuest] = useState(null); // { firstName, role, inviteCode, kept } | null
+  const [inviteOpen, setInviteOpen] = useState(false);
+
+  useFocusEffect(useCallback(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const p = await getPartnerState();
+        if (p?.kind !== 'guest') { if (alive) setGuest(null); return; }
+        const kept = await keptCouplePointsCount(p.coupleId);
+        if (alive) setGuest({ firstName: p.firstName, role: p.role, inviteCode: p.inviteCode, kept });
+      } catch { if (alive) setGuest(null); }
+    })();
+    return () => { alive = false; };
+  }, []));
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -363,9 +383,10 @@ export default function AllFocusPointsScreen({ navigation, route }) {
   // Train knows whether the dancer's styles and their couple's add up to both.
   const showDanceFilter = danceStyle === 'Latin & Ballroom' || !!route?.params?.canSwitch;
   const tabs = [{ key: 'solo', label: 'Solo' }];
-  if (couple) tabs.push({ key: 'couple', label: 'Couple' });
+  const guestTeaser = !couple && guest?.kept > 0 ? guest : null;
+  if (couple || guestTeaser) tabs.push({ key: 'couple', label: 'Couple' });
   tabs.push({ key: 'group', label: 'Group' });
-  const activeTab = (tab === 'couple' && !couple) ? 'solo' : tab;
+  const activeTab = (tab === 'couple' && !couple && !guestTeaser) ? 'solo' : tab;
   const list = activeTab === 'solo' ? solo : activeTab === 'couple' ? couplePts : group;
   // Couple focus points have no retired list here: that side shows its active set.
   const pastList = activeTab === 'solo' ? past : activeTab === 'group' ? pastGroup : [];
@@ -511,7 +532,15 @@ export default function AllFocusPointsScreen({ navigation, route }) {
           </View>
 
           <Head title="Active" count={list.length} />
-          {list.length ? (
+          {activeTab === 'couple' && guestTeaser ? (
+            <CoupleTeaserCard
+              count={guestTeaser.kept}
+              firstName={guestTeaser.firstName}
+              onInvite={() => setInviteOpen(true)}
+              style={list.length ? s.teaser : null}
+            />
+          ) : null}
+          {activeTab === 'couple' && guestTeaser && !list.length ? null : list.length ? (
             <View style={s.cards}>
               {list.map((item) => <FocusCard key={item.id} {...rowProps(item)} />)}
             </View>
@@ -538,6 +567,14 @@ export default function AllFocusPointsScreen({ navigation, route }) {
         colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.9)', Dome.bg]}
         locations={[0, 0.7, 1]}
         style={s.bottomFade}
+      />
+
+      <InviteGuestSheet
+        visible={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        firstName={guest?.firstName}
+        role={guest?.role}
+        inviteCode={guest?.inviteCode}
       />
 
       <StyleMenu
@@ -628,6 +665,7 @@ const s = StyleSheet.create({
   headT: { fontFamily: Fonts.medium, fontSize: 17, color: Dome.fg1 },
   headN: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
   cards: { gap: 10 },
+  teaser: { marginBottom: 10 },
   none: { ...DomeText.bodySecondary, marginHorizontal: Dome.textSide },
 
   pastCard: { marginHorizontal: SIDE },
@@ -639,3 +677,6 @@ const s = StyleSheet.create({
   skelMk: { marginBottom: 14, marginLeft: 6, backgroundColor: BONE },
   skelCard: { marginBottom: 10, backgroundColor: BONE },
 });
+
+// The dev previews (src/dev/DevCoupleLinks) compose the screen from its parts.
+export { Tabs as AllFocusTabs, Head as AllFocusHead, FocusCard as AllFocusCard, s as allFocusStyles };

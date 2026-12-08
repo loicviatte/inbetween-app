@@ -54,6 +54,10 @@ import {
 import { supabase } from '../services/supabase/client';
 import QuestionDetailSheet from '../components/QuestionDetailSheet';
 import BottomSheet from '../components/BottomSheet';
+import PartnerSection, { NoPartnerRow, GuestPartnerRow, LinkedPartnerRow } from '../components/couple/PartnerSection';
+import { DancePartnerSheet, AddGuestSheet } from '../components/couple/GuestPartnerSheets';
+import InviteGuestSheet from '../components/couple/InviteGuestSheet';
+import { GUEST_LIVE, getPartnerState, addGuestPartner } from '../services/couple/guestPartner';
 import { useProfile } from '../context/ProfileContext';
 import {
   getMyCouple,
@@ -967,6 +971,34 @@ export default function StatsScreen({ navigation, route }) {
   const [partnerLinking, setPartnerLinking] = useState(false);
   const [partnerError, setPartnerError] = useState('');
   const [myPartnerCode, setMyPartnerCode] = useState('');
+  // A partner without the app, added as a guest (services/couple/guestPartner;
+  // stays { kind: 'none' } until GUEST_LIVE).
+  const [guestPartner, setGuestPartner] = useState(null); // { firstName, role, inviteCode, coupleId } | null
+  const [guestAddOpen, setGuestAddOpen] = useState(false);
+  const [guestBusy, setGuestBusy] = useState(false);
+  const [guestError, setGuestError] = useState('');
+  const [guestInviteOpen, setGuestInviteOpen] = useState(false);
+
+  async function loadGuestPartner() {
+    try {
+      const p = await getPartnerState();
+      setGuestPartner(p?.kind === 'guest' ? p : null);
+    } catch { /* keep what we show */ }
+  }
+  useEffect(() => { if (activeTab === 'links') loadGuestPartner(); }, [activeTab]);
+
+  async function handleAddGuest(firstName, role) {
+    setGuestBusy(true);
+    setGuestError('');
+    try {
+      await addGuestPartner(firstName, role);
+      await loadGuestPartner();
+      setGuestAddOpen(false);
+    } catch (e) {
+      setGuestError(e?.message || 'Could not add your partner.');
+    }
+    setGuestBusy(false);
+  }
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -1628,15 +1660,38 @@ export default function StatsScreen({ navigation, route }) {
                   )}
                 </Group>
 
-                <SecLabel text="Partner" />
-                <Group inset={74}>
-                  <PartnerListRow
-                    couple={couple}
-                    incoming={partnerIncoming}
-                    outgoing={partnerOutgoing}
-                    onPress={() => { setPartnerError(''); setPartnerModalVisible(true); }}
-                  />
-                </Group>
+                {(() => {
+                  const pending = !couple && (!!partnerIncoming || !!partnerOutgoing);
+                  const guest = !couple && !pending ? guestPartner : null;
+                  const openPartner = () => { setPartnerError(''); setPartnerModalVisible(true); };
+                  return (
+                    <PartnerSection count={couple || guest ? 1 : 0}>
+                      {couple ? (
+                        <LinkedPartnerRow
+                          name={couple.partner?.name}
+                          since={couple.createdAt}
+                          styles={[couple.doesLatin && 'Latin', couple.doesBallroom && 'Ballroom'].filter(Boolean).join(' & ')}
+                          onPress={openPartner}
+                        />
+                      ) : pending ? (
+                        <PartnerListRow
+                          couple={null}
+                          incoming={partnerIncoming}
+                          outgoing={partnerOutgoing}
+                          onPress={openPartner}
+                        />
+                      ) : guest ? (
+                        <GuestPartnerRow
+                          firstName={guest.firstName}
+                          role={guest.role}
+                          onInvite={() => setGuestInviteOpen(true)}
+                        />
+                      ) : (
+                        <NoPartnerRow onPress={openPartner} />
+                      )}
+                    </PartnerSection>
+                  );
+                })()}
 
                 {paired && (
                   <>
@@ -2035,9 +2090,43 @@ export default function StatsScreen({ navigation, route }) {
                   </TouchableOpacity>
           </BottomSheet>
 
-          {/* ── Partner pairing modal ── */}
+          {/* ── Partner: no partner yet → their code / your code / add a guest ── */}
+          <DancePartnerSheet
+            visible={partnerModalVisible && !couple && !partnerIncoming && !partnerOutgoing}
+            onClose={() => setPartnerModalVisible(false)}
+            code={partnerCode}
+            onCodeChange={(t) => setPartnerCode(t.toUpperCase())}
+            onRequest={handleRequestPartner}
+            linking={partnerLinking}
+            error={partnerError}
+            myCode={myPartnerCode}
+            showGuest={GUEST_LIVE}
+            onAddGuest={() => {
+              setPartnerModalVisible(false);
+              setGuestError('');
+              // After the first sheet's Modal is gone: iOS drops a Modal
+              // presented while another is still being dismissed.
+              setTimeout(() => setGuestAddOpen(true), 500);
+            }}
+          />
+          <AddGuestSheet
+            visible={guestAddOpen}
+            onClose={() => setGuestAddOpen(false)}
+            onAdd={handleAddGuest}
+            busy={guestBusy}
+            error={guestError}
+          />
+          <InviteGuestSheet
+            visible={guestInviteOpen}
+            onClose={() => setGuestInviteOpen(false)}
+            firstName={guestPartner?.firstName}
+            role={guestPartner?.role}
+            inviteCode={guestPartner?.inviteCode}
+          />
+
+          {/* ── Partner pairing modal (a request in flight, or paired) ── */}
           <PartnerModal
-            visible={partnerModalVisible}
+            visible={partnerModalVisible && (!!couple || !!partnerIncoming || !!partnerOutgoing)}
             onClose={() => setPartnerModalVisible(false)}
             couple={couple}
             incoming={partnerIncoming}

@@ -15,7 +15,8 @@ import {
 import Svg, { Path, Defs, LinearGradient as SvgLinear, RadialGradient, Stop, Rect } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
-import { DomeBackground, DomeCard, Glass, GoldButton, useDomeTop, useKeyboardShown } from './dome';
+import { DomeBackground, DomeCard, Glass, GoldButton, useDomeTop, useKeyboardShown, CoupleTone } from './dome';
+import PairAvatars from './couple/session/PairAvatars';
 import { Dome, DomeType } from '../theme/dome';
 import { Fonts } from '../theme';
 
@@ -106,7 +107,8 @@ function rollDigits(from, to) {
 }
 
 // ─── Step 1: the moment ──────────────────────────────────────────────────────
-function DoneMoment({ visible, focusName, before, after, done, target, onContinue }) {
+// pair (couple session with the partner, DP-Couple-Done): { me, partner, partnerFirst }.
+function DoneMoment({ visible, focusName, before, after, done, target, onContinue, pair }) {
   const { width: W } = useWindowDimensions();
   const k = W / 390;
   const top = useDomeTop();
@@ -210,7 +212,7 @@ function DoneMoment({ visible, focusName, before, after, done, target, onContinu
       <View style={{ flex: 1 }}>
         <View style={{ height: 16 }} />
         <Animated.View style={[st.head, { opacity: v.head, transform: [{ translateY: v.head.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>
-          <Text style={st.headEyebrow}>Session done</Text>
+          <Text style={st.headEyebrow} numberOfLines={1}>{pair ? `Session done · with ${pair.partnerFirst}` : 'Session done'}</Text>
           <Text style={st.headTitle} numberOfLines={2}>{focusName}</Text>
         </Animated.View>
 
@@ -331,13 +333,20 @@ function DoneMoment({ visible, focusName, before, after, done, target, onContinu
         <View style={{ height: 44 }} />
         {target > 0 ? (
           <Animated.View style={{ opacity: v.card, transform: [{ scale: v.card.interpolate({ inputRange: [0, 0.7, 1], outputRange: [0.93, 1.015, 1] }) }] }}>
-            <DomeCard radius={26} style={st.card} contentStyle={st.cardIn}>
+            <DomeCard
+              radius={26}
+              style={st.card}
+              contentStyle={[st.cardIn, pair && st.cardInPair]}
+              accessibilityLabel={pair
+                ? `${Math.min(done, target)} of ${target} times practised together before your next lesson. It counts for both of you.`
+                : undefined}
+            >
               <View style={st.cardNum}>
                 <Text style={st.cardBig} allowFontScaling={false}>{Math.min(done, target)}</Text>
                 <Text style={st.cardOf}>of {target}</Text>
               </View>
               <View style={{ flex: 1, minWidth: 0, gap: 9 }}>
-                <Text style={st.cardT}>times practised before your next lesson</Text>
+                <Text style={st.cardT}>{pair ? 'times practised together before your next lesson' : 'times practised before your next lesson'}</Text>
                 <View style={{ flexDirection: 'row', gap: 6 }}>
                   {Array.from({ length: target }, (_, i) => {
                     const lit = i < Math.min(done, target);
@@ -351,6 +360,7 @@ function DoneMoment({ visible, focusName, before, after, done, target, onContinu
                   })}
                 </View>
               </View>
+              {pair ? <PairAvatars me={pair.me} partner={pair.partner} size={28} /> : null}
             </DomeCard>
           </Animated.View>
         ) : null}
@@ -482,7 +492,9 @@ function HowItWent({ focusName, minutes, done, target, readiness, coachFirst, sa
 
 // ─── The flow ────────────────────────────────────────────────────────────────
 // moment: { before, after, done, target } | null (no readiness → straight to step 2)
-export default function SessionDoneFlow({ visible, focusName, minutes, moment, coachFirst, onSave, onAgain }) {
+// pair: set for a couple session trained together (DP-Couple-Done) — the
+// partner's name in the head, "together" and the pair's initials on the card.
+export default function SessionDoneFlow({ visible, focusName, minutes, moment, coachFirst, onSave, onAgain, pair = null, couple = false }) {
   const [step, setStep] = useState(1);
   const [saving, setSaving] = useState(null);
   // moment === undefined while it loads: just the ground until it's known.
@@ -501,6 +513,7 @@ export default function SessionDoneFlow({ visible, focusName, minutes, moment, c
 
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={() => {}}>
+      <CoupleTone on={!!(couple || pair)}>
       <View style={{ flex: 1, backgroundColor: Dome.bg }}>
         <DomeBackground />
         {moment === undefined ? null : step === 1 && moment ? (
@@ -511,6 +524,7 @@ export default function SessionDoneFlow({ visible, focusName, minutes, moment, c
             after={moment.after}
             done={moment.done}
             target={moment.target}
+            pair={pair}
             onContinue={() => setStep(2)}
           />
         ) : (
@@ -527,6 +541,7 @@ export default function SessionDoneFlow({ visible, focusName, minutes, moment, c
           />
         )}
       </View>
+      </CoupleTone>
     </Modal>
   );
 }
@@ -547,6 +562,7 @@ const st = StyleSheet.create({
   pillT: { fontFamily: Fonts.regular, fontSize: 14, color: Dome.fg1 },
   card: { marginHorizontal: 16 },
   cardIn: { paddingVertical: 19, paddingHorizontal: 23, flexDirection: 'row', alignItems: 'center', gap: 16 },
+  cardInPair: { paddingLeft: 23, paddingRight: 19, gap: 14 },
   cardNum: { flexDirection: 'row', alignItems: 'baseline', gap: 7 },
   cardBig: { fontFamily: DomeType.numeric, fontSize: 34, lineHeight: 40, letterSpacing: -1.5, color: Dome.fg1 },
   cardOf: { fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg2 },

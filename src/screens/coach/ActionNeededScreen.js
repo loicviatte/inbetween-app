@@ -68,6 +68,8 @@ import RejectFocusSheet from '../../components/coach/RejectFocusSheet';
 import ReconcileFocusSheet from '../../components/coach/ReconcileFocusSheet';
 import { supabase } from '../../services/supabase/client';
 import { RollNumber, Collapsible, isReduceMotion } from '../../components/motion/ActionNeededMotion';
+import CoupleValidateView from '../../components/couple/coach/CoupleValidateView';
+import { AUDIENCE_LIVE, getPendingCoupleLessons, setFocusAudience } from '../../services/couple/coachAudience';
 
 function daysAgoLabel(date) {
   const n = Math.floor((Date.now() - new Date(date).getTime()) / 86400000);
@@ -107,6 +109,18 @@ export default function ActionNeededScreen({ navigation, route }) {
   const [reconcileGroups, setReconcileGroups] = useState([]);
   const [reconciling, setReconciling] = useState(null);
   const [coachName, setCoachName] = useState('your coach');
+
+  // Couple lessons whose points need a recipient (DC-Couple-Validate). Only
+  // once the server side is live (AUDIENCE_LIVE); until then this stays empty
+  // and the screen is exactly the old list.
+  const [coupleLessons, setCoupleLessons] = useState([]);
+  const [coupleBusy, setCoupleBusy] = useState(false);
+  const [editingCouplePoint, setEditingCouplePoint] = useState(null); // { point, apply }
+  const loadCoupleLessons = useCallback(() => {
+    if (!AUDIENCE_LIVE) return;
+    getPendingCoupleLessons().then(setCoupleLessons).catch(() => setCoupleLessons([]));
+  }, []);
+  useEffect(() => { loadCoupleLessons(); }, [loadCoupleLessons]);
 
   // Approve motion (DC-Motion-Approve): an approved card confirms, slides out,
   // and the list closes up; only then does it leave the data. key → 'out'
@@ -454,6 +468,62 @@ export default function ActionNeededScreen({ navigation, route }) {
   ];
   const nonZero = allStats.filter(([n]) => n > 0);
   const heroStats = nonZero.length >= 2 ? nonZero.slice(0, 2) : allStats.slice(0, 2);
+
+  // ── A couple lesson first: who is each one for? ──
+  const coupleLesson = AUDIENCE_LIVE && coupleLessons.length > 0
+    ? coupleLessons.find((l) => l.classInputId === route?.params?.classInputId) || coupleLessons[0]
+    : null;
+  const approveCoupleLesson = async (points) => {
+    if (!coupleLesson || coupleBusy) return;
+    setCoupleBusy(true);
+    try {
+      // One call per point: sets who it is for, moves it if needed, approves.
+      // A guest's and the couple's points leave the coach's hands here.
+      for (const p of points) {
+        await setFocusAudience({
+          table: p.table,
+          id: p.id,
+          audience: p.audience,
+          approve: true,
+          name: p.edited ? p.name : null,
+          subtitle: p.edited ? p.subtitle : null,
+        });
+      }
+      setDone((d) => ({ ...d, approved: d.approved + points.length }));
+      setCoupleLessons((ls) => ls.filter((l) => l.classInputId !== coupleLesson.classInputId));
+      loadData();
+      refresh();
+    } catch (e) {
+      Alert.alert('Could not approve', 'Check your connection and try again.');
+      loadCoupleLessons();
+    }
+    setCoupleBusy(false);
+  };
+  if (coupleLesson) {
+    return (
+      <>
+        <CoupleValidateView
+          key={coupleLesson.classInputId}
+          lesson={coupleLesson}
+          busy={coupleBusy}
+          onBack={() => navigation.goBack()}
+          onApprove={approveCoupleLesson}
+          onEdit={(point, apply) => setEditingCouplePoint({ point, apply })}
+        />
+        {!!editingCouplePoint && (
+          <FocusPointEditSheet
+            visible
+            fp={{ ...editingCouplePoint.point, id: editingCouplePoint.point.key }}
+            onSave={async (_id, u) => {
+              editingCouplePoint.apply({ name: u.name, subtitle: u.subtitle, edited: true });
+              setEditingCouplePoint(null);
+            }}
+            onClose={() => setEditingCouplePoint(null)}
+          />
+        )}
+      </>
+    );
+  }
 
   return (
     <View style={s.page}>
