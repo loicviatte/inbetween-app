@@ -267,7 +267,7 @@ export default function CoachHomeScreen({ navigation, route }) {
   // aren't: each says which style it's for, and none should hide in the other group.
   const {
     students: allStudents, styleStudents: students, styleFilter, styleCategory, canSwitchStyle, user,
-    requests, initialLoading: loading, refresh, updateRequests,
+    requests, initialLoading: loading, refresh, updateRequests, setStyleFilter,
   } = useCoachData();
   const tabBarSpace = useDomeTabBarSpace();
   const { linksOpen } = useCoachTabView(); // the header's link button
@@ -326,6 +326,15 @@ export default function CoachHomeScreen({ navigation, route }) {
     return allCouples.filter((c) => (user?.id
       ? (ballroom ? c.ballroomCoupleCoachId : c.latinCoupleCoachId) === user.id
       : (ballroom ? c.doesBallroom : c.doesLatin)));
+  }, [allCouples, canSwitchStyle, styleFilter, user?.id]);
+  // Couples this coach has in the OTHER style: the empty Couples tab points to them
+  // (a Latin couple doesn't show while the header is on Ballroom).
+  const otherStyleCouples = useMemo(() => {
+    if (!canSwitchStyle) return 0;
+    const ballroom = styleFilter === 'ballroom';
+    return allCouples.filter((c) => (user?.id
+      ? (ballroom ? c.latinCoupleCoachId : c.ballroomCoupleCoachId) === user.id
+      : (ballroom ? c.doesLatin : c.doesBallroom))).length;
   }, [allCouples, canSwitchStyle, styleFilter, user?.id]);
   const [couplesFor, setCouplesFor] = useState(undefined); // the style couple readiness was read for
   const [coupleReqs, setCoupleReqs] = useState([]);
@@ -811,10 +820,28 @@ export default function CoachHomeScreen({ navigation, route }) {
               </>
             )
           ) : couples.length === 0 ? (
-            <Text style={st.empty}>
-              {allCouples.length > 0 ? `No ${styleFilter === 'ballroom' ? 'Ballroom' : 'Latin'} couples yet.`
-                : 'No couples yet. When a couple picks you as their couple coach, they’ll appear here.'}
-            </Text>
+            <View>
+              <Text style={st.empty}>
+                {allCouples.length > 0 ? `No ${styleFilter === 'ballroom' ? 'Ballroom' : 'Latin'} couples yet.`
+                  : 'No couples yet. When a couple picks you as their couple coach, they’ll appear here.'}
+              </Text>
+              {otherStyleCouples > 0 && setStyleFilter ? (() => {
+                const other = styleFilter === 'ballroom' ? 'Latin' : 'Ballroom';
+                return (
+                  <TouchableOpacity
+                    onPress={() => setStyleFilter(other.toLowerCase())}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`See your ${other} couples`}
+                    style={st.otherStyle}
+                  >
+                    <Text style={st.otherStyleT}>
+                      {otherStyleCouples} {other} couple{otherStyleCouples > 1 ? 's' : ''} · <Text style={st.otherStyleGo}>See {otherStyleCouples > 1 ? 'them' : 'it'}</Text>
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })() : null}
+            </View>
           ) : (
             <>
               <SectionHead label={shownTab === 'last' ? 'Longest since a private lesson' : 'Couples'} count={couples.length} tools={firstHead === 'couples' ? tools : null} />
@@ -948,4 +975,7 @@ const st = StyleSheet.create({
   reqAccept: { backgroundColor: '#FFFFFF' },
 
   empty: { paddingTop: 30, paddingHorizontal: 22, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2 },
+  otherStyle: { alignSelf: 'center', marginTop: 10, paddingVertical: 4 },
+  otherStyleT: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, textAlign: 'center' },
+  otherStyleGo: { fontFamily: Fonts.semiBold, color: Dome.gold },
 });
