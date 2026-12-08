@@ -85,6 +85,8 @@ export default class RootErrorBoundary extends React.Component {
       return (
         <View style={styles.fill}>
           <Text style={styles.title}>One moment…</Text>
+          {/* What broke, small: a screenshot of this screen is enough to find it. */}
+          <Text style={styles.detail} numberOfLines={3}>{String(this.state.error?.message || this.state.error || '')}</Text>
           <Pressable style={styles.btn} onPress={this._manualRetry}>
             <Text style={styles.btnText}>Tap to continue</Text>
           </Pressable>
@@ -109,6 +111,14 @@ const styles = StyleSheet.create({
     fontSize: 17,
     marginBottom: 16,
     opacity: 0.9,
+  },
+  detail: {
+    color: 'rgba(255,255,255,0.45)',
+    fontSize: 12,
+    lineHeight: 16,
+    textAlign: 'center',
+    marginBottom: 20,
+    maxWidth: 320,
   },
   btn: {
     height: 48,

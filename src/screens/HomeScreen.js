@@ -1405,6 +1405,12 @@ export default function HomeScreen({ navigation }) {
     : couple?.doesBallroom ? 'Ballroom'
     : 'Train';
 
+  // (Above the loading early return: hooks must run on every render.)
+  // A stable handler for the memoized dome (it calls the latest openReadiness).
+  const openReadinessRef = useRef(openReadiness);
+  openReadinessRef.current = openReadiness;
+  const onDomePress = useCallback(() => openReadinessRef.current(), []);
+
   if (isLoading) {
     return <HomeSkeleton />;
   }
@@ -1416,10 +1422,6 @@ export default function HomeScreen({ navigation }) {
     ? [dancers, 'parent’s account'].filter(Boolean).join(' · ')
     : (dancers || null);
 
-  // A stable handler for the memoized dome (it calls the latest openReadiness).
-  const openReadinessRef = useRef(openReadiness);
-  openReadinessRef.current = openReadiness;
-  const onDomePress = useCallback(() => openReadinessRef.current(), []);
 
   return (
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
