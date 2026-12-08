@@ -471,6 +471,19 @@ Example value of "class_summary" (for a longer lesson; shorter lessons should st
 
 "This session focused on building genuine speed in Jive while keeping the rest of the technique honest. The coach framed speed as the urgent priority for the student and contrasted it with Rumba, where the same conditioning would be counter productive. Most of the hour was spent translating that priority into a single, repeatable conditioning drill.\\n\\nTopics covered:\\n• Speed in Jive comes from leg drive, not upper body tension. Crisp kicks must survive the increased tempo.\\n• Use the full diagonal of the studio so the body learns to recover speed across distance, not just short bursts.\\n• Slow walk back between sprints lets the heart rate drop and protects technique on the next rep.\\n• Specificity matters: this conditioning is not needed in Rumba and would actually hurt that dance's quality.\\n\\nDrills:\\n• Studio sprint intervals: full studio length sprint then slow walk back, 10 reps inside one minute, 2 minute pause, 5 sets.\\n\\nWatch out:\\n• Tendency to slow down on the second half of the bar once fatigue sets in.\\n\\nNext session focus:\\n• Bring evidence the sprint drill was practised before the next lesson so we can build on it."
 
+## STRUCTURED SUMMARY
+For each student, ALSO write "summary": the same lesson, structured for the app's lesson page. It must say the same things as class_summary (never contradict it), addressed to the student as "you", in the coach's spirit.
+
+- "intro": 1 or 2 sentences, what the lesson was about (the dances, the material worked through). Plain and concrete.
+- "story": 2 to 4 sentences, the thread the coach pulled through the lesson: the main ideas, how often they came back, what they serve.
+- "key_points": 2 to 5 themed cards grouping the teaching points. Each card:
+  - "kind": one of "bounce", "connection", "timing", "body", "footwork", "arms", "musicality", "posture", "general" (the closest theme; "connection" for partnering and position with the partner).
+  - "title": 1 to 3 words naming the theme ("The bounce", "Position and connection", "Timing", "Body and shape").
+  - "bullets": 1 to 4 short sentences, each one idea, 4 to 12 words ("It starts in the knees, not the hip.").
+  - "quote": the coach's most memorable image or phrase for this theme, as said (short, no quotation marks inside), or null.
+- "watch_out": 0 to 3 recurring mistakes the coach pointed at. Each: "mistake" (what goes wrong, a short phrase) and "fix" (what to do instead, one short sentence). Empty array if none.
+- "next_lesson": one sentence the coach asked to work on before or for the next lesson, or null if not said.
+
 ## OTHER FOCUS POINTS
 All corrections that did not qualify as focus_points go here.
 No limit on number.
@@ -499,6 +512,13 @@ Always return this exact structure:
       "student_id": string,
       "student_name": string,
       "class_summary": string,
+      "summary": {
+        "intro": string,
+        "story": string,
+        "key_points": [{ "kind": string, "title": string, "bullets": [string], "quote": string | null }],
+        "watch_out": [{ "mistake": string, "fix": string }],
+        "next_lesson": string | null
+      },
       "focus_points": [
         {
           "title": string,
@@ -1276,6 +1296,14 @@ async function processRecord(record: ClassInputRecord): Promise<void> {
     if (Object.keys(updates).length > 0) {
       await supabase.from('class_inputs').update(updates).eq('id', id)
     }
+    // The lesson page's structured summary (board DL-ClassDetail). Its own
+    // update, best-effort: if the column isn't there or the shape is off, the
+    // page falls back to class_summary and nothing else is affected.
+    const structured = cleanStructuredSummary(firstStudent?.summary)
+    if (structured) {
+      const { error: sErr } = await supabase.from('class_inputs').update({ summary_json: structured }).eq('id', id)
+      if (sErr) console.warn('[yoda-extract] summary_json not saved:', sErr.message)
+    }
 
     // Generate title — uses the just-extracted class_summary (concise +
     // already focused on the technical content) rather than the raw
@@ -1467,4 +1495,30 @@ Return ONLY a JSON array of numbers, e.g. [1, 3]. No explanation.`,
       .update({ status: 'error', error_message: errorMsg })
       .eq('id', id)
   }
+}
+
+// ─── Structured summary ──────────────────────────────────────────────────────
+// Keeps only the expected fields and sane sizes; null when unusable.
+const SUMMARY_KINDS = new Set(['bounce', 'connection', 'timing', 'body', 'footwork', 'arms', 'musicality', 'posture', 'general'])
+function cleanStructuredSummary(raw: any): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object') return null
+  const str = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null)
+  const intro = str(raw.intro, 600)
+  const story = str(raw.story, 1500)
+  const key_points = (Array.isArray(raw.key_points) ? raw.key_points : [])
+    .map((k: any) => ({
+      kind: SUMMARY_KINDS.has(k?.kind) ? k.kind : 'general',
+      title: str(k?.title, 60),
+      bullets: (Array.isArray(k?.bullets) ? k.bullets : []).map((b: unknown) => str(b, 200)).filter(Boolean).slice(0, 4),
+      quote: str(k?.quote, 200),
+    }))
+    .filter((k: any) => k.title && k.bullets.length > 0)
+    .slice(0, 5)
+  const watch_out = (Array.isArray(raw.watch_out) ? raw.watch_out : [])
+    .map((w: any) => ({ mistake: str(w?.mistake, 160), fix: str(w?.fix, 240) }))
+    .filter((w: any) => w.mistake)
+    .slice(0, 3)
+  const next_lesson = str(raw.next_lesson, 300)
+  if (!intro && key_points.length === 0) return null
+  return { version: 1, intro, story, key_points, watch_out, next_lesson }
 }
