@@ -55,6 +55,12 @@ export type AnthropicCallArgs = {
   max_tokens: number
   system?: string
   messages: Array<{ role: string; content: string }>
+  /** Effort, structured output format… sent as-is. */
+  output_config?: Record<string, unknown>
+  /** Server-side refusal fallbacks ("default" routes by refusal category). Needs the beta below. */
+  fallbacks?: 'default' | Array<{ model: string }>
+  /** Beta headers; not sent in the body. */
+  betas?: string[]
 }
 
 export type LogContext = {
@@ -66,6 +72,7 @@ export type LogContext = {
 }
 
 export type AnthropicResponse = {
+  model?: string
   content?: Array<{ type: string; text?: string }>
   usage?: AnthropicUsage
   stop_reason?: string
@@ -90,8 +97,9 @@ export async function callAnthropic(
         'Content-Type': 'application/json',
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
+        ...(args.betas?.length ? { 'anthropic-beta': args.betas.join(',') } : {}),
       },
-      body: JSON.stringify(args),
+      body: JSON.stringify({ ...args, betas: undefined }),
     })
     if (!res.ok) {
       status = 'error'

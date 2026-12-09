@@ -74,3 +74,6 @@ verify_jwt = true
 # Activity back on a coach's phone by push-to-start.
 [functions.live-activity-restart]
 verify_jwt = true
+
+[functions.studio-ask]
+verify_jwt = false
