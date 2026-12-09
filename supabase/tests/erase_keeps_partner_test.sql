@@ -190,6 +190,7 @@ create temp table t_v as select now() as t0,
   (select count(*) from couple_practice_logs where couple_id = '0dc68ee9-da1b-4dea-b455-2389aa36765f') as cpl,
   (select count(*) from class_inputs where couple_id = '0dc68ee9-da1b-4dea-b455-2389aa36765f') as lessons,
   (select count(*) from couples where user_a_id is null and user_b_id is null and guest_id is null) as orphans;
+grant all on t_out, t_v to authenticated; grant usage on sequence t_out_n_seq to authenticated;
 
 select pg_temp.ck('fixture: the demo couple is on, two accounts',
   exists (select 1 from couples where id = '0dc68ee9-da1b-4dea-b455-2389aa36765f' and unpaired_at is null and guest_id is null
