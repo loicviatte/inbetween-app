@@ -607,8 +607,40 @@ async function withdraw(admin: SupabaseClient, req: Request, b: Row, ip: string)
   // 6. Rows whose foreign keys would otherwise block deleting the account.
   note('couple requests', (await admin.from('couple_requests').delete()
     .or(`requester_id.eq.${childId},target_id.eq.${childId},proposed_leader_id.eq.${childId}`)).error)
-  note('couples', (await admin.from('couples').delete()
-    .or(`user_a_id.eq.${childId},user_b_id.eq.${childId},leader_user_id.eq.${childId}`)).error)
+  // The partnership OUTLIVES the child, as in erase_user (20261209e): the
+  // couple ends (unpaired_at), the child's place is blanked, and its lessons,
+  // shared points and practice stay with the partner and the coach. The
+  // partner is told, as after a split.
+  const { data: cpls, error: cplErr } = await admin.from('couples')
+    .select('id, user_a_id, user_b_id, leader_user_id, unpaired_at')
+    .or(`user_a_id.eq.${childId},user_b_id.eq.${childId},leader_user_id.eq.${childId}`)
+  note('couples', cplErr)
+  const memberOf = (cpls || []).filter((c: Row) => c.user_a_id === childId || c.user_b_id === childId)
+  const partnerNotes = memberOf
+    .filter((c: Row) => c.unpaired_at == null)
+    .map((c: Row) => ({ couple: c.id, partner: c.user_a_id === childId ? c.user_b_id : c.user_a_id }))
+    .filter((x) => !!x.partner)
+  if (partnerNotes.length) {
+    note('couple notice', (await admin.from('notifications').insert(partnerNotes.map((x) => ({
+      user_id: x.partner, type: 'couple_unpaired', title: 'Couple ended',
+      body: 'Your dance partnership has ended.', data: { couple_id: x.couple },
+    })))).error)
+  }
+  const memberIds = memberOf.map((c: Row) => c.id)
+  if (memberIds.length) {
+    note('couple links', (await admin.from('users').update({ couple_id: null }).in('couple_id', memberIds)).error)
+    note('couple locks', (await admin.from('couple_focus_locks').delete().in('couple_id', memberIds)).error)
+  }
+  const endedAt = new Date().toISOString()
+  for (const c of (cpls || []) as Row[]) {
+    const member = c.user_a_id === childId || c.user_b_id === childId
+    note('couple', (await admin.from('couples').update({
+      user_a_id: c.user_a_id === childId ? null : c.user_a_id,
+      user_b_id: c.user_b_id === childId ? null : c.user_b_id,
+      leader_user_id: c.leader_user_id === childId ? null : c.leader_user_id,
+      unpaired_at: member ? (c.unpaired_at ?? endedAt) : c.unpaired_at,
+    }).eq('id', c.id)).error)
+  }
 
   // 7. The account; every remaining table cascades from it.
   const { error: delErr } = await admin.auth.admin.deleteUser(childId)

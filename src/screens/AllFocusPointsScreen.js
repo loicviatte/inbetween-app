@@ -40,7 +40,7 @@ import {
 import { getActiveSession } from '../storage/activeSession';
 import { handleRunningSession } from '../utils/openFocusSession';
 import { backLabelFor } from '../utils/backLabel';
-import { isGuestCouple } from '../utils/guestCouple';
+import { isGuestCouple, canSeeCouplePoints } from '../utils/guestCouple';
 import { SkeletonBox } from '../components/Skeleton';
 import { StyleMenu, MENU_W } from '../components/StyleTitle';
 import { dayLabel } from '../utils/dates';
@@ -467,7 +467,7 @@ export default function AllFocusPointsScreen({ navigation, route }) {
   // but its shared points are hidden — the Couple side is the teaser + invite,
   // never an empty list. Without the guest's details, no Couple tab.
   const guestPartner = !!guest || isGuestCouple(couple);
-  const linkedCouple = couple && !guestPartner ? couple : null;
+  const linkedCouple = couple && !guestPartner && canSeeCouplePoints(couple) ? couple : null;
   const guestTeaser = guestPartner && guest?.kept > 0 ? guest : null;
   if (linkedCouple || guestTeaser) tabs.push({ key: 'couple', label: 'Couple' });
   tabs.push({ key: 'group', label: 'Group' });

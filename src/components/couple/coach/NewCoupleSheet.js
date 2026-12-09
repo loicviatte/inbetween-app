@@ -6,7 +6,9 @@
 //
 // students: [{ id, name }] — the coach's roster.
 // sent: two students were asked — the button reads "Sent — waiting for both"
-// (the couple exists once both accept in their app).
+// (the couple exists once both accept in their app); sent === 'existing': the
+// same request was already open (coach_create_couple { existing: true }) —
+// "Already sent — waiting for both".
 import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
@@ -164,7 +166,7 @@ export default function NewCoupleSheet({
       )}
       {!!error && <Text style={ns.err}>{error}</Text>}
       <GoldButton
-        label={sent ? 'Sent — waiting for both' : busy ? 'Creating…' : 'Create couple'}
+        label={sent === 'existing' ? 'Already sent — waiting for both' : sent ? 'Sent — waiting for both' : busy ? 'Creating…' : 'Create couple'}
         onPress={create}
         disabled={!ready || busy || sent}
         height={58}

@@ -27,6 +27,7 @@ import { Dome, DomeType, DomeText } from '../theme/dome';
 import MaskedView from '@react-native-masked-view/masked-view';
 import PullLogo, { usePullRefresh } from '../components/PullLogo';
 import { categoryFromStyle } from '../utils/danceCategory';
+import { isGuestCouple } from '../utils/guestCouple';
 import { saveUserPreferences, getAccountUser, clearSubjectCache, invalidateCache } from '../storage/storage';
 import { isGuardian, listChildren, setActiveChild } from '../storage/guardianStorage';
 import { createChildAccount } from '../services/childAccount';
@@ -985,7 +986,7 @@ export default function StatsScreen({ navigation, route }) {
       setGuestPartner(p?.kind === 'guest' ? p : null);
     } catch { /* keep what we show */ }
   }
-  const coupleLooksGuest = !!couple && (!!couple.isGuest || !!couple.guest || couple.partner?.id == null);
+  const coupleLooksGuest = isGuestCouple(couple);
   useEffect(() => { if (activeTab === 'links' || coupleLooksGuest) loadGuestPartner(); }, [activeTab, coupleLooksGuest]);
 
   async function handleAddGuest(firstName, role) {

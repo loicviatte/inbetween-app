@@ -25,7 +25,7 @@ export async function getMyCouple() {
 
   const { data: c } = await supabase
     .from('couples')
-    .select('id, user_a_id, user_b_id, leader_user_id, does_latin, does_ballroom, latin_couple_coach_id, ballroom_couple_coach_id, pending_change, pending_change_by, created_at')
+    .select('id, user_a_id, user_b_id, guest_id, leader_user_id, does_latin, does_ballroom, latin_couple_coach_id, ballroom_couple_coach_id, pending_change, pending_change_by, created_at')
     .eq('id', me.couple_id)
     .is('unpaired_at', null)
     .maybeSingle();
@@ -56,7 +56,9 @@ export async function getMyCouple() {
 
   return {
     coupleId: c.id,
-    partner: { id: partnerId, name: partner?.name || 'Partner', avatarUrl: partner?.avatar_url || null },
+    // Same key as get_student_profile.couple (20261209e): the partner is a guest.
+    isGuest: !!c.guest_id,
+    partner: { id: partnerId, name: partner?.name || 'Partner', avatarUrl: partner?.avatar_url || null, isGuest: !!c.guest_id },
     leaderUserId: c.leader_user_id,
     iAmLeader: c.leader_user_id === userId,
     doesLatin: c.does_latin,

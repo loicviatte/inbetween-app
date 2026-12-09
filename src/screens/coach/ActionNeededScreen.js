@@ -48,7 +48,7 @@ import RejectFocusSheet from '../../components/coach/RejectFocusSheet';
 import ReconcileFocusSheet from '../../components/coach/ReconcileFocusSheet';
 import { supabase } from '../../services/supabase/client';
 import { RollNumber, Collapsible, isReduceMotion } from '../../components/motion/ActionNeededMotion';
-import CoupleValidateView from '../../components/couple/coach/CoupleValidateView';
+import CoupleValidateView, { pointToCheck } from '../../components/couple/coach/CoupleValidateView';
 import { AUDIENCE_LIVE, getPendingCoupleLessons, setFocusAudience } from '../../services/couple/coachAudience';
 
 function daysAgoLabel(date) {
@@ -1199,7 +1199,7 @@ function ValidateCard({ fp, isExpanded, onToggle, studentName, onApprove, onEdit
 function CoupleLessonCard({ lesson, onPress }) {
   const first = (n) => (n || '').trim().split(/\s+/)[0] || n;
   const n = lesson.points?.length || 0;
-  const toCheck = (lesson.points || []).filter((p) => p.needsCheck).length;
+  const toCheck = (lesson.points || []).filter(pointToCheck).length;
   const when = lesson.date ? dayLabel(lesson.date) : null;
   const head = [`${first(lesson.a?.name)} & ${first(lesson.b?.name)}`, lesson.dance ? `${lesson.dance} couple` : 'Couple', when]
     .filter(Boolean).join(' · ');

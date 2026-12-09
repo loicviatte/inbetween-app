@@ -326,7 +326,7 @@ export default function CoachHomeScreen({ navigation, route }) {
   const [newCouple, setNewCouple] = useState(false);
   const [newCoupleBusy, setNewCoupleBusy] = useState(false);
   const [newCoupleErr, setNewCoupleErr] = useState('');
-  const [newCoupleSent, setNewCoupleSent] = useState(false); // two students: asked, waiting for both
+  const [newCoupleSent, setNewCoupleSent] = useState(false); // two students: true (asked) | 'existing' (already asked), waiting for both
   const newCoupleTimer = useRef(null);
   useEffect(() => () => clearTimeout(newCoupleTimer.current), []);
   // Students ↔ Couples: the summary and the roster slide the same way.
@@ -923,8 +923,8 @@ export default function CoachHomeScreen({ navigation, route }) {
               } else {
                 // Two students: nothing is paired until both say yes in their
                 // app. Say so, then close.
-                await coachCreateStudentCouple({ studentAId: c.studentId, studentBId: c.partnerId });
-                setNewCoupleSent(true);
+                const r = await coachCreateStudentCouple({ studentAId: c.studentId, studentBId: c.partnerId });
+                setNewCoupleSent(r?.existing ? 'existing' : true);
                 clearTimeout(newCoupleTimer.current);
                 newCoupleTimer.current = setTimeout(() => { setNewCouple(false); setNewCoupleSent(false); }, 1800);
               }

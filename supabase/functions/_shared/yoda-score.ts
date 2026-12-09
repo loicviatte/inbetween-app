@@ -182,8 +182,10 @@ export async function hasFocusLevels(supabase: any): Promise<boolean> {
   return ok
 }
 
-/** The dancer's base count for a style: the latest cycle's base_count in that
- *  style (or an untagged cycle), default 3. Never throws. */
+/** The dancer's base count for a style: the current cycle's base_count in that
+ *  style (or an untagged cycle) — the newest by LESSON date (lesson_at), not
+ *  by when it was scored: a lesson scored late never becomes "current".
+ *  Default 3. Never throws. */
 export async function currentBaseCount(
   supabase: any,
   userId: string,
@@ -196,6 +198,7 @@ export async function currentBaseCount(
       .from('focus_cycles')
       .select('base_count')
       .eq('user_id', userId)
+      .order('lesson_at', { ascending: false })
       .order('created_at', { ascending: false })
       .limit(1)
     if (category) q = q.or(`category.eq.${category},category.is.null`)

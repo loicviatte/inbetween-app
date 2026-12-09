@@ -240,14 +240,15 @@ async function kickDueBonuses(): Promise<number> {
         .gt('bonus_count', 0)
         .is('bonus_prepared_at', null)
         .is('unlocked_at', null)
-        .is('final_percent', null)
-        .order('created_at', { ascending: false })
+        .is('frozen_at', null)        // judged: its bonus ended with the next lesson
+        .is('bonus_failed_at', null)  // given up
+        .lt('bonus_attempts', BONUS_MAX_ATTEMPTS)
+        .order('lesson_at', { ascending: false })
         .limit(50)
-    let { data, error } = await pick('id, bonus_attempts, bonus_failed_at')
-    if (error) ({ data, error } = await pick('id'))
+    const { data, error } = await pick('id, bonus_attempts, bonus_failed_at, frozen_at')
     if (error || !data || data.length === 0) return 0
     // deno-lint-ignore no-explicit-any
-    const open = (data as any[]).filter((c) => !c.bonus_failed_at && (c.bonus_attempts ?? 0) < BONUS_MAX_ATTEMPTS)
+    const open = (data as any[]).filter((c) => !c.frozen_at && !c.bonus_failed_at && (c.bonus_attempts ?? 0) < BONUS_MAX_ATTEMPTS)
     if (open.length === 0) return 0
 
     const { data: cfg } = await supabase.from('focus_level_config').select('prepare_at_left').limit(1).maybeSingle()

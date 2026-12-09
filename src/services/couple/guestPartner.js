@@ -33,9 +33,13 @@ export async function getPartnerState() {
     .maybeSingle();
   if (!c) return { kind: 'none' };
   if (c.guest_id) {
-    const { data: g } = await supabase
-      .from('guest_dancers').select('id, first_name, role, invite_code').eq('id', c.guest_id).maybeSingle();
-    return { kind: 'guest', coupleId: c.id, guestId: c.guest_id, firstName: g?.first_name || 'Your partner', role: g?.role || null, inviteCode: g?.invite_code || null };
+    // invite_code is not selectable (20261209e column grants): only the dancer
+    // who invited the guest reads it, through my_guest_invite_code.
+    const [{ data: g }, { data: code }] = await Promise.all([
+      supabase.from('guest_dancers').select('id, first_name, role').eq('id', c.guest_id).maybeSingle(),
+      supabase.rpc('my_guest_invite_code', { p_guest: c.guest_id }),
+    ]);
+    return { kind: 'guest', coupleId: c.id, guestId: c.guest_id, firstName: g?.first_name || 'Your partner', role: g?.role || null, inviteCode: (typeof code === 'string' && code) || null };
   }
   const partnerId = c.user_a_id === me ? c.user_b_id : c.user_a_id;
   // Never the dancer themself (or nobody) as "the partner".

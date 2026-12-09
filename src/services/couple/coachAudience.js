@@ -23,6 +23,8 @@
 //        table 'focus_points' | 'couple_focus_points', id uuid,
 //        audience 'a' | 'b' | 'couple',   -- where the row sits now
 //        needs_check boolean, audience_confidence numeric | null,
+//        student_flag 'unsure' | null,   -- the dancer's "?" (20261209e); always
+//                                        -- null on couple_focus_points
 //        name text, subtitle text | null, context text | null, drill text | null,
 //        coach_review_deadline timestamptz | null
 //      }]
@@ -82,6 +84,8 @@ export async function getPendingCoupleLessons() {
       id: p.id,
       audience: p.audience,
       needsCheck: !!p.needs_check,
+      // The dancer said "not sure it's mine" (the "?"): it waits on the coach.
+      studentFlag: p.student_flag || null,
       name: p.name,
       subtitle: p.subtitle,
       context: p.context,
@@ -124,7 +128,8 @@ export async function setFocusAudience({ table, id, audience, approve = false, n
 //      p_student uuid,          -- one of the caller's students
 //      p_first_name text,       -- the guest's first name (1..40 chars, trimmed)
 //      p_role text              -- the GUEST's role: 'leader' | 'follower'
-//    ) returns jsonb { couple_id uuid, guest_id uuid, invite_code text }
+//    ) returns jsonb { couple_id uuid, guest_id uuid }   -- no invite code
+//    (20261209e): the student shares it from their app (my_guest_invite_code).
 //    security definer; caller must coach p_student (coach_students row, any
 //    style); the student must have no open couple (unpaired_at is null).
 //    Creates guest_dancers (as add_guest_partner does, same invite code) +
@@ -170,7 +175,8 @@ function guestNotLive() {
 // Can the coach make couples from the app (the "New couple" sheet)?
 export const COACH_COUPLES_LIVE = GUEST_LIVE && AUDIENCE_LIVE;
 
-// "New couple" · A guest. role = the guest's role. → { coupleId, guestId, inviteCode }
+// "New couple" · A guest. role = the guest's role. → { coupleId, guestId }
+// (the coach never gets the invite code — 20261209e).
 export async function coachCreateGuestCouple({ studentId, firstName, role }) {
   if (!GUEST_LIVE) throw guestNotLive();
   const name = (firstName || '').trim();
@@ -180,16 +186,17 @@ export async function coachCreateGuestCouple({ studentId, firstName, role }) {
     p_student: studentId, p_first_name: name, p_role: role,
   });
   if (error) throw error;
-  return { coupleId: data?.couple_id, guestId: data?.guest_id, inviteCode: data?.invite_code };
+  return { coupleId: data?.couple_id, guestId: data?.guest_id };
 }
 
-// "New couple" · A student. → { coupleId, pending }
+// "New couple" · A student. → { coupleId, pending, requestId, existing }
+// existing: the same request was already open (a retry) — nothing new sent.
 export async function coachCreateStudentCouple({ studentAId, studentBId }) {
   if (!AUDIENCE_LIVE) throw notLive();
   if (!studentAId || !studentBId || studentAId === studentBId) throw new Error('Pick two different students.');
   const { data, error } = await supabase.rpc('coach_create_couple', { p_student_a: studentAId, p_student_b: studentBId });
   if (error) throw error;
-  return { coupleId: data?.couple_id, pending: !!data?.pending };
+  return { coupleId: data?.couple_id, pending: !!data?.pending, requestId: data?.request_id || null, existing: !!data?.existing };
 }
 
 // The guest couple's page, shaped for CoupleGuestDetailView; null while off or

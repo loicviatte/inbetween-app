@@ -6,7 +6,8 @@
 // ones flagged `declined: true`, and the caller rejects those instead.
 //
 // lesson: { date, dance, a: { name }, b: { name, guest, role },
-//           points: [{ key, audience 'a'|'b'|'couple', needsCheck, name, subtitle }] }
+//           points: [{ key, audience 'a'|'b'|'couple', needsCheck, studentFlag, name, subtitle }] }
+// studentFlag 'unsure': the dancer answered "?" — flagged "Not sure it's theirs".
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -84,6 +85,10 @@ function CheckIcon() {
   );
 }
 
+// A point the coach should look at twice: the model doubted who it is for, or
+// the dancer answered "?" on it (student_flag 'unsure').
+export const pointToCheck = (p) => !!p && (!!p.needsCheck || p.studentFlag === 'unsure');
+
 // ─── One focus point: (doubt) · recipients · name and cue · edit ───────────
 export function CoupleValidateCard({ point, a, b, onAudience, onEdit, onDecline }) {
   if (point.declined) {
@@ -105,10 +110,10 @@ export function CoupleValidateCard({ point, a, b, onAudience, onEdit, onDecline 
   return (
     <View>
       <DomeCard tone="cool" style={s.card} contentStyle={s.cardIn}>
-        {point.needsCheck && (
+        {pointToCheck(point) && (
           <View style={s.flag}>
             <View style={s.flagDot} />
-            <Text style={s.flagT}>Check who this is for</Text>
+            <Text style={s.flagT}>{point.studentFlag === 'unsure' ? 'Not sure it\u2019s theirs' : 'Check who this is for'}</Text>
           </View>
         )}
         <AudienceChips value={point.audience} onChange={onAudience} a={a} b={b} />
@@ -139,7 +144,7 @@ export function CoupleValidateCard({ point, a, b, onAudience, onEdit, onDecline 
           </TouchableOpacity>
         </View>
       </DomeCard>
-      {point.needsCheck && <View pointerEvents="none" style={s.flagRim} />}
+      {pointToCheck(point) && <View pointerEvents="none" style={s.flagRim} />}
     </View>
   );
 }
@@ -153,11 +158,11 @@ export default function CoupleValidateView({ lesson, onBack, onApprove, onEdit, 
 
   const a = lesson?.a;
   const b = lesson?.b;
-  const toCheck = points.filter((p) => p.needsCheck && !p.declined).length;
+  const toCheck = points.filter((p) => pointToCheck(p) && !p.declined).length;
   const kept = points.filter((p) => !p.declined).length;
   const declined = points.length - kept;
   // Picking a recipient (even the one already set) answers the doubt.
-  const setAudience = (key, audience) => setPoints((ps) => ps.map((p) => (p.key === key ? { ...p, audience, needsCheck: false } : p)));
+  const setAudience = (key, audience) => setPoints((ps) => ps.map((p) => (p.key === key ? { ...p, audience, needsCheck: false, studentFlag: null } : p)));
   const patch = (key, changes) => setPoints((ps) => ps.map((p) => (p.key === key ? { ...p, ...changes } : p)));
 
   const kind = lesson?.dance ? `${String(lesson.dance).toLowerCase()} couple` : 'couple';

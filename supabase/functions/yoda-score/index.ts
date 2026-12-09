@@ -909,8 +909,8 @@ async function processStudentFocusPoints(
       if (existing) {
         const existingRow = mergeable.find((r) => r.id === existing.id)
         // A point that already belongs to this lesson (a re-score) keeps its
-        // role: start_focus_cycle returns early when the cycle exists, so a
-        // role cleared here would never come back and the base would shrink.
+        // role here; start_focus_cycle picks the base again on a re-score
+        // (same target), among the points with no role.
         const reanchored = existingRow?.class_input_id !== classInputId
         const updated = applyMerge(existing)
         // Re-anchor class_input_id to the class that just re-addressed this
@@ -1130,24 +1130,27 @@ async function processStudentFocusPoints(
   // base (by focus_rank), freezes the previous cycle, moves the level, sizes
   // the bonus. Before the reconcile below, so it reads THIS lesson's base
   // count. Best effort: never blocks scoring (migration not applied → skipped).
-  if (cycle.isPrivate && levels && mentionedFPIds.size > 0) {
+  // A re-score of a lesson that already has its cycle calls it again too: the
+  // function picks the base again (same target) and changes nothing else.
+  let rescoreCycle = false
+  if (cycle.isPrivate && levels && mentionedFPIds.size === 0) {
+    const { data: ex } = await supabase
+      .from('focus_cycles').select('id').eq('user_id', studentId).eq('class_input_id', classInputId).maybeSingle()
+    rescoreCycle = !!ex
+  }
+  if (cycle.isPrivate && levels && (mentionedFPIds.size > 0 || rescoreCycle)) {
     try {
       // The base count yoda-extract held this lesson's points to: the cycle
       // must start with the same number, whatever the level does in between.
+      // start_focus_cycle(p_user, p_class, p_category, p_base) is the only
+      // signature (20261209d); p_base null → the coach's setting decides.
       const pBase = typeof studentJson.base_count === 'number' ? studentJson.base_count : null
-      const args: Record<string, unknown> = {
+      const { data: cycleId, error: cycleErr } = await supabase.rpc('start_focus_cycle', {
         p_user: studentId,
         p_class: classInputId,
         p_category: cycle.category,
-      }
-      let { data: cycleId, error: cycleErr } = await supabase.rpc(
-        'start_focus_cycle',
-        pBase != null ? { ...args, p_base: pBase } : args,
-      )
-      // A database without p_base yet (PGRST202: no such signature) → as before.
-      if (cycleErr && pBase != null && (cycleErr.code === 'PGRST202' || /p_base|function/i.test(cycleErr.message ?? ''))) {
-        ;({ data: cycleId, error: cycleErr } = await supabase.rpc('start_focus_cycle', args))
-      }
+        p_base: pBase,
+      })
       if (cycleErr) console.warn(`[yoda-score] start_focus_cycle failed for ${studentId}:`, cycleErr.message)
       else console.log(`[yoda-score] Focus cycle ${cycleId} for ${studentId} / ${classInputId} (${cycle.category ?? 'any style'})`)
     } catch (err) {
@@ -1365,24 +1368,15 @@ const BONUS_CLAIM_STALE_MS = 10 * 60 * 1000
 // every attempt is a paid model call on a long transcript.
 const BONUS_MAX_ATTEMPTS = 3
 
-/** The cycle, with its attempt counter when the columns exist. */
+/** The lesson's cycle for this dancer (migration 20261209d columns). */
 async function loadBonusCycle(supabase: any, userId: string, classInputId: string): Promise<any | null> {
-  const base = 'id, bonus_count, bonus_prepared_at, unlocked_at'
-  const withAttempts = await supabase
+  const { data, error } = await supabase
     .from('focus_cycles')
-    .select(`${base}, bonus_attempts, bonus_failed_at`)
+    .select('id, bonus_count, bonus_prepared_at, unlocked_at, frozen_at, bonus_attempts, bonus_failed_at')
     .eq('user_id', userId)
     .eq('class_input_id', classInputId)
     .maybeSingle()
-  if (!withAttempts.error) return withAttempts.data ?? null
-  // bonus_attempts / bonus_failed_at not there yet: no counter, as before.
-  const plain = await supabase
-    .from('focus_cycles')
-    .select(base)
-    .eq('user_id', userId)
-    .eq('class_input_id', classInputId)
-    .maybeSingle()
-  return plain.error ? null : (plain.data ?? null)
+  return error ? null : (data ?? null)
 }
 
 /** Marks the cycle prepared with what was written, then unlocks if the base is done. */
@@ -1406,8 +1400,9 @@ async function prepareBonusIfDue(supabase: any, userId: string, classInputId: st
   const cy = await loadBonusCycle(supabase, userId, classInputId)
   if (!cy) return
   if (!(cy.bonus_count > 0) || cy.bonus_prepared_at || cy.unlocked_at) return
-  const counted = 'bonus_attempts' in cy
-  if (counted && (cy.bonus_failed_at || (cy.bonus_attempts ?? 0) >= BONUS_MAX_ATTEMPTS)) return
+  // Judged (a later lesson started its cycle: its bonus ends there) or given up.
+  if (cy.frozen_at || cy.bonus_failed_at) return
+  if ((cy.bonus_attempts ?? 0) >= BONUS_MAX_ATTEMPTS) return
 
   const { data: cfg } = await supabase.from('focus_level_config').select('prepare_at_left').limit(1).maybeSingle()
   const prepareAtLeft = typeof cfg?.prepare_at_left === 'number' ? cfg.prepare_at_left : 1
@@ -1424,8 +1419,10 @@ async function prepareBonusIfDue(supabase: any, userId: string, classInputId: st
     .eq('class_input_id', classInputId)
     .eq('focus_role', 'bonus')
   const claims = (already ?? []) as any[]
+  // Bonus points already written (by an earlier run, or ready-made candidates
+  // locked without a model call before that run's model call failed).
+  let writtenBefore = claims.filter((c) => c.is_other !== true).length
   if (claims.length > 0) {
-    const written = claims.filter((c) => c.is_other !== true)
     const pending = claims.filter((c) => c.is_other === true)
     const staleBefore = Date.now() - BONUS_CLAIM_STALE_MS
     const pendingStale = pending.every((c) => !c.last_exposed_at || new Date(c.last_exposed_at).getTime() < staleBefore)
@@ -1438,14 +1435,18 @@ async function prepareBonusIfDue(supabase: any, userId: string, classInputId: st
         .eq('focus_role', 'bonus')
       console.warn(`[yoda-score] bonus: took back a stale claim for ${label}`)
     }
-    if (written.length > 0) {
+    if (writtenBefore >= cy.bonus_count) {
       // Written, but the run stopped before marking the cycle: mark it now
       // (with what was written) and unlock if the base is already done.
-      await markBonusPrepared(supabase, cy.id, written.length, label)
+      await markBonusPrepared(supabase, cy.id, writtenBefore, label)
       return
     }
   }
+  const need = cy.bonus_count - writtenBefore
 
+  // Candidates: the lesson's other points in order (focus_rank first) — the
+  // extraction's short "other" points and the main points the base left out
+  // (_pick_focus_base: is_other, past), which are already written in full.
   const { data: candidates } = await supabase
     .from('focus_points')
     .select('id')
@@ -1456,9 +1457,14 @@ async function prepareBonusIfDue(supabase: any, userId: string, classInputId: st
     .is('focus_role', null)
     .order('focus_rank', { ascending: true, nullsFirst: false })
     .order('created_at', { ascending: true })
-    .limit(cy.bonus_count)
+    .limit(need)
   const candidateIds = ((candidates ?? []) as any[]).map((c) => c.id as string)
   if (candidateIds.length === 0) {
+    if (writtenBefore > 0) {
+      // Fewer than planned, but some are written: that is the bonus.
+      await markBonusPrepared(supabase, cy.id, writtenBefore, label)
+      return
+    }
     // Nothing left to write it from (the lesson's other points are gone):
     // stop the sweep from coming back for it.
     // (Unless another run claimed them in the meantime.)
@@ -1469,7 +1475,7 @@ async function prepareBonusIfDue(supabase: any, userId: string, classInputId: st
       .eq('class_input_id', classInputId)
       .eq('focus_role', 'bonus')
       .limit(1)
-    if (counted && (raced ?? []).length === 0) {
+    if ((raced ?? []).length === 0) {
       await supabase.from('focus_cycles').update({ bonus_failed_at: new Date().toISOString() }).eq('id', cy.id)
       console.warn(`[yoda-score] bonus: no candidate left for ${label}, given up`)
     }
@@ -1482,7 +1488,7 @@ async function prepareBonusIfDue(supabase: any, userId: string, classInputId: st
     .in('id', candidateIds)
     .is('focus_role', null)
     .eq('is_other', true)
-    .select('id, name, dance, focus_rank, created_at')
+    .select('id, name, dance, focus_rank, created_at, subtitle, context, drill, tier, train_target')
   if (claimErr || !claimedRows || claimedRows.length === 0) return
   const claimed = [...(claimedRows as any[])].sort((a, b) =>
     (a.focus_rank ?? 1e9) - (b.focus_rank ?? 1e9)
@@ -1496,14 +1502,49 @@ async function prepareBonusIfDue(supabase: any, userId: string, classInputId: st
       .eq('focus_role', 'bonus')
   }
 
-  // One attempt counted per model call; the third failure gives up for good.
-  const attempt = counted ? (cy.bonus_attempts ?? 0) + 1 : 0
-  if (counted) {
-    await supabase.from('focus_cycles').update({ bonus_attempts: attempt }).eq('id', cy.id)
+  // A demoted main point already has its cue, context and drill: lock it as a
+  // bonus as it is — no model call to write it again.
+  const hasText = (v: unknown) => typeof v === 'string' && v.trim().length > 0
+  const isReady = (r: any) => hasText(r.subtitle) && hasText(r.context) && hasText(r.drill)
+  const ready = claimed.filter(isReady)
+  const toWrite = claimed.filter((r) => !isReady(r))
+  const filled: string[] = []
+  for (const row of ready) {
+    const tier: Tier = (['critical', 'important', 'supporting'] as const).includes(row.tier) ? row.tier : 'supporting'
+    const { error: upErr } = await supabase
+      .from('focus_points')
+      .update({
+        is_other: false,
+        status: 'locked',
+        focus_role: 'bonus',
+        ...(row.train_target ? {} : { train_target: tier === 'critical' ? 3 : 2 }),
+        last_exposed_at: null, // the claim stamp, not a practice
+      })
+      .eq('id', row.id)
+      .eq('focus_role', 'bonus')
+      .eq('is_other', true)
+    if (upErr) console.warn(`[yoda-score] bonus: could not lock ${row.id}:`, upErr.message)
+    else filled.push(row.id)
   }
+  if (toWrite.length === 0) {
+    await release(claimed.map((c) => c.id).filter((id) => !filled.includes(id)))
+    const total = writtenBefore + filled.length
+    if (total > 0) await markBonusPrepared(supabase, cy.id, total, label)
+    return
+  }
+
+  // One attempt counted per model call; the third failure gives up for good —
+  // keeping whatever is already written as the bonus, if anything is.
+  const attempt = (cy.bonus_attempts ?? 0) + 1
+  await supabase.from('focus_cycles').update({ bonus_attempts: attempt }).eq('id', cy.id)
   const giveUpIfLast = async (why: string, force = false) => {
-    if (!counted) return
     if (!force && attempt < BONUS_MAX_ATTEMPTS) return
+    const kept = writtenBefore + filled.length
+    if (kept > 0) {
+      console.warn(`[yoda-score] bonus: stopped writing for ${label} after ${attempt} attempt(s) (${why}); keeping ${kept}`)
+      await markBonusPrepared(supabase, cy.id, kept, label)
+      return
+    }
     await supabase.from('focus_cycles').update({ bonus_failed_at: new Date().toISOString() }).eq('id', cy.id)
     console.warn(`[yoda-score] bonus: gave up for ${label} after ${attempt} attempt(s) (${why})`)
   }
@@ -1517,7 +1558,7 @@ async function prepareBonusIfDue(supabase: any, userId: string, classInputId: st
     const transcript: string = ci?.transcript ?? ''
     if (!transcript.trim()) {
       console.warn(`[yoda-score] bonus: no transcript for ${classInputId}, nothing written`)
-      await release(claimed.map((c) => c.id))
+      await release(toWrite.map((c) => c.id))
       await giveUpIfLast('no transcript', true) // will not come back
       return
     }
@@ -1525,14 +1566,13 @@ async function prepareBonusIfDue(supabase: any, userId: string, classInputId: st
 
     const written = await writeBonusPoints(supabase, {
       transcript,
-      titles: claimed.map((c) => c.name as string),
+      titles: toWrite.map((c) => c.name as string),
       classInputId,
       userId,
       dancerName: (dancer?.name ?? '').trim() || null,
     })
 
-    const filled: string[] = []
-    for (const [i, row] of claimed.entries()) {
+    for (const [i, row] of toWrite.entries()) {
       const out = written[i]
       if (!out) continue
       const tier: Tier = (['critical', 'important', 'supporting'] as const).includes(out.tier) ? out.tier : 'supporting'
@@ -1560,15 +1600,15 @@ async function prepareBonusIfDue(supabase: any, userId: string, classInputId: st
       else filled.push(row.id)
     }
     await release(claimed.map((c) => c.id).filter((id) => !filled.includes(id)))
-    if (filled.length === 0) {
+    if (filled.length === 0 && writtenBefore === 0) {
       await giveUpIfLast('nothing written')
       return
     }
 
     // Prepared: the bonus count is what was actually written.
-    await markBonusPrepared(supabase, cy.id, filled.length, label)
+    await markBonusPrepared(supabase, cy.id, writtenBefore + filled.length, label)
   } catch (err) {
-    await release(claimed.map((c) => c.id))
+    await release(toWrite.map((c) => c.id).filter((id) => !filled.includes(id)))
     await giveUpIfLast(err instanceof Error ? err.message : String(err))
     throw err
   }
