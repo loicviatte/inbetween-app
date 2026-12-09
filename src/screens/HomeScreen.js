@@ -11,6 +11,7 @@ import {
   PanResponder,
   Dimensions,
   Easing,
+  AccessibilityInfo,
 } from 'react-native';
 import Svg, { Path, G, Defs, Stop, Filter, FeGaussianBlur, LinearGradient as SvgLinear } from 'react-native-svg';
 
@@ -62,6 +63,15 @@ import { isLessonPreparing } from '../components/lessons/lessonReadiness';
 import { getAllStudentMetrics } from '../utils/studentMetrics';
 import { getStudentDashboard } from '../storage/dashboardStorage';
 import { countUnseenAnswers } from '../storage/questionsSeen';
+import { moreFocus, bonusPointsDone, markBonusSeen, respondLevelOffer } from '../services/focusLevels';
+import { legacyRings, cycleRings, ringsKey } from '../components/morefocus/rings';
+import { BonusTag, BonusFrame, BonusPill } from '../components/morefocus/BonusBits';
+import LevelSheet from '../components/morefocus/LevelSheet';
+
+// The bonus unlock motion (src/components/motion/BonusUnlockMotion), built apart:
+// required defensively, Train simply goes without it if it fails to load.
+let BonusUnlockMotion = null;
+try { BonusUnlockMotion = require('../components/motion/BonusUnlockMotion').default; } catch { BonusUnlockMotion = null; }
 
 const HOME_CACHE_KEY = '@cache_home';
 // Couple card is fetched non-blocking (separate from the solo HOME_CACHE), so it
@@ -223,7 +233,8 @@ function LessonTile({ lesson, onPress }) {
 // Concentric arcs between the screen edges (outermost = first card), each
 // filled in gold as far as that focus point is drilled. Everything scales with
 // the screen width from the 390pt design.
-const ARC_R = [250, 228, 206];
+const GOLD_STOPS = [['0', '#e8b530', '0.18'], ['0.5', '#f0c24a', '0.65'], ['1', '#f9df9b', '1']];
+const WHITE_STOPS = [['0', '#cfd8ff', '0.45'], ['1', '#ffffff', '1']];
 const GLOW_PAD = 30; // room around the arcs for the blurred glow (the design's filter region)
 // Motion (board DM-Motion-Home): when readiness goes up — back on Train after a
 // session — the figure rolls from the old value to the new and the arcs grow
@@ -233,7 +244,7 @@ const DOME_START = 120;                                   // ms after the data l
 const DOME_ARC_MS = 1100;                                 // arcs: 1200→2300 on the board
 const DOME_ROLL = { units: [DOME_START, 750], others: [DOME_START + 50, 500], samples: 6 };
 const DOME_MARK_DELAY = DOME_START + 1300;         // a newly drilled mark: 2500→3000
-const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, label, animKey, introRef }) {
+const Dome3 = React.memo(function Dome3({ percent, rows, plus, fs100 = 66, onPress, disabled, label, animKey, introRef }) {
   const W = Dimensions.get('window').width;
   const k = W / 390;
   const H = 182 * k;
@@ -241,21 +252,21 @@ const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, labe
   const cy = 262 * k;
   const half = (W / 2) - 16 * k;
   const pc = Math.max(0, Math.min(100, Math.round(percent || 0)));
-  const fs = pc >= 100 ? 66 : 78;
+  const fs = pc >= 100 ? fs100 : 78;
   // CSS centres the Michroma glyphs in the 78pt line; iOS sits them on its
   // bottom (measured): move the row down by the difference.
   const figTop = 76 + 0.705 * fs - 39;
-  const shown = arcs.length ? arcs.slice(0, 3) : [null, null, null];
   // The % sits 5pt after the number without moving it off centre (a 0-wide box in the design).
   const [pctW, setPctW] = useState(0);
   const P = GLOW_PAD * k;
 
-  // One value per arc (its drawn fraction), JS driver: it feeds SVG props.
-  const fracs = shown.map(fracOf);
+  // One value per single-stroke row (its drawn fraction), JS driver: it feeds
+  // SVG props. A segmented row (the bonus layout) is drawn still.
+  const fracs = rows.map((row) => (row.segs.length === 1 ? fracOf(row.segs[0]) : 0));
   const motion = useRef(null);
   if (!motion.current) {
     const intro = !!introRef && !introRef.current && !reduceMotion();
-    motion.current = { intro, vals: [0, 1, 2].map((i) => new Animated.Value(intro ? 0 : (fracs[i] || 0))) };
+    motion.current = { intro, vals: [0, 1, 2, 3, 4].map((i) => new Animated.Value(intro ? 0 : (fracs[i] || 0))) };
   }
   const numRef = useRef(null);
   const prevRef = useRef(null);
@@ -264,7 +275,7 @@ const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, labe
   React.useLayoutEffect(() => {
     const prev = prevRef.current;
     prevRef.current = { key: animKey, pc, fracs };
-    const { vals } = motion.current;
+    const vals = motion.current.vals.slice(0, fracs.length);
     let from = null;
     let grow = false;
     if (!prev) {
@@ -285,6 +296,11 @@ const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, labe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [animKey, pc, fracKey]);
   useEffect(() => () => motion.current.vals.forEach((v) => v.stopAnimation()), []);
+  const geo = (row) => {
+    const r = row.r * k;
+    const y = cy - Math.sqrt(Math.max(0, r * r - half * half));
+    return { r, d: `M ${cx - half} ${y} A ${r} ${r} 0 0 1 ${cx + half} ${y}`, len: r * 2 * Math.asin(Math.min(1, half / r)) };
+  };
   return (
     <TouchableOpacity
       activeOpacity={0.8}
@@ -303,17 +319,29 @@ const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, labe
               <Stop offset="0.84" stopColor="#ffffff" stopOpacity="0.46" />
               <Stop offset="1" stopColor="#ffffff" stopOpacity="0" />
             </SvgLinear>
-            {shown.map((a, i) => {
-              const r = ARC_R[i] * k;
-              const frac = fracOf(a);
-              // The gold runs from the arc's start to where its fill ends.
+            {/* Segmented rows: one gradient over the whole width (auA1 / auW). */}
+            <SvgLinear id="domeGoldAll" x1={cx - half} y1="0" x2={cx + half} y2="0" gradientUnits="userSpaceOnUse">
+              <Stop offset="0" stopColor="#e8b530" stopOpacity="0.18" />
+              <Stop offset="0.5" stopColor="#f0c24a" stopOpacity="0.65" />
+              <Stop offset="1" stopColor="#f9df9b" stopOpacity="1" />
+            </SvgLinear>
+            <SvgLinear id="domeWhiteAll" x1={cx - half} y1="0" x2={cx + half} y2="0" gradientUnits="userSpaceOnUse">
+              <Stop offset="0" stopColor="#cfd8ff" stopOpacity="0.45" />
+              <Stop offset="1" stopColor="#ffffff" stopOpacity="1" />
+            </SvgLinear>
+            {rows.map((row, i) => {
+              if (row.segs.length !== 1) return null;
+              const r = row.r * k;
+              const frac = fracOf(row.segs[0]);
+              // The colour runs from the arc's start to where its fill ends.
               const a0 = Math.asin(Math.min(1, half / r));
               const x2 = cx + r * Math.sin(-a0 + 2 * a0 * frac);
               return (
                 <SvgLinear key={i} id={`domeGold${i}`} x1={cx - half} y1="0" x2={Math.max(x2, cx - half + 1)} y2="0" gradientUnits="userSpaceOnUse">
-                  <Stop offset="0" stopColor="#e8b530" stopOpacity="0.18" />
-                  <Stop offset="0.5" stopColor="#f0c24a" stopOpacity="0.65" />
-                  <Stop offset="1" stopColor="#f9df9b" stopOpacity="1" />
+                  {/* (Stops as a flat array: the gradient ignores a fragment.) */}
+                  {(row.color === 'white' ? WHITE_STOPS : GOLD_STOPS).map(([o, c, op]) => (
+                    <Stop key={o} offset={o} stopColor={c} stopOpacity={op} />
+                  ))}
                 </SvgLinear>
               );
             })}
@@ -321,12 +349,33 @@ const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, labe
               <FeGaussianBlur stdDeviation={6 * k} />
             </Filter>
           </Defs>
-          {shown.map((a, i) => {
-            const r = ARC_R[i] * k;
-            const y = cy - Math.sqrt(Math.max(0, r * r - half * half));
-            const d = `M ${cx - half} ${y} A ${r} ${r} 0 0 1 ${cx + half} ${y}`;
-            const len = r * 2 * Math.asin(Math.min(1, half / r));
-            const frac = fracOf(a);
+          {rows.map((row, i) => {
+            const { d, len } = geo(row);
+            if (row.segs.length !== 1) {
+              // Cut into as many segments as points, 2.5% of the arc between them.
+              const n = row.segs.length;
+              const gap = 0.025 * len;
+              const seg = (len - (n - 1) * gap) / n;
+              const url = row.color === 'white' ? 'url(#domeWhiteAll)' : 'url(#domeGoldAll)';
+              return (
+                <G key={i}>
+                  {row.segs.map((s, j) => (
+                    <Path key={`g${j}`} d={d} fill="none" stroke="url(#domeGuide)" strokeWidth={1} strokeDasharray={[seg, len * 2]} strokeDashoffset={-j * (seg + gap)} />
+                  ))}
+                  {row.segs.map((s, j) => {
+                    const f = fracOf(s);
+                    if (!(f > 0)) return null;
+                    return (
+                      <G key={`f${j}`}>
+                        <Path d={d} fill="none" stroke={url} strokeWidth={row.g * k} strokeDasharray={[seg * f, len * 2]} strokeDashoffset={-j * (seg + gap)} filter="url(#domeSoft)" opacity={row.glow} />
+                        <Path d={d} fill="none" stroke={url} strokeWidth={row.w * k} strokeDasharray={[seg * f, len * 2]} strokeDashoffset={-j * (seg + gap)} />
+                      </G>
+                    );
+                  })}
+                </G>
+              );
+            }
+            const frac = fracs[i];
             // [len, len] offset len·(1 − v) draws the same stretch as [len·v, len].
             const v = motion.current.vals[i];
             const off = v.interpolate({ inputRange: [0, 1], outputRange: [len, 0] });
@@ -335,8 +384,8 @@ const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, labe
                 <Path d={d} fill="none" stroke="url(#domeGuide)" strokeWidth={1} />
                 {frac > 0 ? (
                   <>
-                    <AnimatedPath d={d} fill="none" stroke={`url(#domeGold${i})`} strokeWidth={16 * k} strokeLinecap="round" strokeDasharray={[len, len]} strokeDashoffset={off} filter="url(#domeSoft)" opacity={v.interpolate({ inputRange: [0, 0.015, 1], outputRange: [0, 0.55, 0.55] })} />
-                    <AnimatedPath d={d} fill="none" stroke={`url(#domeGold${i})`} strokeWidth={5 * k} strokeLinecap="round" strokeDasharray={[len, len]} strokeDashoffset={off} opacity={v.interpolate({ inputRange: [0, 0.015, 1], outputRange: [0, 1, 1] })} />
+                    <AnimatedPath d={d} fill="none" stroke={`url(#domeGold${i})`} strokeWidth={row.g * k} strokeLinecap="round" strokeDasharray={[len, len]} strokeDashoffset={off} filter="url(#domeSoft)" opacity={v.interpolate({ inputRange: [0, 0.015, 1], outputRange: [0, row.glow, row.glow] })} />
+                    <AnimatedPath d={d} fill="none" stroke={`url(#domeGold${i})`} strokeWidth={row.w * k} strokeLinecap="round" strokeDasharray={[len, len]} strokeDashoffset={off} opacity={v.interpolate({ inputRange: [0, 0.015, 1], outputRange: [0, 1, 1] })} />
                   </>
                 ) : null}
               </G>
@@ -357,15 +406,14 @@ const Dome3 = React.memo(function Dome3({ percent, arcs, onPress, disabled, labe
           style={[dm.pct, { fontSize: 28 * k, marginRight: -(5 + pctW) }]}
           allowFontScaling={false}
           onLayout={(e) => setPctW(e.nativeEvent.layout.width)}
-        >%</Text>
+        >{plus ? <Text style={dm.plus}>+</Text> : null}{plus ? ' ' : ''}%</Text>
       </View>
       <Text style={[dm.ready, { top: 158 * k }]} allowFontScaling={false}>ready</Text>
     </TouchableOpacity>
   );
 }, (a, b) => a.percent === b.percent && a.disabled === b.disabled && a.label === b.label
-  && a.onPress === b.onPress && a.animKey === b.animKey
-  && a.arcs.length === b.arcs.length
-  && a.arcs.every((x, i) => (x?.done ?? null) === (b.arcs[i]?.done ?? null) && (x?.target ?? null) === (b.arcs[i]?.target ?? null)));
+  && a.onPress === b.onPress && a.animKey === b.animKey && a.plus === b.plus && a.fs100 === b.fs100
+  && ringsKey(a.rows) === ringsKey(b.rows));
 // Memoized on what it draws: its blurred SVG glow is costly to redraw, and the
 // Train tab re-renders for many unrelated reasons.
 
@@ -438,7 +486,7 @@ function DrillTicks({ done, target }) {
     </View>
   );
 }
-function FocusSlide({ width, height, couple, focus, done, target, action, who }) {
+function FocusSlide({ width, height, couple, focus, done, target, action, who, bonus = false }) {
   const full = target > 0 && done >= target;
   const frac = target > 0 ? Math.min(1, done / target) : 0;
   // The design says min(184, 100% - 132); its render shows the box ~26pt shorter
@@ -472,10 +520,12 @@ function FocusSlide({ width, height, couple, focus, done, target, action, who })
           </Svg>
         </View>
       ) : null}
+      {bonus ? <BonusFrame /> : null}
+      {bonus ? <BonusTag /> : null}
       {couple && who ? (
         <PairAvatars initials={who.initials} size={24} label={`with ${who.partner}`} style={fc.who} />
       ) : null}
-      <Text style={fc.title} numberOfLines={2}>{focus.name}</Text>
+      <Text style={[fc.title, bonus && { paddingRight: 84 }]} numberOfLines={2} accessibilityLabel={bonus ? `Bonus focus: ${focus.name}` : undefined}>{focus.name}</Text>
       {focus.subtitle ? <Text style={fc.desc} numberOfLines={2}>{focus.subtitle}</Text> : null}
       <View style={fc.foot}>
         {target > 0 ? (
@@ -618,6 +668,15 @@ export default function HomeScreen({ navigation, preview }) {
   const isParent = useIsParentAccount();
   // Coach answers not read yet — the badge on the Questions button.
   const [unseenAnswers, setUnseenAnswers] = useState(0);
+  // More focus points: the cycle's cards past the 3 slots (a 4th/5th base
+  // point, the unlocked bonus), fetched by id. { [id]: focus_points row }.
+  const [extraRows, setExtraRows] = useState({});
+  // The one-time level sheet ('up' | 'down') and the bonus unlock motion.
+  const [levelSheet, setLevelSheet] = useState(null);
+  const [levelBusy, setLevelBusy] = useState(false);
+  const [unlockOn, setUnlockOn] = useState(false);
+  const levelShownRef = useRef(null);
+  const unlockPlayedRef = useRef(null);
   useFocusEffect(useCallback(() => {
     let alive = true;
     countUnseenAnswers().then((n) => { if (alive) setUnseenAnswers(n); }).catch(() => {});
@@ -1051,6 +1110,7 @@ export default function HomeScreen({ navigation, preview }) {
       setShowFilter(!!preview.showFilter);
       setSlot1(ss[0] || null); setSlot2(ss[1] || null); setSlot3(ss[2] || null);
       setReadiness(preview.readiness || null);
+      setExtraRows(Object.fromEntries((preview.extra || []).map((r) => [r.id, r])));
       setCouple(preview.couple || null);
       setCoupleSlots({ slot1: cs[0] || null, slot2: cs[1] || null, slot3: cs[2] || null });
       setCoupleReadiness(preview.coupleReadiness || null);
@@ -1392,7 +1452,19 @@ export default function HomeScreen({ navigation, preview }) {
   const isCouple = shownMode === 'couple';
   const isMixed = shownMode === 'mixed';
   const coupleItems = (isCouple || isMixed) ? [coupleSlots.slot1, coupleSlots.slot2, coupleSlots.slot3].filter(Boolean) : [];
-  const soloItems = isCouple ? [] : [slot1, slot2, slot3].filter(Boolean);
+  // More focus points (solo only): the cycle's base points past the 3 slots,
+  // and the unlocked bonus first. A server without the feature has no cycle:
+  // the slots alone, as before.
+  const more = moreFocus(isCouple || isMixed ? null : readiness);
+  const slotItems = [slot1, slot2, slot3].filter(Boolean);
+  const baseExtra = more.hasCycle
+    ? (readiness?.focuses || []).map((f) => f.focusPointId).filter((id) => !slotItems.some((s) => s.id === id)).map((id) => extraRows[id]).filter(Boolean)
+    : [];
+  const bonusIds = new Set(more.plus ? more.bonus.map((b) => b.focusPointId) : []);
+  const bonusItems = more.plus
+    ? more.bonus.map((b) => extraRows[b.focusPointId] || { id: b.focusPointId, name: b.name, subtitle: null })
+    : [];
+  const soloItems = isCouple ? [] : [...bonusItems, ...slotItems, ...baseExtra];
   const items = [...coupleItems, ...soloItems];
   // Which cards are the pair's (ids are uuids from two tables, never shared).
   const coupleIds = new Set(coupleItems.map((f) => f.id));
@@ -1416,7 +1488,8 @@ export default function HomeScreen({ navigation, preview }) {
   const sideReadiness = isCouple ? coupleReadiness : isMixed ? mergeReadiness(coupleReadiness, readiness) : readiness;
   const focuses = sideReadiness?.focuses ?? [];
   const progressOf = (fp) => {
-    const r = focuses.find((f) => f.focusPointId === fp.id);
+    const r = focuses.find((f) => f.focusPointId === fp.id)
+      || (bonusIds.has(fp.id) ? more.bonus.find((b) => b.focusPointId === fp.id) : null);
     const target = r?.target ?? fp.train_target ?? (fp.tier ? (fp.tier === 'critical' ? 3 : 2) : 0);
     return { done: Math.min(r?.done ?? 0, target), target };
   };
@@ -1437,10 +1510,13 @@ export default function HomeScreen({ navigation, preview }) {
     coach: { lead: 'Link your coach', sub: 'Their corrections become the focus points you train here.' },
     waiting: { lead: `Waiting for ${coachFirst} to accept`, sub: 'Your focus points arrive once they accept you.' },
   };
+  const bonusN = more.plus ? more.bonus.length : 0;
   const lead = setupStep ? SETUP[setupStep].lead : focuses.length === 0
     ? (soloPending ? 'Your latest lesson is being reviewed' : 'Nothing to prepare yet')
+    : bonusN > 0
+      ? `You’re ready. ${plural(bonusN, 'bonus focus point')} unlocked`
     : openN === 0
-      ? 'You’re set for your next lesson'
+      ? (more.hasCycle ? 'You’re ready for your next lesson' : 'You’re set for your next lesson')
       : `${plural(openN, 'focus point')} left before your next lesson`;
   const sub = setupStep ? SETUP[setupStep].sub : focuses.length === 0
     ? (isCouple
@@ -1464,7 +1540,7 @@ export default function HomeScreen({ navigation, preview }) {
         ? { label: 'Revisit your past focus points', onPress: () => navigation.navigate('AllFocusPoints', { category, view: 'past', canSwitch: showFilter }) }
         : null
     : null;
-  const seeAllCount = Math.max(focuses.length, items.length);
+  const seeAllCount = Math.max(focuses.length + bonusN, items.length);
 
   const partnerFirst = firstName(couple?.partner?.name) || 'Partner';
   const who = couple
@@ -1510,7 +1586,7 @@ export default function HomeScreen({ navigation, preview }) {
     return {
       kind: full ? 'again' : 'start',
       // The rank counts the dancer's own cards only (slot1/2/3).
-      onPress: () => (cpl ? handleStartCoupleSession(fp) : handleStartSession(fp, Math.max(0, soloItems.indexOf(fp)), sessionCount)),
+      onPress: () => (cpl ? handleStartCoupleSession(fp) : handleStartSession(fp, Math.max(0, slotItems.indexOf(fp)), sessionCount)),
     };
   }
 
@@ -1556,6 +1632,69 @@ export default function HomeScreen({ navigation, preview }) {
   // The dome fills from zero once per mount of Train; after that it only moves
   // when readiness goes up on the same side and style.
   const domeIntroRef = useRef(false);
+
+  // More focus points — the cycle's cards past the 3 slots, fetched by id
+  // (read only). Never runs without a cycle, so today's server fetches nothing.
+  const wantIds = more.hasCycle
+    ? [...(readiness?.focuses || []).map((f) => f.focusPointId), ...(more.plus ? more.bonus.map((b) => b.focusPointId) : [])]
+      .filter((id) => id && !slotItems.some((s) => s.id === id) && !extraRows[id])
+    : [];
+  const wantKey = wantIds.join(',');
+  useEffect(() => {
+    if (preview || !wantKey) return undefined;
+    let alive = true;
+    supabase.from('focus_points').select('*').in('id', wantKey.split(','))
+      .then(({ data }) => {
+        if (!alive || !data?.length) return;
+        setExtraRows((prev) => ({ ...prev, ...Object.fromEntries(data.map((r) => [r.id, r])) }));
+      }, () => {});
+    return () => { alive = false; };
+  }, [wantKey, preview]);
+
+  // The bonus unlock motion: once per cycle, marked seen the moment it starts
+  // (so it never plays twice, on any device). Reduce motion: skipped, still marked.
+  const unlockDue = !isLoading && more.plus && !more.unlockSeen && !!more.cycleId && unlockPlayedRef.current !== more.cycleId;
+  useEffect(() => {
+    if (!unlockDue) return undefined;
+    const cycleId = more.cycleId;
+    // (Marking it played flips unlockDue at the next render: no cleanup guard,
+    // or that re-render would cancel the motion before it starts.)
+    unlockPlayedRef.current = cycleId;
+    AccessibilityInfo.isReduceMotionEnabled().catch(() => false).then((reduce) => {
+      if (!preview) markBonusSeen(cycleId).catch(() => {});
+      if (!reduce && BonusUnlockMotion) setUnlockOn(true);
+    });
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unlockDue]);
+  const closeUnlock = useCallback(() => {
+    setUnlockOn(false);
+    if (!preview) load().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview]);
+
+  // The level note, once at Home open: 'offered_up' asks, 'stepped_down' tells.
+  const offerKind = more.levelOffer === 'offered_up' ? 'up' : more.levelOffer === 'stepped_down' ? 'down' : null;
+  const offerKey = offerKind && more.coachRequestId ? `${more.coachRequestId}:${offerKind}` : null;
+  useEffect(() => {
+    if (isLoading || !offerKey || unlockOn || unlockDue || levelShownRef.current === offerKey) return;
+    levelShownRef.current = offerKey;
+    setLevelSheet(offerKind);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading, offerKey, unlockOn, unlockDue]);
+  async function answerLevel(accept) {
+    if (levelBusy) return;
+    setLevelBusy(true);
+    try {
+      if (!preview) await respondLevelOffer(more.coachRequestId, accept);
+      setLevelSheet(null);
+      if (!preview) load().catch(() => {});
+    } catch {
+      setLevelSheet(null); // asked again at the next open
+    } finally {
+      setLevelBusy(false);
+    }
+  }
 
   if (isLoading) {
     return <HomeSkeleton />;
@@ -1646,7 +1785,16 @@ export default function HomeScreen({ navigation, preview }) {
             <View style={s.hero}>
               <Dome3
                 percent={sideReadiness?.percent ?? 0}
-                arcs={items.slice(0, 3).map((f) => progressOf(f))}
+                rows={more.hasCycle
+                  ? cycleRings({
+                    base: items.filter((f) => !bonusIds.has(f.id)).map((f) => progressOf(f)),
+                    baseCount: more.baseCount,
+                    plus: more.plus,
+                    bonus: more.bonus.map((b) => ({ done: b.done || 0, target: b.target || 0 })),
+                  })
+                  : legacyRings(items.slice(0, 3).map((f) => progressOf(f)))}
+                plus={bonusN > 0}
+                fs100={more.hasCycle ? 70 : 66}
                 onPress={onDomePress}
                 animKey={`${shownMode}:${category || 'all'}`}
                 introRef={domeIntroRef}
@@ -1655,6 +1803,7 @@ export default function HomeScreen({ navigation, preview }) {
               />
               <Text style={s.lead} numberOfLines={2}>{lead}</Text>
               {focuses.length === 0 || setupStep ? <Text style={s.sub} numberOfLines={3}>{sub}</Text> : null}
+              {bonusN > 0 ? <BonusPill text={`Bonus · ${bonusPointsDone(more)} of ${bonusN} done`} /> : null}
               {emptyCta ? (
                 <TouchableOpacity onPress={emptyCta.onPress} activeOpacity={0.7} style={s.cta} accessibilityRole="button">
                   <Text style={s.ctaTxt}>{emptyCta.label}</Text>
@@ -1676,7 +1825,7 @@ export default function HomeScreen({ navigation, preview }) {
               </View>
             ) : null}
 
-            <View style={s.tiles}>
+            <View style={[s.tiles, bonusN > 0 && { paddingTop: 16 }]}>
               <WeekTile
                 activity={weekActivity}
                 goal={weeklySessionGoal(user?.solo_practice_frequency)}
@@ -1734,6 +1883,7 @@ export default function HomeScreen({ navigation, preview }) {
                         done={done}
                         target={target}
                         action={actionFor(f, i, target > 0 && done >= target)}
+                        bonus={bonusIds.has(f.id)}
                       />
                     );
                   })}
@@ -1748,6 +1898,34 @@ export default function HomeScreen({ navigation, preview }) {
 
       </Animated.View>
     </SafeAreaView>
+    <LevelSheet
+      visible={!!levelSheet}
+      kind={levelSheet}
+      count={more.baseCount}
+      busy={levelBusy}
+      onAnswer={answerLevel}
+      onClose={() => setLevelSheet(null)}
+    />
+    {BonusUnlockMotion && unlockOn ? (
+      <BonusUnlockMotion
+        visible={unlockOn}
+        // The last drill of the base took it to 100.
+        percentFrom={(() => { const T = focuses.reduce((n, f) => n + (f.target || 0), 0); return T > 1 ? Math.round(((T - 1) / T) * 100) : 0; })()}
+        baseCount={more.baseCount}
+        bonus={more.bonus.map((b) => ({
+          focusPointId: b.focusPointId, name: b.name, target: b.target,
+          description: extraRows[b.focusPointId]?.subtitle || undefined,
+        }))}
+        // (onDone always follows onStart / onLater: it hides the overlay and reloads.)
+        onStart={(picked) => {
+          const id = typeof picked === 'string' ? picked : picked?.focusPointId;
+          const fp = items.find((f) => f.id === id) || bonusItems[0];
+          if (fp && !preview) handleStartSession(fp, 0, sessionCount);
+        }}
+        onLater={() => {}}
+        onDone={closeUnlock}
+      />
+    ) : null}
     </View>
     </CoupleTone>
   );
@@ -1789,6 +1967,7 @@ const dm = StyleSheet.create({
   num: { fontFamily: DomeType.numeric, letterSpacing: -3, color: Dome.fg1, fontVariant: ['tabular-nums'] },
   pct: { marginLeft: 5, fontFamily: Fonts.regular, color: Dome.link },
   ready: { position: 'absolute', left: 0, right: 0, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2 },
+  plus: { fontFamily: Fonts.medium, color: Dome.gold },
 });
 
 // ─── Focus points track ───────────────────────────────────────────────────────

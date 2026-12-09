@@ -19,6 +19,7 @@ import { DomeBackground, DomeCard, Glass, GoldButton, useDomeTop, useKeyboardSho
 import PairAvatars from './couple/session/PairAvatars';
 import { Dome, DomeType } from '../theme/dome';
 import { Fonts } from '../theme';
+import { BonusPill } from './morefocus/BonusBits';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
@@ -28,6 +29,9 @@ const HALF = 179;
 const A0 = Math.asin(HALF / R);
 const ARC_LEN = R * 2 * A0;
 const CY = 150 + Math.sqrt(R * R - HALF * HALF); // the circle's centre, below
+// More focus points (DX-More-Done): the bonus stroke, above the readiness arc.
+const RB = 264;
+const BONUS_LEN = RB * 2 * Math.asin(HALF / RB);
 
 // A point on the arc at fraction f (0 = left end), in design units.
 function arcPoint(f) {
@@ -108,17 +112,20 @@ function rollDigits(from, to) {
 
 // ─── Step 1: the moment ──────────────────────────────────────────────────────
 // pair (couple session with the partner, DP-Couple-Done): { me, partner, partnerFirst }.
-function DoneMoment({ visible, focusName, before, after, done, target, onContinue, pair }) {
+// bonus (More focus points, DX-More-Done): { from, to } — the share of the
+// bonus drills done before / after this session. The figure stays at 100+%,
+// the white bonus stroke advances instead of the gold arc.
+function DoneMoment({ visible, focusName, before, after, done, target, onContinue, pair, bonus = null }) {
   const { width: W } = useWindowDimensions();
   const k = W / 390;
   const top = useDomeTop();
   const [reduce, setReduce] = useState(false);
   useEffect(() => { AccessibilityInfo.isReduceMotionEnabled().then(setReduce).catch(() => {}); }, []);
   const v = useMoment();
-  const fromF = Math.max(0, Math.min(1, before / 100));
-  const toF = Math.max(fromF, Math.min(1, after / 100));
+  const fromF = bonus ? Math.max(0, Math.min(1, bonus.from || 0)) : Math.max(0, Math.min(1, before / 100));
+  const toF = bonus ? Math.max(fromF, Math.min(1, bonus.to || 0)) : Math.max(fromF, Math.min(1, after / 100));
   const gained = Math.max(0, Math.round(after) - Math.round(before));
-  const dashOffset = v.fill.interpolate({ inputRange: [0, 1], outputRange: [ARC_LEN, 0] });
+  const dashOffset = v.fill.interpolate({ inputRange: [0, 1], outputRange: [bonus ? BONUS_LEN : ARC_LEN, 0] });
 
   useEffect(() => {
     if (!visible) return undefined;
@@ -202,10 +209,12 @@ function DoneMoment({ visible, focusName, before, after, done, target, onContinu
   const newStart = ARC_LEN * Math.max(0, fromF - 0.04);
   const headLen = ARC_LEN * 0.075;
 
-  const digits = rollDigits(before, after);
-  const NUM = 104 * k;
+  const digits = bonus ? [['1'], ['0'], ['0']] : rollDigits(before, after);
+  const NUM = (bonus ? 88 : 104) * k;
   const stageH = 330 * k; // the design's stage grows to its 330 max on a 390×844
   const d = `M 16 150 A ${R} ${R} 0 0 1 374 150`;
+  const dB = `M 16 128 A ${RB} ${RB} 0 0 1 374 128`;
+  const tip = arcPoint(0.96).x;
 
   return (
     <View style={{ flex: 1, paddingTop: top, paddingBottom: 44 }}>
@@ -248,7 +257,7 @@ function DoneMoment({ visible, focusName, before, after, done, target, onContinu
                   <Stop offset="0.3" stopColor="#f0c24a" stopOpacity="0.55" />
                   <Stop offset="1" stopColor="#f0c24a" stopOpacity="0.8" />
                 </SvgLinear>
-                <SvgLinear id="mmN" gradientUnits="userSpaceOnUse" x1={arcPoint(Math.max(0, fromF - 0.04)).x} y1="0" x2={end.x} y2="0">
+                <SvgLinear id="mmN" gradientUnits="userSpaceOnUse" x1={bonus ? tip : arcPoint(Math.max(0, fromF - 0.04)).x} y1="0" x2={bonus ? 374 : end.x} y2="0">
                   <Stop offset="0" stopColor="#f0c24a" stopOpacity="0" />
                   <Stop offset="0.55" stopColor="#f6d273" stopOpacity="0.85" />
                   <Stop offset="1" stopColor="#fbe9b8" stopOpacity="1" />
@@ -264,14 +273,29 @@ function DoneMoment({ visible, focusName, before, after, done, target, onContinu
                     <Path d={d} fill="none" stroke="url(#mmT)" strokeWidth={1} />
                   </Svg>
                 </Animated.View>
+                {bonus ? (
+                  // The base is done: its arc keeps a gold tip; the white bonus
+                  // stroke above it advances (its dash animated on JS).
+                  <View pointerEvents="none" style={box}>
+                    <Svg width={W} height={210 * k} viewBox="0 0 390 210" style={{ overflow: 'visible' }}>
+                      {defs}
+                      <Path d={d} fill="none" stroke="url(#mmN)" strokeWidth={4} strokeLinecap="round" />
+                      <Path d={dB} fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth={1.2} />
+                      <AnimatedPath d={dB} fill="none" stroke="#ffffff" strokeWidth={2.6} strokeLinecap="round" strokeDasharray={[BONUS_LEN, BONUS_LEN]} strokeDashoffset={dashOffset} opacity={v.fill.interpolate({ inputRange: [0, 0.005, 1], outputRange: [0, 1, 1] })} />
+                    </Svg>
+                  </View>
+                ) : null}
                 {/* The readiness fill (its dash animated on JS, no re-render) */}
+                {bonus ? null : (
                 <View pointerEvents="none" style={box}>
                   <Svg width={W} height={210 * k} viewBox="0 0 390 210" style={{ overflow: 'visible' }}>
                     {defs}
                     <AnimatedPath d={d} fill="none" stroke="url(#mmO)" strokeWidth={2.2} strokeLinecap="round" strokeDasharray={[ARC_LEN, ARC_LEN]} strokeDashoffset={dashOffset} />
                   </Svg>
                 </View>
+                )}
                 {/* The gain, brighter, once it lands */}
+                {bonus ? null : (
                 <Animated.View pointerEvents="none" style={[box, { opacity: v.newSeg }]}>
                   <Svg width={W} height={210 * k} viewBox="0 0 390 210" style={{ overflow: 'visible' }}>
                     {defs}
@@ -280,16 +304,20 @@ function DoneMoment({ visible, focusName, before, after, done, target, onContinu
                     <Path d={d} fill="none" stroke="#fff3cf" strokeWidth={4.6} strokeLinecap="round" strokeDasharray={[headLen, ARC_LEN * 2]} strokeDashoffset={-(ARC_LEN * toF - headLen)} />
                   </Svg>
                 </Animated.View>
+                )}
               </>
             );
           })()}
 
           {/* The light at the head of the fill, beating */}
+          {bonus ? null : (
           <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, opacity: v.dotO, transform: [{ translateX: dotX }, { translateY: dotY }] }}>
             <Animated.View style={[st.dot, { transform: [{ scale: v.beat }] }]} />
           </Animated.View>
+          )}
 
           {/* The burst: a ring and sparks from where the light lands */}
+          {bonus ? null : (
           <View pointerEvents="none" style={{ position: 'absolute', left: end.x * k, top: end.y * k }}>
             <Animated.View style={[st.ring, {
               opacity: v.ring.interpolate({ inputRange: [0, 0.07, 1], outputRange: [0, 0.95, 0] }),
@@ -307,6 +335,7 @@ function DoneMoment({ visible, focusName, before, after, done, target, onContinu
               }]} />
             ))}
           </View>
+          )}
 
           {/* The figure, its label and the gain */}
           <View style={st.figureWrap} pointerEvents="none">
@@ -314,12 +343,16 @@ function DoneMoment({ visible, focusName, before, after, done, target, onContinu
               <View style={{ flexDirection: 'row' }}>
                 {digits.map((col, i) => <View key={i} style={{ marginLeft: i ? -2 * k : 0 }}><Reel digits={col} roll={v.roll} size={NUM} /></View>)}
               </View>
-              <Text style={[st.pct, { fontSize: 30 * k, lineHeight: 34 * k, marginBottom: 1 * k }]} allowFontScaling={false}>%</Text>
+              <Text style={[st.pct, { fontSize: 30 * k, lineHeight: 34 * k, marginBottom: 1 * k }]} allowFontScaling={false}>{bonus ? <Text style={st.plus}>+</Text> : null}{bonus ? '\u200A' : ''}%</Text>
             </Animated.View>
             <Animated.Text style={[st.lab, { opacity: v.lab, transform: [{ translateY: v.lab.interpolate({ inputRange: [0, 1], outputRange: [6, 0] }) }] }]}>
               ready for your next private
             </Animated.Text>
-            {gained > 0 ? (
+            {bonus ? (
+              <Animated.View style={{ opacity: v.pill, transform: [{ scale: v.pill.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) }] }}>
+                <BonusPill variant="done" text={`Bonus · ${Math.min(done, target)} of ${target}`} />
+              </Animated.View>
+            ) : gained > 0 ? (
               <Animated.View style={[st.pill, { opacity: v.pill, transform: [{ scale: v.pill.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) }] }]}>
                 <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="#f9df9b" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M12 19V5M5.5 11.5L12 5l6.5 6.5" />
@@ -346,12 +379,15 @@ function DoneMoment({ visible, focusName, before, after, done, target, onContinu
                 <Text style={st.cardOf}>of {target}</Text>
               </View>
               <View style={{ flex: 1, minWidth: 0, gap: 9 }}>
-                <Text style={st.cardT}>{pair ? 'times practised together before your next lesson' : 'times practised before your next lesson'}</Text>
+                <Text style={st.cardT}>{bonus ? 'times practised · bonus' : pair ? 'times practised together before your next lesson' : 'times practised before your next lesson'}</Text>
                 <View style={{ flexDirection: 'row', gap: 6 }}>
                   {Array.from({ length: target }, (_, i) => {
                     const lit = i < Math.min(done, target);
                     const isNew = i === Math.min(done, target) - 1;
                     if (!lit) return <View key={i} style={st.markOff} />;
+                    if (bonus) {
+                      return <Animated.View key={i} style={[st.markOn, st.markWhite, isNew && { transform: [{ translateX: v.mark.interpolate({ inputRange: [0, 1], outputRange: [-22, 0] }) }, { scaleX: v.mark }] }]} />;
+                    }
                     return (
                       <Animated.View key={i} style={[st.markOn, isNew && { transform: [{ translateX: v.mark.interpolate({ inputRange: [0, 1], outputRange: [-22, 0] }) }, { scaleX: v.mark }] }]}>
                         <LinearGradient colors={['#e8b530', '#f9df9b']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
@@ -383,7 +419,7 @@ function DoneMoment({ visible, focusName, before, after, done, target, onContinu
           <Rect x="0" y="0" width="100%" height="100%" fill="url(#mmDim)" />
         </Svg>
       </Animated.View>
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: v.flash }]}>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: bonus ? 0 : v.flash }]}>
         <Svg width="100%" height="100%">
           <Defs>
             <RadialGradient id="mmFlash" cx="68%" cy="31%" r="62%">
@@ -491,7 +527,8 @@ function HowItWent({ focusName, minutes, done, target, readiness, coachFirst, sa
 }
 
 // ─── The flow ────────────────────────────────────────────────────────────────
-// moment: { before, after, done, target } | null (no readiness → straight to step 2)
+// moment: { before, after, done, target, bonus? } | null (no readiness → straight to step 2)
+// moment.bonus (a bonus point, More focus points): { from, to } — see DoneMoment.
 // pair: set for a couple session trained together (DP-Couple-Done) — the
 // partner's name in the head, "together" and the pair's initials on the card.
 export default function SessionDoneFlow({ visible, focusName, minutes, moment, coachFirst, onSave, onAgain, pair = null, couple = false }) {
@@ -525,6 +562,7 @@ export default function SessionDoneFlow({ visible, focusName, minutes, moment, c
             done={moment.done}
             target={moment.target}
             pair={pair}
+            bonus={moment.bonus || null}
             onContinue={() => setStep(2)}
           />
         ) : (
@@ -557,6 +595,7 @@ const st = StyleSheet.create({
   figureWrap: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center' },
   bigNum: { fontFamily: DomeType.numeric, color: Dome.fg1, textAlign: 'center' },
   pct: { fontFamily: Fonts.regular, color: Dome.link }, // Outfit in the design (not Michroma)
+  plus: { fontFamily: Fonts.medium, color: Dome.gold },
   lab: { marginTop: 6, fontFamily: Fonts.regular, fontSize: 16, lineHeight: 22, color: Dome.link },
   pill: { marginTop: 12, height: 32, paddingLeft: 11, paddingRight: 14, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', flexDirection: 'row', alignItems: 'center', gap: 7 },
   pillT: { fontFamily: Fonts.regular, fontSize: 14, color: Dome.fg1 },
@@ -568,6 +607,7 @@ const st = StyleSheet.create({
   cardOf: { fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg2 },
   cardT: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, color: Dome.fg1 },
   markOn: { width: 44, height: 4, borderRadius: 2, overflow: 'hidden', shadowColor: '#f0c24a', shadowOpacity: 0.6, shadowRadius: 5, shadowOffset: { width: 0, height: 0 }, backgroundColor: '#f0c24a' },
+  markWhite: { backgroundColor: '#FFFFFF', shadowColor: '#FFFFFF', shadowOpacity: 0.45, shadowRadius: 5 },
   markOff: { width: 44, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.20)' },
   // Step 2
   eyebrow: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },

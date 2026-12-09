@@ -47,6 +47,10 @@ import { takeRedirectToast, redirectToastText } from '../services/couple/redirec
 import RedirectToast from '../components/couple/session/RedirectToast';
 import CoupleTeaserCard from '../components/couple/CoupleTeaserCard';
 import InviteGuestSheet from '../components/couple/InviteGuestSheet';
+import { getLessonReadiness } from '../storage/storage';
+import { supabase } from '../services/supabase/client';
+import { moreFocus } from '../services/focusLevels';
+import { BonusTag, BonusFrame, LockCard } from '../components/morefocus/BonusBits';
 
 const SIDE = Dome.side;
 const BONE = 'rgba(255,255,255,0.08)';
@@ -163,15 +167,20 @@ function sameProps(a, b, ignore, arrays) {
 }
 
 // meta: the line above the name, when the caller words it itself.
-const FocusCard = React.memo(function FocusCard({ item, kind, live, busy, disabled, onPractice, meta }) {
+// bonus (More focus points): the "Bonus" word, a lighter border; quiet: a bonus
+// card after the first one still to train — cool, its Start now outlined
+// (DX-More-ListBonus).
+const FocusCard = React.memo(function FocusCard({ item, kind, live, busy, disabled, onPractice, meta, bonus = false, quiet = false }) {
   const tier = TIER[item.tier] || NO_TIER;
   const { target, done, complete } = progressOf(item);
-  const ghost = complete && !live;
-  const label = live ? 'Resume' : ghost ? 'Again' : 'Start now';
+  const ghost = (complete || quiet) && !live;
+  const label = live ? 'Resume' : complete && !live ? 'Again' : 'Start now';
   const spinner = <ActivityIndicator size="small" color={ghost ? Dome.fg1 : Dome.onGold} style={c.spin} />;
 
   return (
     <DomeCard tone={ghost ? 'cool' : 'warm'} style={c.card} contentStyle={c.inner}>
+      {bonus ? <BonusFrame /> : null}
+      {bonus ? <BonusTag /> : null}
       {meta ? (
         <Text style={c.meta} numberOfLines={1}>{meta}</Text>
       ) : (
@@ -207,7 +216,7 @@ const FocusCard = React.memo(function FocusCard({ item, kind, live, busy, disabl
         {ghost ? (
           <GhostButton
             label={label}
-            icon={busy ? spinner : <ReplayIcon />}
+            icon={busy ? spinner : complete ? <ReplayIcon /> : <PlayIcon color={Dome.fg1} />}
             onPress={() => onPractice(item)}
             disabled={disabled}
             style={c.ghost}
@@ -310,6 +319,13 @@ export default function AllFocusPointsScreen({ navigation, route }) {
   const [toastOn, setToastOn] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const [reload, setReload] = useState(0);
+  // More focus points (Solo side): the readiness' cycle — the bonus unlocked
+  // (full rows, fetched by id) or how many still wait locked. A server
+  // without the feature has neither: the list reads as before.
+  const [moreR, setMoreR] = useState(null);
+  const [bonusRows, setBonusRows] = useState([]);
+  // DEV only (src/dev/DevMoreFocus): the screen's data handed in, nothing fetched.
+  const preview = __DEV__ ? route?.params?.preview : null;
 
   useFocusEffect(useCallback(() => {
     const r = takeRedirectToast();
@@ -349,6 +365,34 @@ export default function AllFocusPointsScreen({ navigation, route }) {
     let freshPainted = false; // fresh network result already on screen → don't let the cache clobber it
     const cat = filter === 'all' ? null : filter;
     const key = CACHE_KEY + (cat || 'all');
+
+    if (preview) {
+      setSolo(preview.solo || []);
+      setCouplePts([]);
+      setGroup([]);
+      setCouple(null);
+      setDanceStyle(preview.danceStyle ?? null);
+      setPast(preview.past || []);
+      setPastGroup([]);
+      setPastLoading(false);
+      setMoreR(preview.readiness || null);
+      setBonusRows(preview.bonusRows || []);
+      setLoading(false);
+      return () => { active = false; };
+    }
+
+    // The cycle's bonus / locked count (read only; nothing without a cycle).
+    getLessonReadiness(null, cat).then(async (r) => {
+      if (!active) return;
+      setMoreR(r || null);
+      const m = moreFocus(r);
+      if (!m.plus || !m.bonus.length) { setBonusRows([]); return; }
+      const ids = m.bonus.map((x) => x.focusPointId);
+      const { data } = await supabase.from('focus_points').select('*').in('id', ids);
+      if (!active) return;
+      const byId = new Map((data || []).map((row) => [row.id, row]));
+      setBonusRows(m.bonus.map((x) => byId.get(x.focusPointId) || { id: x.focusPointId, name: x.name }));
+    }).catch(() => { if (active) { setMoreR(null); setBonusRows([]); } });
 
     const apply = (b) => {
       setSolo(b.solo || []);
@@ -427,6 +471,14 @@ export default function AllFocusPointsScreen({ navigation, route }) {
   const pastList = activeTab === 'solo' ? past : activeTab === 'group' ? pastGroup : [];
   const styleLabel = STYLE_OPTIONS.find((o) => o.key === filter)?.label || 'All styles';
   const liveId = getActiveSession()?.focusPointId || null;
+  const more = moreFocus(activeTab === 'solo' ? moreR : null);
+  const bonusList = more.plus
+    ? bonusRows.filter((x) => x.id !== goneId).map((x) => {
+      const b = more.bonus.find((y) => y.focusPointId === x.id);
+      return { ...x, _target: b?.target ?? 2, _done: b?.done ?? 0 };
+    })
+    : [];
+  const firstOpenBonus = bonusList.find((x) => !progressOf(x).complete)?.id;
 
   useEffect(() => {
     if (!wantPast.current || loading || pastLoading || activeTab !== 'solo') return;
@@ -498,6 +550,9 @@ export default function AllFocusPointsScreen({ navigation, route }) {
 
   // The hero: what is still left to train on this side, beside the counts.
   const left = list.filter((item) => !progressOf(item).complete).length;
+  // With the bonus unlocked, the hero counts the bonus still to train.
+  const bonusLeft = bonusList.filter((item) => !progressOf(item).complete).length;
+  const heroN = bonusList.length ? bonusLeft : left;
   const hasPast = activeTab !== 'couple';
 
   const topBar = (
@@ -539,11 +594,11 @@ export default function AllFocusPointsScreen({ navigation, route }) {
           <View
             style={s.hero}
             accessible
-            accessibilityLabel={`${left} focus points left to train, ${list.length} active${hasPast ? `, ${pastList.length} past` : ''}`}
+            accessibilityLabel={`${heroN} ${bonusList.length ? 'bonus' : 'focus points'} left to train, ${list.length} active${hasPast ? `, ${pastList.length} past` : ''}`}
           >
             <View>
-              <Text style={s.heroN}>{left}</Text>
-              <Text style={s.heroL}>left to train</Text>
+              <Text style={s.heroN}>{heroN}</Text>
+              <Text style={s.heroL}>{bonusList.length ? 'bonus to train' : 'left to train'}</Text>
             </View>
             <View style={s.tally}>
               <View style={s.tallyRow}>
@@ -566,6 +621,26 @@ export default function AllFocusPointsScreen({ navigation, route }) {
             <Tabs options={tabs} value={activeTab} onChange={setTab} />
           </View>
 
+          {bonusList.length > 0 && (
+            <>
+              <Head title="Bonus" count={bonusList.length} />
+              <View style={s.cards}>
+                {bonusList.map((item) => {
+                  const when = item.class_inputs?.created_at || item.created_at;
+                  return (
+                    <FocusCard
+                      key={item.id}
+                      {...rowProps(item)}
+                      bonus
+                      quiet={item.id !== firstOpenBonus}
+                      meta={when ? dayLabel(when) : 'Bonus'}
+                    />
+                  );
+                })}
+              </View>
+            </>
+          )}
+
           <Head title="Active" count={list.length} />
           {activeTab === 'couple' && guestTeaser ? (
             <CoupleTeaserCard
@@ -582,6 +657,9 @@ export default function AllFocusPointsScreen({ navigation, route }) {
           ) : (
             <Text style={s.none}>{EMPTY[activeTab]}</Text>
           )}
+          {more.lockedCount > 0 && !more.plus ? (
+            <LockCard lockedCount={more.lockedCount} baseCount={more.baseCount || list.length} />
+          ) : null}
 
           {pastList.length > 0 && (
             <View onLayout={(e) => setPastAt(e.nativeEvent.layout.y)}>

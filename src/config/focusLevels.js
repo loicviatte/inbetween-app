@@ -13,16 +13,16 @@ export const FOCUS_LEVELS = {
 
 // The unlock motion (board DM-Motion-Bonus), in ms from the start.
 export const BONUS_MOTION = {
-  FADE_OUT: 600,           // the interface fades, only the number stays
-  STROKE_STAGGER: 260,     // gold strokes arrive one by one
-  STROKE_DRAW: 520,
-  LAST_FILL: 1400,         // the last stroke fills while the number climbs to 100
-  SHRINK: 700,             // strokes shrink to 1/n and line up end to end
+  FADE_OUT: 700,           // the interface fades, only the number stays
+  STROKE_STAGGER: 180,     // gold strokes arrive one by one
+  STROKE_DRAW: 780,
+  LAST_FILL: 1000,         // the last stroke fills while the number climbs to 100
+  SHRINK: 520,             // strokes shrink to 1/n (half), then line up end to end (half)
   HOLD: 250,               // a quarter second of stillness
-  IMPACT: 420,             // gold halo, number +8% and back, the gold "+"
-  BONUS_TRACE: 600,        // each white bonus stroke, one after the other
-  CARD_IN: 700,            // each bonus card arrives bigger, settles
+  IMPACT: 630,             // gold halo, number +8% and back, the gold "+"
+  BONUS_TRACE: 400,        // each white bonus stroke, one after the other
+  CARD_IN: 550,            // each bonus card arrives bigger, settles
   CARD_GAP: 500,
-  TOTAL_TO_BUTTON: 9500,
+  TOTAL_TO_BUTTON: 9140,   // the button fully in, with 2 bonus points (BonusUnlockMotion's timeline)
   SHORT_SCREEN: 740,       // under this height: smaller dome, shorter cards, no "Later"
 };

@@ -1126,6 +1126,22 @@ export default function FocusSessionScreen({ route, navigation }) {
           : await getLessonReadiness(null, category);
         const focuses = r?.focuses || [];
         const mine = focuses.find((f) => f.focusPointId === focusPointId);
+        // A bonus point (More focus points): the base stays at 100+%, the
+        // bonus share advances. None of these keys on an older server.
+        const bonusPt = !mine && r?.plus && Array.isArray(r.bonus) ? r.bonus.find((b) => b.focusPointId === focusPointId) : null;
+        if (bonusPt && bonusPt.target > 0) {
+          const bT = r.bonus.reduce((n, b) => n + (b.target || 0), 0);
+          const bD = r.bonus.reduce((n, b) => n + Math.min(b.done || 0, b.target || 0), 0);
+          const g = (bonusPt.done || 0) < bonusPt.target ? 1 : 0;
+          if (alive) {
+            setDoneMoment({
+              before: 100, after: 100,
+              done: Math.min(bonusPt.target, (bonusPt.done || 0) + 1), target: bonusPt.target,
+              bonus: { from: bT ? bD / bT : 0, to: bT ? (bD + g) / bT : 0 },
+            });
+          }
+          return;
+        }
         if (!mine || !(mine.target > 0)) { if (alive) setDoneMoment(null); return; }
         const sumT = focuses.reduce((n, f) => n + (f.target || 0), 0);
         const sumD = focuses.reduce((n, f) => n + Math.min(f.done || 0, f.target || 0), 0);
