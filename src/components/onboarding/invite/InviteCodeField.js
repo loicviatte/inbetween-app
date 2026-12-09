@@ -21,8 +21,9 @@ function Tick() {
 }
 
 // check: the useInviteCheck state. okHint(preview) → the line once known.
+// idleHint: a plain line while nothing is being checked (what the field takes).
 export default function InviteCodeField({
-  label = 'Invite code', value, onChange, check, okHint, error, editable = true, autoFocus = false, inputRef,
+  label = 'Invite code', value, onChange, check, okHint, idleHint, error, editable = true, autoFocus = false, inputRef,
 }) {
   const [focus, setFocus] = useState(false);
   const status = check?.status || 'idle';
@@ -32,7 +33,8 @@ export default function InviteCodeField({
     : ok ? { t: okHint ? okHint(check.preview) : `${check.preview?.inviter_first_name || 'Your partner'}’s partner` }
       : status === 'bad' ? { t: 'We don’t know this code. Check it with your partner: a code works once.', bad: true }
         : status === 'error' ? { t: check.message || 'We couldn’t check this code. Try again in a moment.', bad: true }
-          : null;
+          : idleHint && status === 'idle' ? { t: idleHint }
+            : null;
   return (
     <View style={f.wrap}>
       <Text style={f.lbl}>{label}</Text>

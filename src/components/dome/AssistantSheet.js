@@ -19,7 +19,7 @@ import { DomeCard, Glass, GoldButton } from './index';
 import { Dome } from '../../theme/dome';
 import { Fonts } from '../../theme';
 import { callClaudeChat } from '../../services/ai/anthropic';
-import { loadStudentAssistant, loadCoachAssistant, splitRef, splitReply, splitAction } from '../../services/ai/assistantContext';
+import { loadStudentAssistant, loadCoachAssistant, splitRef, splitReply, splitAction, chatHistory } from '../../services/ai/assistantContext';
 import {
   replyToQuestion, approveFocusPoint, editAndApproveFocusPoint, rejectPendingFocusPoint, approveAllPendingForStudent,
   markQuestionCovered, dismissQuestion, respondToCoachRequest,
@@ -29,6 +29,7 @@ import { transcribeAudio } from '../../services/ai/transcribe';
 import { supabase } from '../../services/supabase/client';
 import { startTrainingSession } from '../../utils/algorithm';
 import { getActiveSession } from '../../storage/activeSession';
+import { useCoachData } from '../../context/CoachDataContext';
 
 // A message's id: enough to key one vote per answer.
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -69,9 +70,11 @@ const StopIcon = () => <Svg width={14} height={14} viewBox="0 0 14 14"><Rect x="
 // One assistant answer: its text, the source it used, copy · good · bad.
 // A reply the assistant drafted for a student's question. Nothing is sent
 // until the coach taps Send; the text can be edited first.
-export function DraftReply({ draft, onSend, onDiscard }) {
+export function DraftReply({ draft, onSend, onDiscard, onEditFocus, onEditBlur }) {
   const [text, setText] = useState(draft.text);
+  const tRef = useRef(null);
   const first = (draft.studentName || 'your student').split(' ')[0];
+  if (draft.state === 'expired') return <Expired label={`Reply to ${first}`} />;
   if (draft.state === 'sent') {
     return (
       <View style={st.draftDone}>
@@ -89,11 +92,15 @@ export function DraftReply({ draft, onSend, onDiscard }) {
       </View>
       {draft.question ? <Text style={st.draftQ} numberOfLines={2}>“{draft.question}”</Text> : null}
       <TextInput
+        ref={tRef}
         style={st.draftText}
         value={text}
         onChangeText={setText}
         multiline
         editable={!busy}
+        keyboardAppearance="dark"
+        onFocus={() => onEditFocus?.(tRef)}
+        onBlur={() => onEditBlur?.(tRef)}
         accessibilityLabel={`Reply to ${first}, editable`}
       />
       <View style={st.draftRow}>
@@ -110,6 +117,16 @@ export function DraftReply({ draft, onSend, onDiscard }) {
         />
       </View>
     </DomeCard>
+  );
+}
+
+// A card from before the sheet was closed: the lists it pointed at were
+// reloaded (and may have been handled elsewhere), so it can't be used any more.
+function Expired({ label }) {
+  return (
+    <View style={st.expired} accessibilityLabel={`${label}, expired`}>
+      <Text style={st.expiredT} numberOfLines={1}>{label} · Expired</Text>
+    </View>
   );
 }
 
@@ -155,7 +172,16 @@ export async function runAction(a) {
       return editAndApproveFocusPoint(t.id, upd);
     }
     case 'focus:reject': return rejectPendingFocusPoint({ fpId: t.id, studentId: t.studentId, fpName: t.name, reason: a.reason || '' });
-    case 'student:approve_all': return approveAllPendingForStudent(t.id);
+    case 'student:approve_all': {
+      // The points the card counted, one by one (a couple lesson still waiting
+      // for "who is each one for?" is left out). Older context: all of them.
+      if (!Array.isArray(t.fpIds)) return approveAllPendingForStudent(t.id);
+      const done = [];
+      for (const id of t.fpIds) {
+        try { await approveFocusPoint(id); done.push(id); } catch (e) { e.doneIds = done; throw e; }
+      }
+      return undefined;
+    }
     case 'coupleFocus:approve': return approveCoupleFocusPoint(t.id);
     case 'coupleFocus:reject': return rejectCoupleFocusPoint({ fpId: t.id, coupleId: t.coupleId, fpName: t.name, reason: a.reason || '' });
     case 'question:covered': return markQuestionCovered(t.id);
@@ -166,9 +192,13 @@ export async function runAction(a) {
   }
 }
 
-export function ActionCard({ action, onConfirm, onDiscard }) {
+export function ActionCard({ action, onConfirm, onDiscard, onEditFocus, onEditBlur }) {
   const [fields, setFields] = useState(action.fields || null);
   const [reason, setReason] = useState(action.reason ?? null);
+  const nameRef = useRef(null);
+  const subRef = useRef(null);
+  const reasonRef = useRef(null);
+  if (action.state === 'expired') return <Expired label={action.title} />;
   if (action.state === 'done') {
     return <View style={st.draftDone}><Text style={st.draftDoneT}>{action.done} ✓</Text></View>;
   }
@@ -184,12 +214,12 @@ export function ActionCard({ action, onConfirm, onDiscard }) {
       {action.sub ? <Text style={st.draftQ} numberOfLines={3}>{action.sub}</Text> : null}
       {fields ? (
         <>
-          <TextInput style={[st.draftText, { minHeight: 0, fontFamily: Fonts.medium }]} value={fields.name} onChangeText={(name) => setFields((f) => ({ ...f, name }))} editable={!busy} accessibilityLabel="Focus point title" />
-          <TextInput style={st.draftText} value={fields.subtitle} onChangeText={(subtitle) => setFields((f) => ({ ...f, subtitle }))} multiline editable={!busy} accessibilityLabel="Focus point cue" />
+          <TextInput ref={nameRef} style={[st.draftText, { minHeight: 0, fontFamily: Fonts.medium }]} value={fields.name} onChangeText={(name) => setFields((f) => ({ ...f, name }))} editable={!busy} keyboardAppearance="dark" onFocus={() => onEditFocus?.(nameRef)} onBlur={() => onEditBlur?.(nameRef)} accessibilityLabel="Focus point title" />
+          <TextInput ref={subRef} style={st.draftText} value={fields.subtitle} onChangeText={(subtitle) => setFields((f) => ({ ...f, subtitle }))} multiline editable={!busy} keyboardAppearance="dark" onFocus={() => onEditFocus?.(subRef)} onBlur={() => onEditBlur?.(subRef)} accessibilityLabel="Focus point cue" />
         </>
       ) : null}
       {reason != null ? (
-        <TextInput style={st.draftText} value={reason} onChangeText={setReason} multiline editable={!busy} placeholder="Reason (optional)" placeholderTextColor={Dome.fg3} accessibilityLabel="Reason for the student" />
+        <TextInput ref={reasonRef} style={st.draftText} value={reason} onChangeText={setReason} multiline editable={!busy} keyboardAppearance="dark" onFocus={() => onEditFocus?.(reasonRef)} onBlur={() => onEditBlur?.(reasonRef)} placeholder="Reason (optional)" placeholderTextColor={Dome.fg3} accessibilityLabel="Reason for the student" />
       ) : null}
       <View style={st.draftRow}>
         <TouchableOpacity onPress={onDiscard} disabled={busy} style={st.draftNo} accessibilityRole="button">
@@ -208,12 +238,12 @@ export function ActionCard({ action, onConfirm, onDiscard }) {
   );
 }
 
-function Answer({ msg, big, onSource, onCopy, onRate, onDraftSend, onDraftDiscard, onActionConfirm, onActionDiscard }) {
+function Answer({ msg, big, onSource, onCopy, onRate, onDraftSend, onDraftDiscard, onActionConfirm, onActionDiscard, onEditFocus, onEditBlur }) {
   return (
     <View style={{ gap: 12 }}>
       <Text style={big ? st.aBig : st.a}>{msg.content}</Text>
-      {msg.draft ? <DraftReply draft={msg.draft} onSend={onDraftSend} onDiscard={onDraftDiscard} /> : null}
-      {msg.action ? <ActionCard action={msg.action} onConfirm={onActionConfirm} onDiscard={onActionDiscard} /> : null}
+      {msg.draft ? <DraftReply draft={msg.draft} onSend={onDraftSend} onDiscard={onDraftDiscard} onEditFocus={onEditFocus} onEditBlur={onEditBlur} /> : null}
+      {msg.action ? <ActionCard action={msg.action} onConfirm={onActionConfirm} onDiscard={onActionDiscard} onEditFocus={onEditFocus} onEditBlur={onEditBlur} /> : null}
       {msg.source ? (
         <TouchableOpacity style={st.source} onPress={() => onSource(msg.source)} activeOpacity={0.75} accessibilityRole="link">
           <DocIcon />
@@ -304,7 +334,7 @@ export function ThinkingLabel({ style }) {
 
 // The conversation. Memoized: typing in the field re-renders the sheet on every
 // key, and a long conversation used to re-render with it.
-const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate, onDraft, onAction }) {
+const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate, onDraft, onAction, onEditFocus, onEditBlur }) {
   return (
     <>
       {!msgs.length ? <ActivityIndicator color={Dome.gold} style={{ alignSelf: 'flex-start', marginTop: 4 }} /> : null}
@@ -322,12 +352,23 @@ const Messages = memo(function Messages({ msgs, sending, big, onSource, onRate, 
           onDraftDiscard={() => onDraft(i, 'discard')}
           onActionConfirm={(edits) => onAction(i, 'confirm', edits)}
           onActionDiscard={() => onAction(i, 'discard')}
+          onEditFocus={onEditFocus}
+          onEditBlur={onEditBlur}
         />
       )))}
       {sending ? <ThinkingLabel style={st.typing} /> : null}
     </>
   );
 });
+
+// Cards still waiting for a tap become "Expired" (sent / done / dropped ones keep their state).
+function expireCards(msgs) {
+  return msgs.map((m) => {
+    if (m.draft && m.draft.state === 'draft') return { ...m, draft: { ...m.draft, state: 'expired' } };
+    if (m.action && m.action.state === 'ready') return { ...m, action: { ...m.action, state: 'expired' } };
+    return m;
+  });
+}
 
 // ─── The sheet ───────────────────────────────────────────────────────────
 export function AssistantSheet({ visible, role, onClose, navigation, focus = null }) {
@@ -349,6 +390,35 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
+  const contentRef = useRef(null);
+  // Locks that hold between two fast taps (state updates land a render later).
+  const sendingRef = useRef(false);
+  const busyCards = useRef(new Set());
+  const recordingRef = useRef(false);
+  // The card field being edited, and the list's viewport, to keep it above the keyboard.
+  const editingRef = useRef(null);
+  const viewH = useRef(0);
+  const viewY = useRef(0);
+  // A coach's lists (Home, Students, Action needed) refresh after a write made
+  // here. Only coaches have the provider: useCoachData throws for a dancer
+  // (the context is still read on every render, so the hook order holds).
+  let coachRefresh = null;
+  try { coachRefresh = useCoachData().refresh; } catch { coachRefresh = null; }
+  const refreshRef = useRef(null);
+  refreshRef.current = role === 'coach' ? coachRefresh : null;
+  const refreshCoach = () => { try { Promise.resolve(refreshRef.current?.()).catch(() => {}); } catch {} };
+
+  // A recording never outlives the sheet: closing, hiding or unmounting stops
+  // it and gives the audio session back.
+  const stopRecorder = async () => {
+    if (!recordingRef.current) return;
+    recordingRef.current = false;
+    setRecording(false);
+    try { await recorder.stop(); } catch {}
+    try { await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }); } catch {}
+  };
+  const stopRecorderRef = useRef(stopRecorder);
+  stopRecorderRef.current = stopRecorder;
 
   // Where the sheet is: read from the value itself when a drag starts. (A
   // listener isn't enough: closing unmounts the Modal's view, which detaches
@@ -361,6 +431,7 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
   };
   const close = () => {
     Keyboard.dismiss();
+    stopRecorderRef.current();
     Animated.timing(y, { toValue: H, duration: 220, useNativeDriver: false }).start(() => onClose?.());
   };
 
@@ -379,7 +450,9 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
         if (focus?.name) c = withFocus(c, focus);
         if (!alive) return;
         setCtx(c);
-        setMsgs((m) => (m.length ? m : [{ id: newId(), role: 'assistant', content: c.greeting, greeting: true }]));
+        // Reopened: the lists were reloaded and the tags renumbered, so the
+        // cards from before can't be trusted any more. Their text stays.
+        setMsgs((m) => (m.length ? expireCards(m) : [{ id: newId(), role: 'assistant', content: c.greeting, greeting: true }]));
       } catch {
         if (alive) setMsgs((m) => (m.length ? m : [{ role: 'assistant', content: 'Hi! Ask me anything about your dancing.', greeting: true }]));
       }
@@ -388,10 +461,41 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, role, focus?.id]);
 
+  // The keyboard only matters while the sheet is open.
   useEffect(() => {
+    if (!visible) { setKb(0); return undefined; }
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', (e) => setKb(e.endCoordinates.height));
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKb(0));
     return () => { show.remove(); hide.remove(); };
+  }, [visible]);
+
+  // Hidden (closed from outside) or gone: no recording left running.
+  useEffect(() => {
+    if (!visible) stopRecorderRef.current();
+  }, [visible]);
+  useEffect(() => () => { stopRecorderRef.current(); }, []);
+
+  // Keeps the card field being edited above the keyboard: once the keyboard
+  // is up the list is shorter, so it scrolls the field back into view.
+  const reveal = useCallback(() => {
+    const field = editingRef.current?.current;
+    const content = contentRef.current;
+    if (!field || !content || !viewH.current) return;
+    try {
+      field.measureLayout(content, (_x, fy, _w, fh) => {
+        const top = viewY.current;
+        const bottom = top + viewH.current;
+        if (fy + fh + 16 > bottom) scrollRef.current?.scrollTo({ y: fy + fh + 16 - viewH.current, animated: true });
+        else if (fy - 16 < top) scrollRef.current?.scrollTo({ y: Math.max(0, fy - 16), animated: true });
+      }, () => {});
+    } catch {}
+  }, []);
+  const onEditFocus = useCallback((ref) => {
+    editingRef.current = ref;
+    setTimeout(reveal, 120);
+  }, [reveal]);
+  const onEditBlur = useCallback((ref) => {
+    if (editingRef.current === ref) editingRef.current = null;
   }, []);
 
   // Drags move the sheet: up to full, down to half, further down closes.
@@ -435,7 +539,8 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
 
   async function send(text) {
     const q = (text ?? input).trim();
-    if (!q || sending) return;
+    if (!q || sending || sendingRef.current) return;
+    sendingRef.current = true;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setInput('');
     if (!full) snap(TOP_FULL);
@@ -446,11 +551,13 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
       // The opening line lives in the system prompt: the API wants a user turn first.
       // A drafted reply goes back in the history (with its state), so "make it
       // shorter" or "send a different one" works on it.
-      const history = next.filter((m) => !m.greeting && !m.error).slice(-16).map((m) => {
-        if (m.draft) return { role: m.role, content: `${m.content}\n[[REPLY ${m.draft.ref}]]${m.draft.text}[[/REPLY]]${m.draft.state === 'sent' ? '\n(The coach sent this reply.)' : m.draft.state === 'discarded' ? '\n(The coach did not send this reply.)' : ''}` };
-        if (m.action) return { role: m.role, content: `${m.content}\n[[ACTION ${m.action.verb} ${m.action.ref}]][[/ACTION]]${m.action.state === 'done' ? '\n(The coach confirmed it: done.)' : m.action.state === 'discarded' ? '\n(The coach did not do it.)' : ''}` };
+      // chatHistory keeps the last 16 turns, starting on a question.
+      const EXPIRED = '\n(This card expired when the assistant was reopened: its tags are out of date, use the lists above.)';
+      const history = chatHistory(next.filter((m) => !m.greeting && !m.error).map((m) => {
+        if (m.draft) return { role: m.role, content: `${m.content}\n[[REPLY ${m.draft.ref}]]${m.draft.text}[[/REPLY]]${m.draft.state === 'sent' ? '\n(The coach sent this reply.)' : m.draft.state === 'discarded' ? '\n(The coach did not send this reply.)' : m.draft.state === 'expired' ? EXPIRED : ''}` };
+        if (m.action) return { role: m.role, content: `${m.content}\n[[ACTION ${m.action.verb} ${m.action.ref}]][[/ACTION]]${m.action.state === 'done' ? '\n(The coach confirmed it: done.)' : m.action.state === 'discarded' ? '\n(The coach did not do it.)' : m.action.state === 'expired' ? EXPIRED : ''}` };
         return { role: m.role, content: m.content };
-      });
+      }), 16);
       const reply = await callClaudeChat(ctx?.system || 'You are the InBetween app assistant for dancers and coaches.', history, 600);
       // A coach's drafted reply to a student's question comes as [[REPLY Qn]]…[[/REPLY]].
       const { text: withoutDraft, reply: drafted } = splitReply(reply);
@@ -464,6 +571,7 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
     } catch {
       setMsgs((m) => [...m, { role: 'assistant', content: 'I could not answer just now. Check your connection and try again.', error: true }]);
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }
@@ -498,13 +606,24 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
   const onDraft = useCallback(async (i, what, text) => {
     const cur = msgsRef.current[i];
     if (!cur?.draft) return;
+    // One write per card: a second tap before the first lands does nothing.
+    if (busyCards.current.has(i) || cur.draft.state !== 'draft') return;
     const setDraft = (patch) => setMsgs((m) => m.map((x, k) => (k === i ? { ...x, draft: { ...x.draft, ...patch } } : x)));
     if (what === 'discard') { setDraft({ state: 'discarded' }); return; }
+    busyCards.current.add(i);
     setDraft({ state: 'sending', text });
     try {
-      await replyToQuestion(cur.draft.questionId, text);
+      const changed = await replyToQuestion(cur.draft.questionId, text);
+      if (changed === false) {
+        // Answered meanwhile (elsewhere, or on another device): nothing sent.
+        setDraft({ state: 'expired' });
+        refreshCoach();
+        Alert.alert('Already answered', 'This question was answered in the meantime, so nothing was sent.');
+        return;
+      }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setDraft({ state: 'sent', text });
+      refreshCoach();
       // Answered: it leaves the questions the assistant can still reply to.
       setCtx((c) => {
         if (!c?.questions) return c;
@@ -515,6 +634,8 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
     } catch {
       setDraft({ state: 'draft' });
       Alert.alert('Could not send', 'Check your connection and try again.');
+    } finally {
+      busyCards.current.delete(i);
     }
   }, []);
 
@@ -522,14 +643,25 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
   const onAction = useCallback(async (i, what, edits) => {
     const cur = msgsRef.current[i];
     if (!cur?.action) return;
+    // One write per card: a second tap before the first lands does nothing.
+    if (busyCards.current.has(i) || cur.action.state !== 'ready') return;
     const setAction = (patch) => setMsgs((m) => m.map((x, k) => (k === i ? { ...x, action: { ...x.action, ...patch } } : x)));
     if (what === 'discard') { setAction({ state: 'discarded' }); return; }
+    busyCards.current.add(i);
     const a = { ...cur.action, fields: edits?.fields ?? cur.action.fields, reason: edits?.reason ?? cur.action.reason };
     setAction({ state: 'running' });
     try {
-      await runAction(a);
+      const changed = await runAction(a);
+      if (changed === false) {
+        // Already handled elsewhere: nothing was changed.
+        setAction({ state: 'expired' });
+        refreshCoach();
+        Alert.alert('Already done', 'This was handled in the meantime, so nothing changed.');
+        return;
+      }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setAction({ state: 'done' });
+      refreshCoach();
       // Done: it leaves what the assistant can still act on.
       setCtx((c) => {
         if (!c?.targets) return c;
@@ -540,9 +672,20 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
         }
         return { ...c, targets: tg };
       });
-    } catch {
-      setAction({ state: 'ready' });
+    } catch (e) {
+      // Approve all stopped half way: the card keeps only what is left.
+      const doneIds = Array.isArray(e?.doneIds) ? e.doneIds : [];
+      if (doneIds.length && Array.isArray(a.target?.fpIds)) {
+        const left = a.target.fpIds.filter((id) => !doneIds.includes(id));
+        const n = left.length;
+        setAction({ state: 'ready', target: { ...a.target, fpIds: left, pendingCount: n }, title: `Approve ${n} focus point${n > 1 ? 's' : ''} for ${firstOf(a.target.studentName)}` });
+        refreshCoach();
+      } else {
+        setAction({ state: 'ready' });
+      }
       Alert.alert('Could not do it', 'Check your connection and try again.');
+    } finally {
+      busyCards.current.delete(i);
     }
   }, []);
 
@@ -588,10 +731,12 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
         await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
         await recorder.prepareToRecordAsync();
         recorder.record();
+        recordingRef.current = true;
         setRecording(true);
       } catch (e) { Alert.alert('Recording error', e.message); }
       return;
     }
+    recordingRef.current = false;
     setRecording(false);
     setTranscribing(true);
     try {
@@ -640,9 +785,18 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
               contentContainerStyle={st.list}
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
-              onContentSizeChange={() => chatting && scrollRef.current?.scrollToEnd({ animated: true })}
+              scrollEventThrottle={32}
+              onScroll={(e) => { viewY.current = e.nativeEvent.contentOffset.y; }}
+              onLayout={(e) => {
+                viewH.current = e.nativeEvent.layout.height;
+                // The keyboard came up and the list got shorter: keep the edited field in view.
+                if (editingRef.current && kb) reveal();
+              }}
+              onContentSizeChange={() => { if (chatting && !editingRef.current) scrollRef.current?.scrollToEnd({ animated: true }); }}
             >
-              <Messages msgs={msgs} sending={sending} big={!chatting} onSource={onSource} onRate={rate} onDraft={onDraft} onAction={onAction} />
+              <View ref={contentRef} collapsable={false} style={{ gap: 18 }}>
+                <Messages msgs={msgs} sending={sending} big={!chatting} onSource={onSource} onRate={rate} onDraft={onDraft} onAction={onAction} onEditFocus={onEditFocus} onEditBlur={onEditBlur} />
+              </View>
             </ScrollView>
             {/* Half open: the messages are a grab area — a drag moves the sheet, a tap opens it. */}
             {!full ? <View style={StyleSheet.absoluteFill} {...pans.handle.panHandlers} /> : null}
@@ -658,7 +812,7 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
             </ScrollView>
           ) : null}
 
-          <View style={[st.composer, { paddingBottom: kb ? kb + 12 : 34 }]}>
+          <View style={[st.composer, { paddingBottom: kb ? kb + 12 : Math.max(insets.bottom, 16) }]}>
             <TouchableOpacity
               onPress={() => Alert.alert('Coming soon', 'Sending a photo, a video or a file to the assistant is coming soon.')}
               accessibilityRole="button"
@@ -675,13 +829,15 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
                 placeholder={transcribing ? 'Listening back…' : recording ? 'Recording… tap to stop' : (ctx?.placeholder || (role === 'coach' ? 'Ask about your students' : 'Ask about your training'))}
                 placeholderTextColor="#858890"
                 selectionColor={Dome.gold}
-                onFocus={() => { if (!full) snap(TOP_FULL); }}
+                keyboardAppearance="dark"
+                onFocus={() => { editingRef.current = null; if (!full) snap(TOP_FULL); }}
                 returnKeyType="send"
                 onSubmitEditing={() => send()}
                 blurOnSubmit={false}
                 multiline={false}
               />
-              {hasText ? (
+              {/* While recording (or reading it back) the stop button stays, even with text typed. */}
+              {hasText && !recording && !transcribing ? (
                 <TouchableOpacity onPress={() => send()} disabled={sending} accessibilityRole="button" accessibilityLabel="Send" style={st.mic}>
                   <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={[st.round, sending && { opacity: 0.4 }]}><SendIcon /></LinearGradient>
                 </TouchableOpacity>
@@ -701,7 +857,8 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
 }
 
 const st = StyleSheet.create({
-  btn: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', shadowOpacity: 0.55, shadowRadius: 17, shadowOffset: { width: 0, height: 14 } },
+  // No overflow clip here: it cut the button's own shadow (the glass face clips itself).
+  btn: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center', shadowOpacity: 0.55, shadowRadius: 17, shadowOffset: { width: 0, height: 14 } },
   btnImg: { width: 44, height: 44 },
   sheetWrap: { position: 'absolute', left: 0, right: 0 },
   sheet: { flex: 1, shadowColor: '#000', shadowOpacity: 0.6, shadowRadius: 30, shadowOffset: { width: 0, height: -24 } },
@@ -724,6 +881,8 @@ const st = StyleSheet.create({
   draftNoT: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.fg2 },
   draftDone: { alignSelf: 'flex-start', height: 32, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(240,194,74,0.5)', justifyContent: 'center' },
   draftDoneT: { fontFamily: Fonts.medium, fontSize: 13, color: Dome.gold },
+  expired: { alignSelf: 'flex-start', maxWidth: '100%', height: 32, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', justifyContent: 'center' },
+  expiredT: { fontFamily: Fonts.medium, fontSize: 13, color: Dome.fg3 || 'rgba(255,255,255,0.45)' },
   qWrap: { alignSelf: 'flex-end', maxWidth: '78%', paddingVertical: 12, paddingHorizontal: 16, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderBottomLeftRadius: 22, borderBottomRightRadius: 6, backgroundColor: '#FFFFFF' },
   q: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 22, color: '#000000' },
   source: { alignSelf: 'flex-start', height: 32, paddingLeft: 10, paddingRight: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', flexDirection: 'row', alignItems: 'center', gap: 7, maxWidth: '100%' },

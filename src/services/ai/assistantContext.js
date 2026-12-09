@@ -12,6 +12,7 @@ import {
 } from '../../storage/storage';
 import { getMyStudents, getPendingQuestions, getPendingFocusPoints, getPendingCoachRequests } from '../../storage/coachStorage';
 import { getPendingCoupleFocusPoints } from '../../storage/coupleStorage';
+import { getPendingCoupleLessons } from '../couple/coachAudience';
 import { longDate } from '../../utils/dates';
 
 const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
@@ -222,7 +223,7 @@ ${REF_RULE}`;
 export async function loadCoachAssistant() {
   const { data: auth } = await supabase.auth.getUser();
   const coachId = auth?.user?.id || null;
-  const [students, questions, meRow, taste, pendingFps, pendingCouple, linkReqs] = await Promise.all([
+  const [students, questions, meRow, taste, pendingFpsAll, pendingCoupleAll, linkReqs, coupleLessons] = await Promise.all([
     getMyStudents().catch(() => []),
     getPendingQuestions().catch(() => []),
     coachId
@@ -232,7 +233,16 @@ export async function loadCoachAssistant() {
     getPendingFocusPoints().catch(() => []),
     getPendingCoupleFocusPoints().catch(() => []),
     getPendingCoachRequests().catch(() => []),
+    // Couple lessons whose points still wait for "who is each one for?"
+    // (Action needed): their points are not the assistant's to approve.
+    getPendingCoupleLessons().catch(() => []),
   ]);
+  const waitingClass = new Set((coupleLessons || []).map((l) => l.classInputId).filter(Boolean));
+  const waitingPoint = new Set((coupleLessons || []).flatMap((l) => (l.points || []).map((p) => p.id)).filter(Boolean));
+  const notWaiting = (f) => !waitingPoint.has(f.id) && !(f.source_class_input_id && waitingClass.has(f.source_class_input_id));
+  const pendingFps = (pendingFpsAll || []).filter(notWaiting);
+  const pendingCouple = (pendingCoupleAll || []).filter(notWaiting);
+  const coupleWaitingCount = (coupleLessons || []).length;
 
   const firstName = first(meRow?.name);
   const list = (students || []).map((s, i) => ({ ...s, ref: `S${i + 1}` }));
@@ -262,6 +272,9 @@ export async function loadCoachAssistant() {
   const cfpLines = cfpList.map((f) => `[${f.ref}] for the couple ${f.coupleName}: "${clip(f.name, 60)}"${f.subtitle ? ` — ${clip(f.subtitle, 140)}` : ''}`).join('\n');
   const reqLines = reqList.map((r) => `[${r.ref}] ${r.name} asks to be your ${r.category ? `${r.category} ` : ''}student`).join('\n');
   const questionLines = qList.map((q) => `[${q.ref}] ${q.studentName}: "${clip(q.message, 240)}"`).join('\n');
+  const coupleWaitLine = coupleWaitingCount
+    ? `\nCOUPLE LESSONS WAITING: ${word(coupleWaitingCount)} couple lesson${coupleWaitingCount > 1 ? 's' : ''} need the coach to choose who each focus point is for. That is done in Action needed, not here: never propose an action on them.\n`
+    : '';
 
   const parts = [];
   if (fpCount) parts.push(`${word(fpCount)} focus point${fpCount > 1 ? 's' : ''} to validate${toValidate.length === 1 ? ` for ${first(toValidate[0].name)}` : ''}`);
@@ -277,7 +290,7 @@ TODAY: ${longDate(new Date().toISOString())}
 
 STUDENTS
 ${studentLines}
-${questionLines ? `\nQUESTIONS WAITING FOR AN ANSWER\n${questionLines}\n` : ''}${fpLines ? `\nFOCUS POINTS WAITING FOR YOUR VALIDATION\n${fpLines}\n` : ''}${cfpLines ? `\nCOUPLE FOCUS POINTS WAITING FOR YOUR VALIDATION\n${cfpLines}\n` : ''}${reqLines ? `\nSTUDENTS ASKING TO LINK WITH YOU\n${reqLines}\n` : ''}
+${questionLines ? `\nQUESTIONS WAITING FOR AN ANSWER\n${questionLines}\n` : ''}${fpLines ? `\nFOCUS POINTS WAITING FOR YOUR VALIDATION\n${fpLines}\n` : ''}${cfpLines ? `\nCOUPLE FOCUS POINTS WAITING FOR YOUR VALIDATION\n${cfpLines}\n` : ''}${reqLines ? `\nSTUDENTS ASKING TO LINK WITH YOU\n${reqLines}\n` : ''}${coupleWaitLine}
 You opened the conversation with: "${greeting}"
 
 ${taste}
@@ -309,11 +322,35 @@ ${ACTION_RULE}`;
       ...Object.fromEntries(fpList.map((f) => [f.ref, { type: 'focus', id: f.id, studentId: f.user_id, studentName: f.studentName, name: f.name, subtitle: f.subtitle || '' }])),
       ...Object.fromEntries(cfpList.map((f) => [f.ref, { type: 'coupleFocus', id: f.id, coupleId: f.couple_id, coupleName: f.coupleName, name: f.name, subtitle: f.subtitle || '' }])),
       ...Object.fromEntries(reqList.map((r) => [r.ref, { type: 'request', id: r.id, studentName: r.name, category: r.category || null }])),
-      ...Object.fromEntries(list.map((s) => [s.ref, { type: 'student', id: s.id, studentName: s.name, pendingCount: fpList.filter((f) => f.user_id === s.id).length }])),
+      // Approve all: every point waiting for that student (the full list, not
+      // the 30 shown above), by id, so the card's count is what gets approved.
+      ...Object.fromEntries(list.map((s) => {
+        const ids = pendingFps.filter((f) => f.user_id === s.id).map((f) => f.id);
+        return [s.ref, { type: 'student', id: s.id, studentName: s.name, pendingCount: ids.length, fpIds: ids }];
+      })),
     },
     userId: coachId,
   };
 }
+
+// The conversation as the API wants it: at most `max` turns, starting on a
+// user turn (a slice can begin on an answer → 400), and never two turns of
+// the same role in a row (a dropped error answer leaves two questions).
+// Input: [{ role, content }] already stripped of the greeting and errors.
+// chatHistory:start
+export function chatHistory(turns, max = 16) {
+  let out = (turns || []).filter((t) => t && (t.role === 'user' || t.role === 'assistant') && String(t.content ?? '').trim());
+  out = out.slice(-max);
+  while (out.length && out[0].role !== 'user') out = out.slice(1);
+  const merged = [];
+  for (const t of out) {
+    const last = merged[merged.length - 1];
+    if (last && last.role === t.role) last.content = `${last.content}\n\n${t.content}`;
+    else merged.push({ role: t.role, content: String(t.content) });
+  }
+  return merged;
+}
+// chatHistory:end
 
 // "Tue 17 Nov"
 function shortDay(iso) {

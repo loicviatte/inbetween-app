@@ -26,8 +26,8 @@ export function PairAvatars({ left, right, linked = false, style }) {
         <LinearGradient colors={['rgba(249,223,155,0.2)', Dome.goldSoft, 'rgba(249,223,155,0.2)']}
           start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={p.joinGold} />
       ) : (
-        <LinearGradient colors={['rgba(255,255,255,0.5)', 'rgba(255,255,255,0.15)']}
-          start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={p.join} />
+          <LinearGradient colors={['rgba(255,255,255,0.5)', 'rgba(255,255,255,0.15)']}
+            start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={p.join} />
       )}
       <View style={[p.av, !linked && p.avGuest]}><Text style={p.avT} allowFontScaling={false}>{right}</Text></View>
     </View>
@@ -36,9 +36,13 @@ export function PairAvatars({ left, right, linked = false, style }) {
 
 const plural = (n, one, many) => (n === 1 ? one : many);
 
+// onJoin: the same landing for someone already signed in (an invite link
+// opened in the app, or a guest code typed in Links): "Join" + "Not now"
+// instead of the account actions. Nothing is claimed before "Join".
 export default function InviteLanding({
   preview, code, top, bottom,
   onCreate, onMinor, onSignIn, onBack,
+  onJoin, onNotNow, joining = false, joinError = '',
   sheetOpen, onCloseSheet, onParentCode, onParentLink,
 }) {
   const inviter = preview?.inviter_first_name || 'Your partner';
@@ -78,6 +82,16 @@ export default function InviteLanding({
       </View>
 
       {/* the board hides the actions while the sheet is up */}
+      {onJoin ? (
+        <View style={p.foot}>
+          {joinError ? <Text style={p.joinErr} accessibilityLiveRegion="polite">{joinError}</Text> : null}
+          <GoldButton label={joining ? 'Joining…' : 'Join'} onPress={() => !joining && onJoin()} disabled={joining}
+            height={58} full textStyle={p.goldT} />
+          <TouchableOpacity style={[cs.ghost, p.ghost]} onPress={onNotNow} disabled={joining} activeOpacity={0.7} accessibilityRole="button">
+            <Text style={cs.ghostTxt}>Not now</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
       <View style={[p.foot, sheetOpen && { opacity: 0 }]} pointerEvents={sheetOpen ? 'none' : 'auto'}>
         <GoldButton label="Create my account" onPress={onCreate} height={58} full textStyle={p.goldT} />
         <TouchableOpacity style={[cs.ghost, p.ghost]} onPress={onMinor} activeOpacity={0.7} accessibilityRole="button">
@@ -90,6 +104,7 @@ export default function InviteLanding({
           </TouchableOpacity>
         </View>
       </View>
+      )}
 
       {/* only when the code was typed in the app: the link itself opens here */}
       {onBack ? (
@@ -144,6 +159,7 @@ const p = StyleSheet.create({
   foot: { paddingHorizontal: Dome.side, gap: 6 },
   goldT: { fontSize: 18 },
   ghost: { height: 52, borderRadius: 26, marginTop: 4 },
+  joinErr: { marginBottom: 8, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.danger },
   signRow: { height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
   signQ: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
   signBtn: { height: 44, justifyContent: 'center' },

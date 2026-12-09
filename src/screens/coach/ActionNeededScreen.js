@@ -7,30 +7,11 @@ import {
   ScrollView,
   ActivityIndicator,
   Modal,
-  LayoutAnimation,
-  Platform,
-  UIManager,
   Alert,
   Animated,
   Easing,
+  BackHandler,
 } from 'react-native';
-
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
-
-const EXPAND_ANIMATION = {
-  duration: 220,
-  update: { type: LayoutAnimation.Types.easeInEaseOut },
-  create: {
-    type: LayoutAnimation.Types.easeInEaseOut,
-    property: LayoutAnimation.Properties.opacity,
-  },
-  delete: {
-    type: LayoutAnimation.Types.easeInEaseOut,
-    property: LayoutAnimation.Properties.opacity,
-  },
-};
 import { Pressable } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -46,7 +27,6 @@ import {
   getPendingFocusPoints,
   approveFocusPoint,
   editAndApproveFocusPoint,
-  approveAllPendingForStudent,
   rejectPendingFocusPoint,
   getReconcileNeeded,
   applyReconcile,
@@ -55,8 +35,8 @@ import {
 import {
   getPendingCoupleFocusPoints,
   approveCoupleFocusPoint,
+  editAndApproveCoupleFocusPoint,
   rejectCoupleFocusPoint,
-  approveAllPendingCoupleFocusPoints,
 } from '../../storage/coupleStorage';
 import FocusPointEditSheet from '../../components/FocusPointEditSheet';
 import QuestionSheet, { splitFocusTag } from '../../components/coach/QuestionSheet';
@@ -113,14 +93,63 @@ export default function ActionNeededScreen({ navigation, route }) {
   // Couple lessons whose points need a recipient (DC-Couple-Validate). Only
   // once the server side is live (AUDIENCE_LIVE); until then this stays empty
   // and the screen is exactly the old list.
+  // They show as one card each in "To validate"; tapping one opens the "Who is
+  // each one for?" view, whose Back returns here. A notification naming a
+  // lesson (route.params.classInputId) opens that lesson straight away.
   const [coupleLessons, setCoupleLessons] = useState([]);
+  const [coupleLessonsLoaded, setCoupleLessonsLoaded] = useState(!AUDIENCE_LIVE);
+  const [openLessonId, setOpenLessonId] = useState(route?.params?.classInputId || null);
   const [coupleBusy, setCoupleBusy] = useState(false);
   const [editingCouplePoint, setEditingCouplePoint] = useState(null); // { point, apply }
   const loadCoupleLessons = useCallback(() => {
     if (!AUDIENCE_LIVE) return;
-    getPendingCoupleLessons().then(setCoupleLessons).catch(() => setCoupleLessons([]));
+    getPendingCoupleLessons()
+      .then(setCoupleLessons)
+      .catch(() => setCoupleLessons([]))
+      .finally(() => setCoupleLessonsLoaded(true));
   }, []);
   useEffect(() => { loadCoupleLessons(); }, [loadCoupleLessons]);
+  // A new deep link (same screen, new params) opens its lesson.
+  useEffect(() => {
+    if (route?.params?.classInputId) setOpenLessonId(route.params.classInputId);
+  }, [route?.params?.classInputId]);
+
+  // One write at a time: every write button checks this before it acts, so a
+  // double tap (or two cards at once) never fires the same write twice.
+  const busyRef = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const runWrite = useCallback(async (fn, failTitle = 'Could not save') => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      Alert.alert(failTitle, e?.message && !/fetch|network/i.test(e.message)
+        ? e.message
+        : 'Check your connection and try again.');
+      return false;
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, []);
+
+  // route.params.tab ('focus' | 'questions' | 'merge' | 'reconcile'): the list
+  // scrolls to that section once it is on screen.
+  const scrollRef = useRef(null);
+  const sectionY = useRef({});
+  const tabDone = useRef(false);
+  const wantTab = route?.params?.tab || null;
+  const onSectionLayout = (key) => (e) => {
+    sectionY.current[key] = e.nativeEvent.layout.y;
+    if (!tabDone.current && wantTab === key && scrollRef.current) {
+      tabDone.current = true;
+      // The first section sits under the hero: nothing to scroll.
+      if (key !== 'focus') scrollRef.current.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 12), animated: true });
+    }
+  };
 
   // Approve motion (DC-Motion-Approve): an approved card confirms, slides out,
   // and the list closes up; only then does it leave the data. key → 'out'
@@ -241,25 +270,16 @@ export default function ActionNeededScreen({ navigation, route }) {
 
   // Actions. Group focus points are aggregated in the UI (1 card per
   // shared_group_id), so handlers must operate on all underlying rows when
-  // an aggregate is passed via `_rows`.
-  const handleApprove = async (fpId) => {
-    try {
-      await approveFocusPoint(fpId);
-      animateOut(`fp-${fpId}`, () => setPendingFPs(prev => prev.filter(fp => fp.id !== fpId)));
-      setDone((d) => ({ ...d, approved: d.approved + 1 }));
-      refresh();
-    } catch {}
-  };
-
-  const handleApproveGroup = async (rowIds, animKey) => {
-    try {
-      await Promise.all(rowIds.map(id => approveFocusPoint(id)));
-      const set = new Set(rowIds);
-      animateOut(animKey, () => setPendingFPs(prev => prev.filter(fp => !set.has(fp.id))));
-      setDone((d) => ({ ...d, approved: d.approved + 1 }));
-      refresh();
-    } catch {}
-  };
+  // an aggregate is passed via `_rows`. Every write goes through runWrite (one
+  // at a time, an Alert when it fails); a point someone already handled
+  // elsewhere simply leaves the list.
+  const handleApproveRows = (rowIds, animKey) => runWrite(async () => {
+    for (const id of rowIds) await approveFocusPoint(id);
+    const set = new Set(rowIds);
+    animateOut(animKey, () => setPendingFPs(prev => prev.filter(fp => !set.has(fp.id))));
+    setDone((d) => ({ ...d, approved: d.approved + 1 }));
+    refresh();
+  }, 'Could not approve');
 
   // Approve flow goes through a confirmation modal: tapping "Approve" on a
   // card opens the sheet via openApprove*, and the sheet's "Yes, send"
@@ -274,16 +294,14 @@ export default function ActionNeededScreen({ navigation, route }) {
   };
 
   const handleConfirmApprove = async () => {
-    if (!approvingFp) return;
-    if (approvingFp._rows) {
-      await handleApproveGroup(
-        approvingFp._rows.map(r => r.id),
-        `g-${approvingFp.shared_group_id || approvingFp.id}`,
-      );
-    } else {
-      await handleApprove(approvingFp.id);
-    }
+    if (!approvingFp || busyRef.current) return;
+    const fp = approvingFp;
     setApprovingFp(null);
+    if (fp._rows) {
+      await handleApproveRows(fp._rows.map(r => r.id), `g-${fp.shared_group_id || fp.id}`);
+    } else {
+      await handleApproveRows([fp.id], `fp-${fp.id}`);
+    }
   };
 
   const handleReject = (fp) => {
@@ -292,52 +310,46 @@ export default function ActionNeededScreen({ navigation, route }) {
 
   const handleConfirmReject = async (reason) => {
     if (!rejectingFp) return;
-    const rows = rejectingFp._rows || [{ id: rejectingFp.id, user_id: rejectingFp.user_id }];
-    try {
-      await Promise.all(rows.map(r => rejectPendingFocusPoint({
-        fpId: r.id,
-        studentId: r.user_id,
-        fpName: rejectingFp.name,
-        reason,
-      })));
+    const target = rejectingFp;
+    const rows = target._rows || [{ id: target.id, user_id: target.user_id }];
+    await runWrite(async () => {
+      for (const r of rows) {
+        await rejectPendingFocusPoint({ fpId: r.id, studentId: r.user_id, fpName: target.name, reason });
+      }
       const set = new Set(rows.map(r => r.id));
       setPendingFPs(prev => prev.filter(fp => !set.has(fp.id)));
       setRejectingFp(null);
       refresh();
-    } catch {}
+    }, 'Could not decline');
   };
 
   const handleSaveEdit = async (fpId, updates) => {
-    const rowIds = editingFp?._rows ? editingFp._rows.map(r => r.id) : [fpId];
-    try {
-      await Promise.all(rowIds.map(id => editAndApproveFocusPoint(id, updates)));
-      const set = new Set(rowIds);
-      setPendingFPs(prev => prev.filter(fp => !set.has(fp.id)));
+    const target = editingFp;
+    // On failure runWrite alerts and the edit sheet stays open with the text.
+    await runWrite(async () => {
+      if (target?.couple_id) {
+        // A couple's shared point lives in couple_focus_points.
+        await editAndApproveCoupleFocusPoint(fpId, updates);
+        setPendingCoupleFPs(prev => prev.filter(x => x.id !== fpId));
+      } else {
+        const rowIds = target?._rows ? target._rows.map(r => r.id) : [fpId];
+        for (const id of rowIds) await editAndApproveFocusPoint(id, updates);
+        const set = new Set(rowIds);
+        setPendingFPs(prev => prev.filter(fp => !set.has(fp.id)));
+      }
+      setDone((d) => ({ ...d, approved: d.approved + 1 }));
       setEditingFp(null);
       refresh();
-    } catch {}
-  };
-
-  const handleApproveAll = async () => {
-    try {
-      const studentIds = [...new Set(pendingFPs.map(fp => fp.user_id).filter(Boolean))];
-      await Promise.all(studentIds.map(id => approveAllPendingForStudent(id)));
-      setPendingFPs([]);
-      const coupleIds = [...new Set(pendingCoupleFPs.map(fp => fp.couple_id).filter(Boolean))];
-      await Promise.all(coupleIds.map(id => approveAllPendingCoupleFocusPoints(id)));
-      setPendingCoupleFPs([]);
-      refresh();
-    } catch {}
+    }, 'Could not approve');
   };
 
   // ── Couple focus point review ──
-  const handleApproveCouple = async (fp) => {
-    try {
-      await approveCoupleFocusPoint(fp.id);
-      animateOut(`c-${fp.id}`, () => setPendingCoupleFPs(prev => prev.filter(x => x.id !== fp.id)));
-      refresh();
-    } catch {}
-  };
+  const handleApproveCouple = (fp) => runWrite(async () => {
+    await approveCoupleFocusPoint(fp.id);
+    animateOut(`c-${fp.id}`, () => setPendingCoupleFPs(prev => prev.filter(x => x.id !== fp.id)));
+    setDone((d) => ({ ...d, approved: d.approved + 1 }));
+    refresh();
+  }, 'Could not approve');
 
   const handleRejectCouple = (fp) => {
     Alert.alert(
@@ -348,13 +360,11 @@ export default function ActionNeededScreen({ navigation, route }) {
         {
           text: 'Decline',
           style: 'destructive',
-          onPress: async () => {
-            try {
-              await rejectCoupleFocusPoint({ fpId: fp.id, coupleId: fp.couple_id, fpName: fp.name });
-              setPendingCoupleFPs(prev => prev.filter(x => x.id !== fp.id));
-              refresh();
-            } catch {}
-          },
+          onPress: () => runWrite(async () => {
+            await rejectCoupleFocusPoint({ fpId: fp.id, coupleId: fp.couple_id, fpName: fp.name });
+            setPendingCoupleFPs(prev => prev.filter(x => x.id !== fp.id));
+            refresh();
+          }, 'Could not decline'),
         },
       ],
     );
@@ -367,67 +377,79 @@ export default function ActionNeededScreen({ navigation, route }) {
       .catch(() => setFocusPopup((p) => (p ? { ...p, ctx: { focus: null } } : p)));
   };
 
-  const handleMerge = async (mr) => {
-    try {
-      // Keep focus_a, delete focus_b, mark merged. Carry focus_b's
-      // class_input_id onto focus_a so the readiness card anchors to the
-      // class that surfaced this merge (otherwise focus_a stays pinned to
-      // its original creation class and disappears from the latest
-      // private's checklist). source_class_input_id locks the original
-      // creation class — backfilled from focus_a.class_input_id for legacy
-      // rows where it was never set.
-      const a = mr.focusA;
-      const b = mr.focusB;
-      if (a && b?.class_input_id) {
-        await supabase
-          .from('focus_points')
-          .update({
-            class_input_id: b.class_input_id,
-            source_class_input_id: a.source_class_input_id ?? a.class_input_id ?? b.class_input_id,
-          })
-          .eq('id', mr.focus_a);
-      }
-      await supabase.from('focus_points').update({ is_deleted: true, status: 'past' }).eq('id', mr.focus_b);
-      await supabase.from('merge_requests').update({ status: 'merged', resolved_at: new Date().toISOString(), resolved_by: 'coach' }).eq('id', mr.id);
-      setMergeRequests(prev => prev.filter(m => m.id !== mr.id));
-      setDone((d) => ({ ...d, merged: d.merged + 1 }));
-      refresh();
-    } catch {}
-  };
+  const handleMerge = (mr) => runWrite(async () => {
+    // Keep focus_a, delete focus_b, mark merged. Carry focus_b's
+    // class_input_id onto focus_a so the readiness card anchors to the
+    // class that surfaced this merge (otherwise focus_a stays pinned to
+    // its original creation class and disappears from the latest
+    // private's checklist). source_class_input_id locks the original
+    // creation class — backfilled from focus_a.class_input_id for legacy
+    // rows where it was never set.
+    const a = mr.focusA;
+    const b = mr.focusB;
+    if (a && b?.class_input_id) {
+      const { error } = await supabase
+        .from('focus_points')
+        .update({
+          class_input_id: b.class_input_id,
+          source_class_input_id: a.source_class_input_id ?? a.class_input_id ?? b.class_input_id,
+        })
+        .eq('id', mr.focus_a);
+      if (error) throw error;
+    }
+    const { error: delErr } = await supabase.from('focus_points').update({ is_deleted: true, status: 'past' }).eq('id', mr.focus_b);
+    if (delErr) throw delErr;
+    const { error: mrErr } = await supabase.from('merge_requests').update({ status: 'merged', resolved_at: new Date().toISOString(), resolved_by: 'coach' }).eq('id', mr.id);
+    if (mrErr) throw mrErr;
+    setMergeRequests(prev => prev.filter(m => m.id !== mr.id));
+    setDone((d) => ({ ...d, merged: d.merged + 1 }));
+    refresh();
+  }, 'Could not merge');
 
-  const handleRejectMerge = async (mr) => {
-    try {
-      // "Keep both" means the new (incoming) focus point is NOT a duplicate
-      // after all, so send it through the normal coach review flow: bump it
-      // to pending_coach with a fresh deadline. The older (existing) one is
-      // left alone — it's already published.
-      const a = mr.focusA;
-      const b = mr.focusB;
-      const olderFirst = a && b && new Date(a.created_at) <= new Date(b.created_at);
-      const incoming = olderFirst ? b : a;
+  const handleRejectMerge = (mr) => runWrite(async () => {
+    // "Keep both" means the new (incoming) focus point is NOT a duplicate
+    // after all, so send it through the normal coach review flow: bump it
+    // to pending_coach with a fresh deadline. The older (existing) one is
+    // left alone — it's already published.
+    const a = mr.focusA;
+    const b = mr.focusB;
+    const olderFirst = a && b && new Date(a.created_at) <= new Date(b.created_at);
+    const incoming = olderFirst ? b : a;
 
-      if (incoming) {
-        const deadline = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
-        await supabase
-          .from('focus_points')
-          .update({ status: 'pending_coach', coach_review_deadline: deadline })
-          .eq('id', incoming.id);
-      }
+    if (incoming) {
+      const deadline = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+      const { error } = await supabase
+        .from('focus_points')
+        .update({ status: 'pending_coach', coach_review_deadline: deadline })
+        .eq('id', incoming.id);
+      if (error) throw error;
+    }
 
-      await supabase.from('merge_requests')
-        .update({ status: 'rejected', resolved_at: new Date().toISOString(), resolved_by: 'coach' })
-        .eq('id', mr.id);
-      setMergeRequests(prev => prev.filter(m => m.id !== mr.id));
-      loadData();
-      refresh();
-    } catch {}
-  };
+    const { error: mrErr } = await supabase.from('merge_requests')
+      .update({ status: 'rejected', resolved_at: new Date().toISOString(), resolved_by: 'coach' })
+      .eq('id', mr.id);
+    if (mrErr) throw mrErr;
+    setMergeRequests(prev => prev.filter(m => m.id !== mr.id));
+    loadData();
+    refresh();
+  }, 'Could not save');
 
   // ── What's waiting, in the order the coach should meet it ────────────────
+  // A couple lesson waiting for "who is each one for?" is ONE card; its points
+  // never show again as loose cards below it.
+  const lessonPointIds = new Set();
+  const lessonCouplePointIds = new Set();
+  for (const l of coupleLessons) {
+    for (const p of l.points || []) {
+      (p.table === 'couple_focus_points' ? lessonCouplePointIds : lessonPointIds).add(p.id);
+    }
+  }
+  const listFPs = pendingFPs.filter((fp) => !lessonPointIds.has(fp.id));
+  const listCoupleFPs = pendingCoupleFPs.filter((fp) => !lessonCouplePointIds.has(fp.id));
   // Group focus points sharing a shared_group_id are one card listing the
   // whole group, not one card per student row.
   const groupAggMap = new Map();
-  for (const fp of pendingFPs) {
+  for (const fp of listFPs) {
     if (!fp.group_fp) continue;
     const key = fp.shared_group_id || `single-${fp.id}`;
     if (!groupAggMap.has(key)) groupAggMap.set(key, { ...fp, _rows: [], _students: [] });
@@ -437,24 +459,53 @@ export default function ActionNeededScreen({ navigation, route }) {
     if (student) agg._students.push(student);
   }
   const groupAggregates = Array.from(groupAggMap.values());
-  const soloFPs = pendingFPs.filter((fp) => !fp.group_fp);
+  const soloFPs = listFPs.filter((fp) => !fp.group_fp);
+  const lessonCards = AUDIENCE_LIVE ? coupleLessons : [];
+  const lessonPoints = lessonCards.reduce((n, l) => n + (l.points?.length || 0), 0);
   // Every card still on screen (an approved one stays until it has left)…
   const validateKeys = [
     ...groupAggregates.map((agg) => `g-${agg.shared_group_id || agg.id}`),
     ...soloFPs.map((fp) => `fp-${fp.id}`),
-    ...pendingCoupleFPs.map((fp) => `c-${fp.id}`),
+    ...listCoupleFPs.map((fp) => `c-${fp.id}`),
   ];
-  const toValidateAll = validateKeys.length;
-  // …but the counts drop as soon as it is on its way out.
-  const toValidate = validateKeys.filter((k) => leaving[k] !== 'gone').length;
+  const toValidateAll = validateKeys.length + lessonCards.length;
+  // …but the counts drop as soon as it is on its way out. A couple lesson
+  // counts its points, as Home does (CoachDataContext · countToValidate).
+  const toValidate = validateKeys.filter((k) => leaving[k] !== 'gone').length + lessonPoints;
   const otherWaiting = questions.length + mergeRequests.length + reconcileGroups.length;
   const totalCount = toValidate + otherWaiting;
-  const allClear = !fpLoading && toValidateAll + otherWaiting === 0;
+  const loadingAny = fpLoading || !coupleLessonsLoaded;
+  const allClear = !loadingAny && toValidateAll + otherWaiting === 0;
   // The last card going takes the whole section with it.
-  const validateClosing = toValidateAll > 0 && validateKeys.every((k) => leaving[k] === 'gone');
+  const validateClosing = validateKeys.length > 0 && lessonCards.length === 0
+    && validateKeys.every((k) => leaving[k] === 'gone');
+
+  // "Approve all": exactly the cards on screen that a plain yes settles — not a
+  // couple lesson (it needs its recipients), not a point the dancer marked
+  // "not sure it's mine" (it needs a decision of its own).
+  const bulkGroups = groupAggregates.filter((agg) => agg.student_flag !== 'unsure' && !leaving[`g-${agg.shared_group_id || agg.id}`]);
+  const bulkSolo = soloFPs.filter((fp) => fp.student_flag !== 'unsure' && !leaving[`fp-${fp.id}`]);
+  const bulkCouple = listCoupleFPs.filter((fp) => !leaving[`c-${fp.id}`]);
+  const bulkCount = bulkGroups.length + bulkSolo.length + bulkCouple.length;
+  const handleApproveAll = () => runWrite(async () => {
+    const rowIds = [...bulkGroups.flatMap((g) => g._rows.map((r) => r.id)), ...bulkSolo.map((fp) => fp.id)];
+    const coupleIds = bulkCouple.map((fp) => fp.id);
+    const failed = [];
+    for (const id of rowIds) {
+      try { await approveFocusPoint(id); } catch (e) { failed.push(e); }
+    }
+    for (const id of coupleIds) {
+      try { await approveCoupleFocusPoint(id); } catch (e) { failed.push(e); }
+    }
+    setDone((d) => ({ ...d, approved: d.approved + Math.max(0, bulkCount - failed.length) }));
+    await loadData();
+    refresh();
+    if (failed.length) {
+      throw new Error(`${failed.length} of ${rowIds.length + coupleIds.length} could not be approved. They are still in the list.`);
+    }
+  }, 'Not all approved');
 
   const expand = (key) => {
-    LayoutAnimation.configureNext(EXPAND_ANIMATION);
     setExpandedId(expandedId === key ? null : key);
   };
 
@@ -469,35 +520,72 @@ export default function ActionNeededScreen({ navigation, route }) {
   const nonZero = allStats.filter(([n]) => n > 0);
   const heroStats = nonZero.length >= 2 ? nonZero.slice(0, 2) : allStats.slice(0, 2);
 
-  // ── A couple lesson first: who is each one for? ──
-  const coupleLesson = AUDIENCE_LIVE && coupleLessons.length > 0
-    ? coupleLessons.find((l) => l.classInputId === route?.params?.classInputId) || coupleLessons[0]
+  // ── A couple lesson, opened: who is each one for? ──
+  const coupleLesson = AUDIENCE_LIVE && openLessonId
+    ? coupleLessons.find((l) => l.classInputId === openLessonId) || null
     : null;
+  const closeCoupleLesson = useCallback(() => setOpenLessonId(null), []);
+  // Android back from the lesson view returns to the list, not out of the screen.
+  useEffect(() => {
+    if (!coupleLesson) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { closeCoupleLesson(); return true; });
+    return () => sub.remove();
+  }, [coupleLesson, closeCoupleLesson]);
+
   const approveCoupleLesson = async (points) => {
-    if (!coupleLesson || coupleBusy) return;
+    if (!coupleLesson || coupleBusy || busyRef.current) return;
+    const lesson = coupleLesson;
+    busyRef.current = true;
     setCoupleBusy(true);
+    const doneKeys = new Set();
+    let approved = 0;
     try {
       // One call per point: sets who it is for, moves it if needed, approves.
-      // A guest's and the couple's points leave the coach's hands here.
+      // A guest's and the couple's points leave the coach's hands here. A
+      // declined point is rejected where it sits.
       for (const p of points) {
-        await setFocusAudience({
-          table: p.table,
-          id: p.id,
-          audience: p.audience,
-          approve: true,
-          name: p.edited ? p.name : null,
-          subtitle: p.edited ? p.subtitle : null,
-        });
+        if (p.declined) {
+          if (p.table === 'couple_focus_points') {
+            await rejectCoupleFocusPoint({ fpId: p.id, coupleId: lesson.coupleId, fpName: p.name });
+          } else {
+            const owner = p.audience === 'b' ? lesson.b?.id : lesson.a?.id;
+            await rejectPendingFocusPoint({ fpId: p.id, studentId: owner, fpName: p.name });
+          }
+        } else {
+          await setFocusAudience({
+            table: p.table,
+            id: p.id,
+            audience: p.audience,
+            approve: true,
+            name: p.edited ? p.name : null,
+            subtitle: p.edited ? p.subtitle : null,
+          });
+          approved += 1;
+        }
+        doneKeys.add(p.key);
       }
-      setDone((d) => ({ ...d, approved: d.approved + points.length }));
-      setCoupleLessons((ls) => ls.filter((l) => l.classInputId !== coupleLesson.classInputId));
+      setCoupleLessons((ls) => ls.filter((l) => l.classInputId !== lesson.classInputId));
+      setOpenLessonId(null);
+    } catch (e) {
+      // What went through stays done: the lesson keeps only what is left, with
+      // the coach's choices for it.
+      setCoupleLessons((ls) => ls.map((l) => (l.classInputId !== lesson.classInputId ? l : {
+        ...l,
+        points: points.filter((p) => !doneKeys.has(p.key)),
+      })));
+      Alert.alert(
+        doneKeys.size ? 'Not all saved' : 'Could not approve',
+        doneKeys.size
+          ? `${doneKeys.size} of ${points.length} went through. The rest are still here — try again.`
+          : 'Check your connection and try again.',
+      );
+    } finally {
+      if (approved) setDone((d) => ({ ...d, approved: d.approved + approved }));
+      busyRef.current = false;
+      setCoupleBusy(false);
       loadData();
       refresh();
-    } catch (e) {
-      Alert.alert('Could not approve', 'Check your connection and try again.');
-      loadCoupleLessons();
     }
-    setCoupleBusy(false);
   };
   if (coupleLesson) {
     return (
@@ -506,7 +594,8 @@ export default function ActionNeededScreen({ navigation, route }) {
           key={coupleLesson.classInputId}
           lesson={coupleLesson}
           busy={coupleBusy}
-          onBack={() => navigation.goBack()}
+          backLabel="Action needed"
+          onBack={closeCoupleLesson}
           onApprove={approveCoupleLesson}
           onEdit={(point, apply) => setEditingCouplePoint({ point, apply })}
         />
@@ -573,6 +662,7 @@ export default function ActionNeededScreen({ navigation, route }) {
           </View>
         ) : (
           <ScrollView
+            ref={scrollRef}
             contentContainerStyle={{ paddingTop: top, paddingBottom: insets.bottom + 76 }}
             showsVerticalScrollIndicator={false}
           >
@@ -583,7 +673,7 @@ export default function ActionNeededScreen({ navigation, route }) {
             <View style={s.hero}>
               <View style={{ flexShrink: 1 }}>
                 <RollNumber
-                  value={fpLoading && totalCount === 0 ? '–' : totalCount}
+                  value={loadingAny && totalCount === 0 ? '–' : totalCount}
                   style={s.heroN}
                   lineHeight={96}
                   duration={420}
@@ -604,7 +694,7 @@ export default function ActionNeededScreen({ navigation, route }) {
               </View>
             </View>
 
-            {fpLoading && totalCount === 0 && (
+            {loadingAny && totalCount === 0 && (
               <Pulse>
                 {[0, 1].map((i) => (
                   <View key={i} style={s.skel}>
@@ -623,8 +713,13 @@ export default function ActionNeededScreen({ navigation, route }) {
                 closing={validateClosing}
                 onClosed={() => validateKeys.forEach(finishLeave)}
               >
-                <SectionHead title="To validate" count={toValidate} style={s.sectionHead} />
+                <View onLayout={onSectionLayout('focus')}>
+                  <SectionHead title="To validate" count={toValidate} style={s.sectionHead} />
+                </View>
                 <View style={s.stack}>
+                {lessonCards.map((l) => (
+                  <CoupleLessonCard key={`l-${l.classInputId}`} lesson={l} onPress={() => setOpenLessonId(l.classInputId)} />
+                ))}
                 {groupAggregates.map((agg) => {
                   const key = agg.shared_group_id || agg.id;
                   return (
@@ -679,10 +774,11 @@ export default function ActionNeededScreen({ navigation, route }) {
                   />
                 ))}
                 </View>
-                {toValidate > 1 && (
+                {bulkCount > 1 && (
                   <GhostButton
-                    label={`Approve all ${toValidate}`}
+                    label={busy ? 'Approving…' : `Approve all ${bulkCount}`}
                     onPress={handleApproveAll}
+                    disabled={busy}
                     height={44}
                     style={s.bulk}
                     textStyle={s.bulkT}
@@ -694,7 +790,9 @@ export default function ActionNeededScreen({ navigation, route }) {
             {/* ── Questions students asked ── */}
             {questions.length > 0 && (
               <>
-                <SectionHead title="Questions" count={questions.length} style={s.sectionHead} />
+                <View onLayout={onSectionLayout('questions')}>
+                  <SectionHead title="Questions" count={questions.length} style={s.sectionHead} />
+                </View>
                 <DomeCard tone="cool" style={s.card} contentStyle={s.listIn}>
                   {questions.map((q, i) => {
                     const { text, focusName } = splitFocusTag(q.message);
@@ -741,7 +839,9 @@ export default function ActionNeededScreen({ navigation, route }) {
             {/* ── Possible duplicates ── */}
             {mergeRequests.length > 0 && (
               <>
-                <SectionHead title="Duplicates" count={mergeRequests.length} style={s.sectionHead} />
+                <View onLayout={onSectionLayout('merge')}>
+                  <SectionHead title="Duplicates" count={mergeRequests.length} style={s.sectionHead} />
+                </View>
                 <View style={s.stack}>
                 {mergeRequests.map((mr) => (
                   <MergeCard
@@ -760,7 +860,9 @@ export default function ActionNeededScreen({ navigation, route }) {
             {/* ── Too many focus points at once ── */}
             {reconcileGroups.length > 0 && (
               <>
-                <SectionHead title="Too many focus points" count={reconcileGroups.length} style={s.sectionHead} />
+                <View onLayout={onSectionLayout('reconcile')}>
+                  <SectionHead title="Too many focus points" count={reconcileGroups.length} style={s.sectionHead} />
+                </View>
                 <DomeCard tone="cool" style={s.card} contentStyle={s.listIn}>
                   {reconcileGroups.map((g, i) => {
                     const st = studentMap[g.userId];
@@ -777,7 +879,7 @@ export default function ActionNeededScreen({ navigation, route }) {
                           <View style={s.qBody}>
                             <Text style={s.qT} numberOfLines={1}>{st?.name || 'Student'}</Text>
                             <Text style={s.qS} numberOfLines={2}>
-                              {total} focus points at once{g.category ? ` in ${g.category}` : ''}. Keep three.
+                              {total} focus points at once{g.category ? ` in ${g.category === 'ballroom' ? 'Ballroom' : 'Latin'}` : ''}. Keep {g.cap || 3}.
                             </Text>
                           </View>
                           <View style={s.go}><ArrowUpRight size={12} color="#FFFFFF" /></View>
@@ -856,7 +958,15 @@ export default function ActionNeededScreen({ navigation, route }) {
             coachName={coachName}
             kept={reconciling.kept}
             candidates={reconciling.candidates}
-            onConfirm={async (removedId) => { await applyReconcile(removedId); setReconciling(null); loadReconcile(); loadData(); }}
+            cap={reconciling.cap || 3}
+            onConfirm={async (removedId) => {
+              const ok = await runWrite(() => applyReconcile(removedId));
+              if (!ok) return;
+              setReconciling(null);
+              loadReconcile();
+              loadData();
+              refresh();
+            }}
             onClose={() => setReconciling(null)}
           />
       )}
@@ -875,8 +985,8 @@ export default function ActionNeededScreen({ navigation, route }) {
             pair={comparing}
             studentName={studentMap[comparing.mr.student_id]?.name || 'Your student'}
             onClose={() => setComparing(null)}
-            onMerge={() => { const m = comparing.mr; setComparing(null); handleMerge(m); }}
-            onKeepBoth={() => { const m = comparing.mr; setComparing(null); handleRejectMerge(m); }}
+            onMerge={() => { if (busyRef.current) return; const m = comparing.mr; setComparing(null); handleMerge(m); }}
+            onKeepBoth={() => { if (busyRef.current) return; const m = comparing.mr; setComparing(null); handleRejectMerge(m); }}
           />
         )}
       </Modal>
@@ -986,6 +1096,9 @@ function ValidateCard({ fp, isExpanded, onToggle, studentName, onApprove, onEdit
         : src?.practice_point_1 || null;
 
   const meta = [(studentName || '').trim(), lessonLabel(src, fp.group_fp)].filter(Boolean).join(' · ');
+  // The dancer sent it back: "I'm not sure this one is mine" (no deadline —
+  // it waits for the coach).
+  const unsure = fp.student_flag === 'unsure';
   const hasFold = !!studentNote || !!fp.drill || !!fp.context || !!onShowContext;
 
   // Folding: height to 0 and the stack's 10 pt gap pulled back with it.
@@ -1006,9 +1119,15 @@ function ValidateCard({ fp, isExpanded, onToggle, studentName, onApprove, onEdit
     <Animated.View style={foldStyle} onLayout={(e) => { heightRef.current = e.nativeEvent.layout.height; }}>
     <Animated.View style={exitStyle} pointerEvents={leaving ? 'none' : 'auto'}>
     <DomeCard tone="warm" style={s.vCard} contentStyle={s.vIn}>
+      {unsure && (
+        <View style={s.unsure}>
+          <View style={s.unsureDot} />
+          <Text style={s.unsureT}>Not sure it's theirs</Text>
+        </View>
+      )}
       <Text style={s.vMeta} numberOfLines={2}>
         {meta}
-        {!!left && <Text style={s.vLeft}>{`  ·  ${left}`}</Text>}
+        {!!left && !unsure && <Text style={s.vLeft}>{`  ·  ${left}`}</Text>}
       </Text>
       <Text style={s.vName}>{fp.name}</Text>
       {!!fp.subtitle && <Text style={s.vCue}>{fp.subtitle}</Text>}
@@ -1073,6 +1192,30 @@ function ValidateCard({ fp, isExpanded, onToggle, studentName, onApprove, onEdit
     {leaving && <Animated.View pointerEvents="none" style={[s.vRim, { opacity: rim }]} />}
     </Animated.View>
     </Animated.View>
+  );
+}
+
+// ─── A couple lesson waiting for "who is each one for?" ──────────────────────
+function CoupleLessonCard({ lesson, onPress }) {
+  const first = (n) => (n || '').trim().split(/\s+/)[0] || n;
+  const n = lesson.points?.length || 0;
+  const toCheck = (lesson.points || []).filter((p) => p.needsCheck).length;
+  const when = lesson.date ? dayLabel(lesson.date) : null;
+  const head = [`${first(lesson.a?.name)} & ${first(lesson.b?.name)}`, lesson.dance ? `${lesson.dance} couple` : 'Couple', when]
+    .filter(Boolean).join(' · ');
+  return (
+    <DomeCard tone="warm" style={s.vCard} contentStyle={s.lIn} onPress={onPress}
+      accessibilityLabel={`${head}. ${n} focus point${n === 1 ? '' : 's'}: who is each one for?`}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={s.vMeta} numberOfLines={2}>{head}</Text>
+        <Text style={s.vName}>Who is each one for?</Text>
+        <Text style={s.vCue}>
+          {`${n} focus point${n === 1 ? '' : 's'}`}
+          {toCheck > 0 ? <Text style={s.lCheck}>{`  ·  ${toCheck} to check`}</Text> : null}
+        </Text>
+      </View>
+      <View style={s.go}><ArrowUpRight size={12} color="#FFFFFF" /></View>
+    </DomeCard>
   );
 }
 
@@ -1305,6 +1448,11 @@ const s = StyleSheet.create({
   vIn: { paddingTop: 21, paddingBottom: 19, paddingLeft: 23, paddingRight: 19 }, // + the 1pt rim
   vMeta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
   vLeft: { color: Dome.gold },
+  unsure: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
+  unsureDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#FF6B5E' },
+  unsureT: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: '#FF6B5E' },
+  lIn: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingTop: 21, paddingBottom: 19, paddingLeft: 23, paddingRight: 19 },
+  lCheck: { color: '#FF6B5E' },
   vName: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: Dome.fg1, marginTop: 4 },
   vCue: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, marginTop: 6 },
   fold: { marginTop: 14 },

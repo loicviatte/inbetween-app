@@ -23,7 +23,6 @@ import {
 
 const RED = '#FF6B5E';
 const firstName = (n) => (n || '').trim().split(/\s+/)[0] || n || '';
-const objectOf = (role) => (role === 'leader' ? 'him' : role === 'follower' ? 'her' : 'them');
 const roleLabel = (role) => (role === 'leader' ? 'Leader' : role === 'follower' ? 'Follower' : null);
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
@@ -41,7 +40,7 @@ function shortDay(date) {
   return `${wd} ${d.getDate()} ${mo}`;
 }
 
-export const unsureLabel = (a) => `${firstName(a?.name)} isn't sure this is for ${objectOf(a?.role)}`;
+export const unsureLabel = (a) => `${firstName(a?.name)} isn't sure this is theirs`;
 
 function ChevronDown() {
   return (
@@ -235,9 +234,9 @@ export default function CoupleGuestDetailView({
   return (
     <>
       <DetailFrame top={<DetailTop onBack={onBack} title={title || `${aName} & ${bName}`} sub={sub} initials={initials || `${aName[0] || ''}${bName[0] || ''}`.toUpperCase()} />}>
-        <ReadyArc percent={percent} label={percent == null ? 'no couple lesson logged yet' : 'ready for next private'} />
+        <ReadyArc percent={percent} label={percent == null ? 'no couple lesson logged yet' : 'ready for next lesson'} />
         <Figures
-          left={{ n: practice.length, unit: '×', label: last ? 'since last private' : 'logged' }}
+          left={{ n: practice.length, unit: '×', label: last ? 'since last lesson' : 'logged' }}
           right={{ n: readiness?.minutesRemaining ?? '—', label: 'minutes left' }}
         />
         <View style={g.tiles}>

@@ -42,6 +42,7 @@ import {
   subjectVersion,
   getMyCoach,
   getMyCoachForCategory,
+  countMyCoachQuestions,
 } from '../storage/storage';
 import {
   getTrainFocus,
@@ -60,6 +61,10 @@ import {
 import HomeSkeleton from '../components/HomeSkeleton';
 import PendingLessonTile from '../components/lessons/PendingLessonTile';
 import { isLessonPreparing } from '../components/lessons/lessonReadiness';
+import { lessonFocusCount, getCoupleLessonFocusCounts } from '../components/lessons/lessonFocusPoints';
+import { consumeTrainStale } from '../utils/trainRefresh';
+import { resumeActiveSession } from '../utils/openFocusSession';
+import { isGuestCouple } from '../utils/guestCouple';
 import { getAllStudentMetrics } from '../utils/studentMetrics';
 import { getStudentDashboard } from '../storage/dashboardStorage';
 import { countUnseenAnswers } from '../storage/questionsSeen';
@@ -147,6 +152,17 @@ function currentWeekRange() {
 
 const firstName = (name) => (name || '').trim().split(/\s+/)[0] || '';
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// This week's Monday, 00:00 local — the week the "This week" tile counts.
+function thisMondayMs() {
+  const now = new Date();
+  const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  return mon.getTime();
+}
+// A guest partner (first name only, no account): Train shows no linked
+// partner for them — no "Partner" / "P", no couple side (their shared points
+// are hidden from the dancer until the guest joins).
+const linkedCoupleOnly = (c) => (c && !isGuestCouple(c) ? c : null);
 
 // The weekly session goal, from how often the dancer said they practise solo.
 // Accepts both the stored keys ('3_4_per_week') and the onboarding labels
@@ -668,6 +684,8 @@ export default function HomeScreen({ navigation, preview }) {
   const isParent = useIsParentAccount();
   // Coach answers not read yet — the badge on the Questions button.
   const [unseenAnswers, setUnseenAnswers] = useState(0);
+  // Any question at all: the button stays once the answers are read.
+  const [questionsN, setQuestionsN] = useState(0);
   // More focus points: the cycle's cards past the 3 slots (a 4th/5th base
   // point, the unlocked bonus), fetched by id. { [id]: focus_points row }.
   const [extraRows, setExtraRows] = useState({});
@@ -680,6 +698,7 @@ export default function HomeScreen({ navigation, preview }) {
   useFocusEffect(useCallback(() => {
     let alive = true;
     countUnseenAnswers().then((n) => { if (alive) setUnseenAnswers(n); }).catch(() => {});
+    if (!preview) countMyCoachQuestions().then((n) => { if (alive) setQuestionsN(n); }).catch(() => {});
     return () => { alive = false; };
   }, []));
   // Train doesn't scroll: it keeps clear of the floating tab bar.
@@ -874,23 +893,20 @@ export default function HomeScreen({ navigation, preview }) {
     const latest = (c) => !c.admin_rejected_at && (preparing(c) || reviewed(c));
     const solo = list.find((c) => latest(c) && !c.couple_id) || null;
     const coupleLesson = coupleId ? (list.find((c) => latest(c) && c.couple_id === coupleId) || null) : null;
-    let coupleCorrections = 0;
+    // One count everywhere (lessonFocusPoints.js): own points ready for the
+    // dancer + a couple lesson's shared points — the Lessons list and the
+    // lesson page read the same number.
+    let coupleCounts = {};
     if (coupleLesson && !preparing(coupleLesson)) {
-      const { count } = await supabase
-        .from('couple_focus_points')
-        .select('id', { count: 'exact', head: true })
-        .eq('class_input_id', coupleLesson.id)
-        .eq('is_deleted', false)
-        .eq('is_other', false);
-      coupleCorrections = count || 0;
+      coupleCounts = await getCoupleLessonFocusCounts([coupleLesson.id]).catch(() => ({}));
     }
     setLessons({
       solo: solo && {
         ...solo,
-        corrections: (solo.focus_points || []).filter((fp) => !fp.is_other && !fp.is_deleted).length,
+        corrections: lessonFocusCount(solo, coupleCounts),
         _preparing: preparing(solo),
       },
-      couple: coupleLesson && { ...coupleLesson, corrections: coupleCorrections, _preparing: preparing(coupleLesson) },
+      couple: coupleLesson && { ...coupleLesson, corrections: lessonFocusCount(coupleLesson, coupleCounts), _preparing: preparing(coupleLesson) },
     });
   }
 
@@ -904,11 +920,12 @@ export default function HomeScreen({ navigation, preview }) {
     // nothing to toggle. A side is later hidden if its owner doesn't do the
     // selected style (handled in render). Couple is fetched up-front (parallel
     // with the user) because the toggle's default depends on it.
-    const [u, coupleV, pendingCls] = await Promise.all([
+    const [u, coupleRaw, pendingCls] = await Promise.all([
       getUser(),
       getMyCouple().catch(() => null),
       getClassPendingValidation().catch(() => null),
     ]);
+    const coupleV = linkedCoupleOnly(coupleRaw);
     setPendingValidation(pendingCls);
     const soloLatin = (u?.dance_style || '').includes('Latin');
     const soloBallroom = (u?.dance_style || '').includes('Ballroom');
@@ -1012,6 +1029,9 @@ export default function HomeScreen({ navigation, preview }) {
           focusTrainedThisWeek: focusTrained, weekActivity: wa || {}, metrics: metricsFinal,
           readiness: catData.readiness ?? null,
           category: cat,
+          // Whether the toggle shows: it follows the dancer's styles AND the
+          // couple's, which the cached user alone can't tell on a cold start.
+          showFilter: both,
         })).catch(() => {});
       }
     }).catch(() => {});
@@ -1102,6 +1122,12 @@ export default function HomeScreen({ navigation, preview }) {
       lastLoadRef.current = 0;
       categoryCacheRef.current = {};
     }
+    // A session saved / a point handed away with the "?" since the last load:
+    // refetch now rather than show the plan as it was for up to a minute.
+    if (consumeTrainStale()) {
+      lastLoadRef.current = 0;
+      categoryCacheRef.current = {};
+    }
     if (preview) {
       const cs = preview.coupleSlots || [];
       const ss = preview.slots || [];
@@ -1146,7 +1172,9 @@ export default function HomeScreen({ navigation, preview }) {
             const c = JSON.parse(raw);
             hadCache = true;
             cacheTs = c.ts || 0;
-            const isBoth = c.user?.dance_style === 'Latin & Ballroom';
+            const isBoth = typeof c.showFilter === 'boolean'
+              ? c.showFilter
+              : c.user?.dance_style === 'Latin & Ballroom';
             // Single source of truth for the active style = the persisted toggle.
             // NEVER let a stale HOME_CACHE.category override it — that mismatch is
             // what made the Train toggle "revert on its own".
@@ -1155,13 +1183,17 @@ export default function HomeScreen({ navigation, preview }) {
             setUser(c.user);
             setShowFilter(isBoth);
             setCategory(wantCat);
-            // Category-independent stats always paint from cache.
+            // Category-independent stats always paint from cache — except the
+            // week ones from a cache written before this Monday: those dots
+            // are last week's (a Monday open showed them as this week's).
             setSessionCount(c.sessionCount || 0);
             setSlot2Count(c.slot2Count || 0);
-            setSessionsThisWeek(c.sessionsThisWeek || 0);
-            setClassesThisWeek(c.classesThisWeek || 0);
-            setFocusTrainedThisWeek(c.focusTrainedThisWeek || 0);
-            setWeekActivity(c.weekActivity || {});
+            if ((c.ts || 0) >= thisMondayMs()) {
+              setSessionsThisWeek(c.sessionsThisWeek || 0);
+              setClassesThisWeek(c.classesThisWeek || 0);
+              setFocusTrainedThisWeek(c.focusTrainedThisWeek || 0);
+              setWeekActivity(c.weekActivity || {});
+            }
             if (c.metrics) setMetrics(c.metrics);
             // Focus slots/readiness only paint when the cache is for the style the
             // toggle is on; otherwise they're the other style → keep the skeleton
@@ -1183,7 +1215,7 @@ export default function HomeScreen({ navigation, preview }) {
           const rawC = await AsyncStorage.getItem(COUPLE_CACHE_KEY);
           if (rawC) {
             const cc = JSON.parse(rawC);
-            if (cc.couple) setCouple(cc.couple);
+            if (cc.couple && !isGuestCouple(cc.couple)) setCouple(cc.couple);
             if (cc.coupleSlots) setCoupleSlots(cc.coupleSlots);
             setCoupleReadiness(cc.coupleReadiness ?? null);
           }
@@ -1226,7 +1258,9 @@ export default function HomeScreen({ navigation, preview }) {
         const tl = Math.floor(getSessionTimeLeft());
         setCountdown(tl);
         if (tl <= 0) {
-          const over = Math.floor((Date.now() - s.startedAt) / 1000 - s.duration * 60);
+          // Paused: frozen at the pause (pausedElapsed), not still running.
+          const trained = s.pausedElapsed !== undefined ? s.pausedElapsed : (Date.now() - s.startedAt) / 1000;
+          const over = Math.floor(trained - s.duration * 60);
           setHomeOverTime(Math.max(0, over));
         } else {
           setHomeOverTime(0);
@@ -1283,7 +1317,7 @@ export default function HomeScreen({ navigation, preview }) {
     });
   }
 
-  async function handleStartSession(focusPoint, rank, count) {
+  async function handleStartSession(focusPoint, rank, count, { bonus = false } = {}) {
     if (starting || !focusPoint?.id) return;
     if (getActiveSession()) return;
     setStarting(true);
@@ -1294,6 +1328,7 @@ export default function HomeScreen({ navigation, preview }) {
       sessionId,
       rank,
       sessionCount: count,
+      ...(bonus ? { bonus: true } : {}),
     });
   }
 
@@ -1572,22 +1607,27 @@ export default function HomeScreen({ navigation, preview }) {
         label: 'In progress',
         timer: countdown > 0 ? formatTime(countdown) : `+ ${formatTime(homeOverTime)}`,
         over: countdown <= 0,
-        onPress: () => navigation.navigate('FocusSession', {
-          focusPointId: activeSession?.focusPointId,
-          sessionId: activeSession?.sessionId,
-          rank: activeSession?.rank,
-          sessionCount: activeSession?.sessionCount,
-          ...(cpl ? { couple: true, coupleId: activeSession?.coupleId } : {}),
-        }),
+        onPress: () => resumeActiveSession(navigation),
       };
     }
     if (anyInProgress) return { kind: 'locked' };
     if (starting) return { kind: 'starting' };
     return {
       kind: full ? 'again' : 'start',
-      // The rank counts the dancer's own cards only (slot1/2/3).
-      onPress: () => (cpl ? handleStartCoupleSession(fp) : handleStartSession(fp, Math.max(0, slotItems.indexOf(fp)), sessionCount)),
+      onPress: () => (cpl ? handleStartCoupleSession(fp) : startSolo(fp)),
     };
+  }
+
+  // A solo card's own place and count. The rank counts the dancer's own cards
+  // only (slot1/2/3; -1 past them); the count is this point's sessions (the
+  // readiness' done for it), not slot 1's for every card. Unknown → no count.
+  function startSolo(fp) {
+    const rank = slotItems.indexOf(fp);
+    const r = focuses.find((f) => f.focusPointId === fp.id)
+      || (bonusIds.has(fp.id) ? more.bonus.find((b) => b.focusPointId === fp.id) : null);
+    const count = r && typeof r.done === 'number' ? r.done
+      : rank === 0 ? sessionCount : rank === 1 ? slot2Count : null;
+    handleStartSession(fp, rank, count, { bonus: bonusIds.has(fp.id) });
   }
 
   const windowWidth = Dimensions.get('window').width;
@@ -1723,7 +1763,7 @@ export default function HomeScreen({ navigation, preview }) {
         domeTop
         // What the dancer asked their coach while training, and the answers (a
         // parent follows their child's). Shown once there is something to read.
-        actions={unseenAnswers > 0 ? (
+        actions={unseenAnswers > 0 || questionsN > 0 ? (
           <GlassIconButton
             icon="chatbubbles-outline"
             iconSize={19}
@@ -1799,7 +1839,7 @@ export default function HomeScreen({ navigation, preview }) {
                 animKey={`${shownMode}:${category || 'all'}`}
                 introRef={domeIntroRef}
                 disabled={focuses.length === 0}
-                label={`${sideReadiness?.percent ?? 0}% ready. ${lead}. Open readiness`}
+                label={`${bonusN > 0 ? '100 plus percent' : `${sideReadiness?.percent ?? 0}%`} ready. ${lead}.${bonusN > 0 ? ` Bonus ${bonusPointsDone(more)} of ${bonusN} done.` : ''} Open readiness`}
               />
               <Text style={s.lead} numberOfLines={2}>{lead}</Text>
               {focuses.length === 0 || setupStep ? <Text style={s.sub} numberOfLines={3}>{sub}</Text> : null}
@@ -1920,7 +1960,7 @@ export default function HomeScreen({ navigation, preview }) {
         onStart={(picked) => {
           const id = typeof picked === 'string' ? picked : picked?.focusPointId;
           const fp = items.find((f) => f.id === id) || bonusItems[0];
-          if (fp && !preview) handleStartSession(fp, 0, sessionCount);
+          if (fp && !preview) startSolo(fp);
         }}
         onLater={() => {}}
         onDone={closeUnlock}

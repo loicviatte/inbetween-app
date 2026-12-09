@@ -82,6 +82,8 @@ const LABELS = {
 };
 
 const GREY = '#8d9099';
+// The labels grow with the text size only so far: the pill has to fit the screen.
+const LABEL_MAX_SCALE = 1.2;
 const PAD = 7;       // padding 6 + the 1pt rim
 const GAP = 2;
 const CLOSED = 52;
@@ -132,14 +134,16 @@ function Tab({ route, on, openW, onPress, progress, widthP }) {
         </View>
         {/* The label's glow as a view shadow: an iOS text shadow draws a dark box here. */}
         <Animated.View style={[g.labelGlow, { opacity: progress }]}>
-          <Text style={g.label} numberOfLines={1}>{label}</Text>
+          <Text style={g.label} numberOfLines={1} maxFontSizeMultiplier={LABEL_MAX_SCALE}>{label}</Text>
         </Animated.View>
       </Animated.View>
     </TouchableOpacity>
   );
 }
 
-export default function DomeTabBar({ state, navigation }) {
+// `hidden`: a full page (coach Lessons' Calendar / Notes) hides the bar
+// without unmounting it, so the assistant's conversation survives.
+export default function DomeTabBar({ state, navigation, hidden = false }) {
   const insets = useSafeAreaInsets();
   const routes = state?.routes ?? [];
   const index = state?.index ?? 0;
@@ -205,14 +209,29 @@ export default function DomeTabBar({ state, navigation }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, ready]);
 
+  // A label re-measured later (the font loaded after the first layout, a text
+  // size change) moves the open tab's centre: the glow follows it.
+  useEffect(() => {
+    if (!ready || !placed.current) return;
+    glowX.setValue(centreOf(last.current) - GLOW_W / 2);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [labelW]);
+
   return (
-    <View pointerEvents="box-none" style={[s.wrap, { bottom: bottomOf(insets) }]}>
+    <>
+    <View
+      pointerEvents={hidden ? 'none' : 'box-none'}
+      style={[s.wrap, { bottom: bottomOf(insets) }, hidden && { opacity: 0 }]}
+      accessibilityElementsHidden={hidden}
+      importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
+    >
       {/* Measures each label once, off screen. */}
       <View style={g.measure} pointerEvents="none">
         {routes.map((r) => (
           <Text
             key={r.key}
             style={g.label}
+            maxFontSizeMultiplier={LABEL_MAX_SCALE}
             onLayout={(e) => { const w = e.nativeEvent.layout.width; setLabelW((m) => (m[r.name] === w ? m : { ...m, [r.name]: w })); }}
           >
             {LABELS[r.name] || r.name}
@@ -248,8 +267,10 @@ export default function DomeTabBar({ state, navigation }) {
       <View style={{ flex: 1 }} pointerEvents="none" />
       {/* The assistant (DX-AI-*): same height and baseline as the bar. */}
       <AssistantButton onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); setAsking(true); }} />
-      <AssistantSheet visible={asking} role={role} navigation={navigation} onClose={() => setAsking(false)} />
     </View>
+    {/* Outside the bar's view: hiding the bar never hides an open sheet. */}
+    <AssistantSheet visible={asking} role={role} navigation={navigation} onClose={() => setAsking(false)} />
+    </>
   );
 }
 

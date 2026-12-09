@@ -9,6 +9,7 @@ import { Fonts } from '../../theme';
 import { Dome, DomeType } from '../../theme/dome';
 import { GoldButton } from '../dome';
 import CoupleSheet, { cs } from './CoupleSheet';
+import { inviteLink } from '../../services/couple/guestPartner';
 
 function ShareIcon({ size = 18, color = Dome.onGold }) {
   return (
@@ -18,9 +19,7 @@ function ShareIcon({ size = 18, color = Dome.onGold }) {
   );
 }
 
-export const pronounOf = (role) => (role === 'follower' ? 'She' : 'He');
-
-export default function InviteGuestSheet({ visible, onClose, firstName, role, inviteCode }) {
+export default function InviteGuestSheet({ visible, onClose, firstName, inviteCode }) {
   const [copied, setCopied] = useState(false);
   const name = firstName || 'your partner';
   const code = inviteCode || '';
@@ -29,7 +28,9 @@ export default function InviteGuestSheet({ visible, onClose, firstName, role, in
     if (!code) return;
     try {
       await Share.share({
-        message: `Join me on InBetween: we'll both see our couple focus points.\n\nSign up and enter my code: ${code}`,
+        // The website's /invite page: the app opens on the invite if it is
+        // installed, the store otherwise. The code too, for typing it in.
+        message: `Join me on InBetween: we'll both see our couple focus points.\n\n${inviteLink(code)}\n\nOr sign up in the app and enter my code: ${code}`,
       });
     } catch { /* dismissed */ }
   }
@@ -45,7 +46,7 @@ export default function InviteGuestSheet({ visible, onClose, firstName, role, in
   return (
     <CoupleSheet visible={visible} onClose={onClose} title={`Invite ${firstName || 'your partner'}`}>
       <Text style={is.body}>
-        When {name} joins with this code, you both see your couple focus points. {pronounOf(role)} also finds {role === 'follower' ? 'her' : 'his'} own, and the lessons you already had together.
+        When {name} joins with this code, you both see your couple focus points. {firstName || 'Your partner'} also finds their own, and the lessons you already had together.
       </Text>
       <Text
         style={is.code}

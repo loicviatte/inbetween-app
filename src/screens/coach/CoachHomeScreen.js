@@ -21,7 +21,7 @@ import { useDomeTabBarSpace } from '../../components/dome/DomeTabBar';
 import { respondToCoachRequest } from '../../storage/coachStorage';
 import { setStudentAge } from '../../services/ageCheck';
 import { guardStudent } from '../../utils/studentLock';
-import { getMyCouples, getPendingCoupleCoachRequests, respondToCoupleCoachRequest, getCoupleReadiness } from '../../storage/coupleStorage';
+import { getMyCouples, getPendingCoupleCoachRequests, respondToCoupleCoachRequest, getCoupleReadiness, coupleReadinessCategory } from '../../storage/coupleStorage';
 import { useGroupSwitch, Pulse, FadeIn } from '../../components/GroupSwitchSkeleton';
 import useSlideSwap from '../../components/useSlideSwap';
 import CoachLinksView from '../../components/CoachLinksView';
@@ -270,7 +270,7 @@ export default function CoachHomeScreen({ navigation, route }) {
   // aren't: each says which style it's for, and none should hide in the other group.
   const {
     students: allStudents, styleStudents: students, styleFilter, styleCategory, canSwitchStyle, user,
-    requests, initialLoading: loading, refresh, updateRequests, setStyleFilter,
+    requests, initialLoading: loading, refresh, updateRequests, setStyleFilter, actionCounts,
   } = useCoachData();
   const tabBarSpace = useDomeTabBarSpace();
   const { linksOpen } = useCoachTabView(); // the header's link button
@@ -326,6 +326,9 @@ export default function CoachHomeScreen({ navigation, route }) {
   const [newCouple, setNewCouple] = useState(false);
   const [newCoupleBusy, setNewCoupleBusy] = useState(false);
   const [newCoupleErr, setNewCoupleErr] = useState('');
+  const [newCoupleSent, setNewCoupleSent] = useState(false); // two students: asked, waiting for both
+  const newCoupleTimer = useRef(null);
+  useEffect(() => () => clearTimeout(newCoupleTimer.current), []);
   // Students ↔ Couples: the summary and the roster slide the same way.
   const [shownView, viewSlideStyle] = useSlideSwap(view, 'couples');
   const [allCouples, setCouples] = useState([]);
@@ -354,10 +357,24 @@ export default function CoachHomeScreen({ navigation, route }) {
   // Accepting asks the one thing the coach knows better than the sign-up form:
   // is this student 18 or over? A student who came with a parent is already
   // known to be under 18, so they're accepted straight away.
+  // One request write at a time (a double tap must not answer twice), and a
+  // failure says so instead of leaving the row looking answered.
+  const reqBusyRef = useRef(false);
+  async function guardedWrite(fn, failTitle) {
+    if (reqBusyRef.current) return;
+    reqBusyRef.current = true;
+    try {
+      await fn();
+    } catch (e) {
+      Alert.alert(failTitle, 'Check your connection and try again.');
+    } finally {
+      reqBusyRef.current = false;
+    }
+  }
   async function handleAccept(requestId, fallback = {}) {
     const req = requests.find((r) => r.id === requestId) || fallback;
     const known = ['pending', 'granted'].includes(req.consentStatus);
-    const accept = async (minor) => {
+    const accept = (minor) => guardedWrite(async () => {
       await respondToCoachRequest(requestId, true);
       if (minor !== null && req.studentId) {
         try { await setStudentAge(req.studentId, minor); }
@@ -365,7 +382,7 @@ export default function CoachHomeScreen({ navigation, route }) {
       }
       updateRequests((prev) => prev.filter((r) => r.id !== requestId));
       refresh();
-    };
+    }, 'Could not accept');
     if (known) return accept(null);
     const first = (req.name || 'this student').split(/\s+/)[0];
     Alert.alert(
@@ -378,9 +395,12 @@ export default function CoachHomeScreen({ navigation, route }) {
       ],
     );
   }
-  async function handleReject(requestId) {
-    await respondToCoachRequest(requestId, false);
-    updateRequests((prev) => prev.filter((r) => r.id !== requestId));
+  function handleReject(requestId) {
+    return guardedWrite(async () => {
+      await respondToCoachRequest(requestId, false);
+      updateRequests((prev) => prev.filter((r) => r.id !== requestId));
+      refresh();
+    }, 'Could not decline');
   }
 
   // Pop an Accept/Decline modal for a new student request. Shared by the
@@ -462,7 +482,7 @@ export default function CoachHomeScreen({ navigation, route }) {
     setCoupleReqs(crs);
     setCouples(cs); // show fast, then enrich with readiness + last private below
     const enriched = await Promise.all((cs || []).map(async (c) => {
-      const r = await getCoupleReadiness(c.coupleId, category).catch(() => null);
+      const r = await getCoupleReadiness(c.coupleId, coupleReadinessCategory(c, category)).catch(() => null);
       const days = r?.lastClassDate
         ? Math.floor((Date.now() - new Date(r.lastClassDate).getTime()) / 86400000)
         : null;
@@ -492,14 +512,18 @@ export default function CoachHomeScreen({ navigation, route }) {
     scrollToTop: () => scrollRef.current?.scrollTo({ y: 0, animated: true }),
   });
 
-  async function handleAcceptCoupleCoach(reqId) {
-    await respondToCoupleCoachRequest(reqId, true);
-    setCoupleReqs((prev) => prev.filter((r) => r.id !== reqId));
-    loadCouples();
+  function handleAcceptCoupleCoach(reqId) {
+    return guardedWrite(async () => {
+      await respondToCoupleCoachRequest(reqId, true);
+      setCoupleReqs((prev) => prev.filter((r) => r.id !== reqId));
+      loadCouples();
+    }, 'Could not accept');
   }
-  async function handleRejectCoupleCoach(reqId) {
-    await respondToCoupleCoachRequest(reqId, false);
-    setCoupleReqs((prev) => prev.filter((r) => r.id !== reqId));
+  function handleRejectCoupleCoach(reqId) {
+    return guardedWrite(async () => {
+      await respondToCoupleCoachRequest(reqId, false);
+      setCoupleReqs((prev) => prev.filter((r) => r.id !== reqId));
+    }, 'Could not decline');
   }
 
   // Bones in the screen's own layout — on the first load, until the roster and
@@ -531,8 +555,9 @@ export default function CoachHomeScreen({ navigation, route }) {
     return db - da;
   }), [couples]);
 
-  const asked = students.reduce((n, s) => n + (s.pendingQuestions || 0), 0);
-  const toValidate = students.reduce((n, s) => n + (s.pendingFocusCount || (s.needsReview ? 1 : 0)), 0);
+  // The same counts Action needed and the Dashboard show (CoachDataContext).
+  const asked = actionCounts?.questions || 0;
+  const toValidate = actionCounts?.focus || 0;
 
   const openStudent = (s) =>
     guardStudent(s, () => navigation.navigate('StudentDetail', { studentId: s.id, studentName: s.name }), () => refresh());
@@ -588,7 +613,10 @@ export default function CoachHomeScreen({ navigation, route }) {
   const isStudents = shownView === 'students';
   const studentsOn = view === 'students';
   const total = isStudents ? students.length : couples.length;
-  const ready = isStudents ? onTrack.length : couples.filter((c) => (c.readiness ?? 0) >= 50).length;
+  // The roster's own numbers: a search narrows the list below, not the summary.
+  const ready = isStudents
+    ? students.filter((s) => s.status === 'on_track').length
+    : couples.filter((c) => (c.readiness ?? 0) >= 50).length;
   const behind = total - ready;
   const readyShare = total > 0 ? ready / total : 0;
   const needYou = asked + toValidate;
@@ -629,7 +657,7 @@ export default function CoachHomeScreen({ navigation, route }) {
       </TouchableOpacity>
       {!studentsOn && COACH_COUPLES_LIVE && (
         <TouchableOpacity
-          onPress={() => { setNewCoupleErr(''); setNewCouple(true); }}
+          onPress={() => { setNewCoupleErr(''); setNewCoupleSent(false); setNewCouple(true); }}
           activeOpacity={0.75}
           accessibilityRole="button"
           accessibilityLabel="New couple"
@@ -880,16 +908,26 @@ export default function CoachHomeScreen({ navigation, route }) {
       {COACH_COUPLES_LIVE ? (
         <NewCoupleSheet
           visible={newCouple}
-          onClose={() => setNewCouple(false)}
+          onClose={() => { clearTimeout(newCoupleTimer.current); setNewCouple(false); setNewCoupleSent(false); }}
           students={allStudents}
           busy={newCoupleBusy}
+          sent={newCoupleSent}
           error={newCoupleErr}
           onCreate={async (c) => {
+            if (newCoupleBusy || newCoupleSent) return;
             setNewCoupleBusy(true); setNewCoupleErr('');
             try {
-              if (c.kind === 'guest') await coachCreateGuestCouple({ studentId: c.studentId, firstName: c.firstName, role: c.role });
-              else await coachCreateStudentCouple({ studentAId: c.studentId, studentBId: c.partnerId });
-              setNewCouple(false);
+              if (c.kind === 'guest') {
+                await coachCreateGuestCouple({ studentId: c.studentId, firstName: c.firstName, role: c.role });
+                setNewCouple(false);
+              } else {
+                // Two students: nothing is paired until both say yes in their
+                // app. Say so, then close.
+                await coachCreateStudentCouple({ studentAId: c.studentId, studentBId: c.partnerId });
+                setNewCoupleSent(true);
+                clearTimeout(newCoupleTimer.current);
+                newCoupleTimer.current = setTimeout(() => { setNewCouple(false); setNewCoupleSent(false); }, 1800);
+              }
               loadCouples();
             } catch (e) {
               setNewCoupleErr(e?.message || 'Could not create the couple.');

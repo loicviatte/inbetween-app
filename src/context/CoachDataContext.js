@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
-import { getMyStudents, getCoachActivityFeed, getPendingCoachRequests, getCoachNotes, getPendingFocusPoints, getReconcileNeeded } from '../storage/coachStorage';
+import { getMyStudents, getCoachActivityFeed, getPendingCoachRequests, getCoachNotes, getPendingFocusPoints, getReconcileNeeded, getPendingQuestions, countToValidate } from '../storage/coachStorage';
 import { getPendingCoupleFocusPoints } from '../storage/coupleStorage';
 import { getUser } from '../storage/storage';
 import { getNotifications } from '../storage/notificationsStorage';
@@ -18,7 +18,7 @@ export function CoachDataProvider({ children }) {
   const [notes, setNotes] = useState([]);
   const [user, setUser] = useState(null);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [actionCounts, setActionCounts] = useState({ focus: 0, merge: 0, name: 0, reconcile: 0, total: 0 });
+  const [actionCounts, setActionCounts] = useState({ focus: 0, questions: 0, merge: 0, name: 0, reconcile: 0, total: 0 });
   const [studentActionCounts, setStudentActionCounts] = useState({});
   const [initialLoading, setInitialLoading] = useState(true);
   const [styleChoice, setStyleChoice] = useState(null); // 'latin' | 'ballroom' | null (not picked yet)
@@ -103,20 +103,25 @@ export function CoachDataProvider({ children }) {
         .catch(() => ({ count: 0, data: [] })),
       getPendingCoupleFocusPoints().catch(() => []),
       getReconcileNeeded(studentList.map((x) => x.id)).catch(() => []),
-    ]).then(([ev, r, n, notifs, fps, mergesRes, coupleFps, reconcileGroups]) => {
+      getPendingQuestions().catch(() => []),
+    ]).then(([ev, r, n, notifs, fps, mergesRes, coupleFps, reconcileGroups, questions]) => {
       setEvents((ev || []).slice(0, 12));
       setRequests(r || []);
       setNotes(n || []);
       setUnreadCount(computeUnread(notifs));
 
-      const focusCount = (fps || []).length + (coupleFps || []).length;
+      // The same counts Action needed shows (a group focus point is one card):
+      // Home, Students and Action needed all read these.
+      const focusCount = countToValidate(fps, coupleFps);
+      const questionCount = (questions || []).length;
       const mergeCount = mergesRes?.count || 0;
       const reconcileCount = (reconcileGroups || []).length;
       setActionCounts({
         focus: focusCount,
+        questions: questionCount,
         merge: mergeCount,
         reconcile: reconcileCount,
-        total: focusCount + mergeCount + reconcileCount,
+        total: focusCount + questionCount + mergeCount + reconcileCount,
       });
 
       // Per-student action count (focus validation + merge)

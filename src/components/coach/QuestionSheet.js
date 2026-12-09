@@ -7,7 +7,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, Pressable, StyleSheet, ActivityIndicator,
-  Animated, Dimensions, ScrollView, Easing, Platform, Keyboard,
+  Animated, Dimensions, ScrollView, Easing, Platform, Keyboard, Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -119,18 +119,37 @@ export default function QuestionSheet({
       .start(({ finished }) => { if (finished) setLessonOpen(false); });
   }
 
+  // One write at a time; a failed one keeps the sheet (and the typed answer)
+  // and says so. A question already answered elsewhere just leaves the list.
+  const writingRef = useRef(false);
   async function handleReply() {
-    if (!reply.trim() || !shown) return;
+    if (!reply.trim() || !shown || writingRef.current) return;
+    writingRef.current = true;
     setSending(true);
-    await replyToQuestion(shown.id, reply.trim());
-    setSending(false);
+    try {
+      await replyToQuestion(shown.id, reply.trim());
+    } catch (e) {
+      Alert.alert('Not sent', 'Check your connection and try again. Your answer is still here.');
+      return;
+    } finally {
+      writingRef.current = false;
+      setSending(false);
+    }
     onReplyChange('');
     onDone();
   }
 
   async function handleDismiss() {
-    if (!shown) return;
-    await dismissQuestion(shown.id);
+    if (!shown || writingRef.current) return;
+    writingRef.current = true;
+    try {
+      await dismissQuestion(shown.id);
+    } catch (e) {
+      Alert.alert('Could not dismiss', 'Check your connection and try again.');
+      return;
+    } finally {
+      writingRef.current = false;
+    }
     onDone();
   }
 

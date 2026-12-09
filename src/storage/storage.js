@@ -820,8 +820,11 @@ async function _coachWithPending(coachId, pending) {
   return coach ? { ...coach, pending } : null;
 }
 
-// For single-style students
-export async function getMyCoach() {
+// The dancer's coach. `category` ('latin' | 'ballroom') picks the style's
+// coach; without it a single-style dancer gets theirs, and a 2-style dancer
+// (no single category) the coach they're linked to — Latin first — instead of
+// nobody (screens used to read "your coach" with no name).
+export async function getMyCoach(categoryArg = null) {
   const userId = await getUserId();
   const { data: me } = await supabase
     .from('users')
@@ -829,8 +832,13 @@ export async function getMyCoach() {
     .eq('id', userId)
     .single();
 
-  const category = categoryFromStyle(me?.dance_style);
-  if (!category) return null;
+  const category = categoryArg === 'latin' || categoryArg === 'ballroom'
+    ? categoryArg
+    : categoryFromStyle(me?.dance_style);
+  if (!category) {
+    const linked = me?.latin_coach_id || me?.ballroom_coach_id;
+    return linked ? _coachWithPending(linked, false) : null;
+  }
   const coachId = category === 'latin' ? me?.latin_coach_id : me?.ballroom_coach_id;
 
   // Accepted link wins — the users column is the source of truth.
@@ -898,35 +906,45 @@ export async function getMyCoachForCategory(category) {
 // question_type: 'confirmation' | 'clarification' | 'confusion' (default: 'clarification')
 // focusPointId: optional — the focus point this question relates to; with
 // `couple`, a couple focus point. Kept on the question so its thread can open it.
-export async function askCoach(message, question_type = 'clarification', focusPointId = null, { couple = false } = {}) {
-  const userId = await getUserId();
-
+// Which coach a question goes to. The style comes from the focus point it is
+// about — the dancer's own point, or with `couple` the couple's shared point
+// (couple_focus_points.dance) — else from `category`, else the dancer's
+// dance_style. A 2-style dancer's question about a Ballroom point used to go to
+// whichever coach came first.
+async function _questionCoachId(userId, focusPointId, { couple = false, category = null } = {}) {
   const { data: me } = await supabase
     .from('users')
     .select('dance_style, latin_coach_id, ballroom_coach_id')
     .eq('id', userId)
     .single();
-
-  // Determine which coach to route to:
-  // If a focus point is provided, use its dance to pick the matching coach.
-  // Otherwise fall back to the student's dance_style.
-  let coachId = null;
-  if (focusPointId && !couple) {
+  const toArr = (d) => (Array.isArray(d) ? d : d ? [d] : []);
+  let cat = null;
+  if (focusPointId) {
     const { data: fp } = await supabase
-      .from('focus_points')
+      .from(couple ? 'couple_focus_points' : 'focus_points')
       .select('dance')
       .eq('id', focusPointId)
-      .single();
-    const category = categoryFromDances(fp?.dance);
-    coachId = category === 'latin' ? me?.latin_coach_id : me?.ballroom_coach_id;
+      .maybeSingle();
+    cat = categoryFromDances(toArr(fp?.dance));
   }
-  if (!coachId) {
-    // Fallback: use dance_style, then whichever coach is set
-    const category = categoryFromStyle(me?.dance_style);
-    coachId = category === 'latin'
-      ? (me?.latin_coach_id ?? me?.ballroom_coach_id)
-      : (me?.ballroom_coach_id ?? me?.latin_coach_id);
-  }
+  if (!cat && (category === 'latin' || category === 'ballroom')) cat = category;
+  if (!cat) cat = categoryFromStyle(me?.dance_style);
+  return cat === 'latin'
+    ? (me?.latin_coach_id ?? me?.ballroom_coach_id ?? null)
+    : (me?.ballroom_coach_id ?? me?.latin_coach_id ?? null);
+}
+
+// The coach a question about this focus point would go to (for "Ask Marius").
+export async function getQuestionCoach(focusPointId = null, opts = {}) {
+  const userId = await getUserId();
+  const coachId = await _questionCoachId(userId, focusPointId, opts);
+  return coachId ? _coachWithPending(coachId, false) : null;
+}
+
+export async function askCoach(message, question_type = 'clarification', focusPointId = null, { couple = false, category = null } = {}) {
+  const userId = await getUserId();
+
+  const coachId = await _questionCoachId(userId, focusPointId, { couple, category });
 
   if (!coachId) throw new Error('No coach linked. Add your coach first.');
 
@@ -966,6 +984,20 @@ export async function getMyCoachQuestions() {
     .order('created_at', { ascending: false })
     .limit(20);
   return data || [];
+}
+
+// How many questions the dancer has with their coach (the same set the
+// Questions screen lists). Train shows its Questions button whenever there is
+// one — not only while an answer is unread.
+export async function countMyCoachQuestions() {
+  const userId = await getUserId();
+  if (!userId) return 0;
+  const { count } = await supabase
+    .from('coach_messages')
+    .select('id', { count: 'exact', head: true })
+    .eq('student_id', userId)
+    .in('status', ['pending', 'dismissed', 'replied']);
+  return count || 0;
 }
 
 export async function getCoachReplies() {

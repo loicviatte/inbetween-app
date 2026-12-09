@@ -12,7 +12,7 @@ import { DomeBackground, Glass, GlassIconButton, GoldButton, useDomeTop, useKeyb
 import { ChevronLeft } from '../components/dome/icons';
 import { Dome } from '../theme/dome';
 import { Fonts } from '../theme';
-import { askCoach, getMyCoach } from '../storage/storage';
+import { askCoach, getQuestionCoach } from '../storage/storage';
 import { transcribeAudio } from '../services/ai/transcribe';
 
 function MicIcon({ recording }) {
@@ -28,7 +28,7 @@ function MicIcon({ recording }) {
 }
 
 export default function AskCoachScreen({ navigation, route }) {
-  const { focusPointId = null, focusName = null, couple = false, followUpOf = null } = route?.params || {};
+  const { focusPointId = null, focusName = null, couple = false, followUpOf = null, category = null } = route?.params || {};
   const top = useDomeTop();
   const kbShown = useKeyboardShown();
   const [coach, setCoach] = useState('');
@@ -38,10 +38,30 @@ export default function AskCoachScreen({ navigation, route }) {
   const [transcribing, setTranscribing] = useState(false);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const inputRef = useRef(null);
+  const recordingRef = useRef(false);
+  recordingRef.current = recording;
 
+  // The coach this question goes to (the focus point's style picks it).
   useEffect(() => {
-    getMyCoach().then((c) => setCoach((c?.name || '').trim().split(/\s+/)[0] || '')).catch(() => {});
-  }, []);
+    getQuestionCoach(focusPointId, { couple, category })
+      .then((c) => setCoach((c?.name || '').trim().split(/\s+/)[0] || ''))
+      .catch(() => {});
+  }, [focusPointId, couple, category]);
+
+  // Leaving while recording (Back, swipe back): stop the microphone — it kept
+  // recording, and the audio session stayed in record mode, after the screen
+  // was gone.
+  function stopMic() {
+    if (!recordingRef.current) return;
+    recordingRef.current = false;
+    try { const p = recorder.stop(); if (p?.catch) p.catch(() => {}); } catch {}
+    setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+  }
+  useEffect(() => {
+    const unsub = navigation.addListener('beforeRemove', stopMic);
+    return () => { unsub(); stopMic(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigation]);
 
   async function toggleRecord() {
     if (transcribing) return;
@@ -78,10 +98,14 @@ export default function AskCoachScreen({ navigation, route }) {
     try {
       // The focus point rides at the end, as the questions list reads it back.
       const message = focusName ? `${q} [Focus: ${focusName}]` : q;
-      await askCoach(message, 'clarification', focusPointId, { couple });
+      await askCoach(message, 'clarification', focusPointId, { couple, category });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      // Back to the list if it is under us (a follow-up), else onto it.
-      navigation.navigate('ChildQuestions');
+      // Back to the list if it is under us (a follow-up), else in this
+      // screen's place — the sent form doesn't stay underneath ("Sending…").
+      const st = navigation.getState?.();
+      const under = st && st.index > 0 ? st.routes[st.index - 1] : null;
+      if (under?.name === 'ChildQuestions') navigation.goBack();
+      else navigation.replace('ChildQuestions');
     } catch (e) {
       setSending(false);
       Alert.alert('Could not send', e?.message?.includes('No coach') ? 'Add your coach first.' : 'Please check your connection and try again.');
@@ -121,6 +145,7 @@ export default function AskCoachScreen({ navigation, route }) {
               placeholderTextColor="#858890"
               selectionColor={Dome.gold}
               textAlignVertical="top"
+              keyboardAppearance="dark"
             />
           </TouchableOpacity>
 

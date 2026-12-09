@@ -58,7 +58,10 @@ import {
   getActiveSession,
   clearActiveSession,
   getSessionTimeLeft,
+  subscribeToActiveSession,
 } from '../storage/activeSession';
+import { backLabelFor } from '../utils/backLabel';
+import { markTrainStale } from '../utils/trainRefresh';
 import { dayLabel } from '../utils/dates';
 import {
   startFocusPoint as laStartFocusPoint,
@@ -69,6 +72,42 @@ import {
 import { AssistantSheet } from '../components/dome/AssistantSheet';
 
 const DURATIONS = [5, 10, 15, 20, 25, 30, 45, 60, 90];
+
+// ─── Couple lock heartbeat ───────────────────────────────────────────────────
+// The couple lock goes stale after ~90 s without a heartbeat. It used to beat
+// only inside the screen's 1 s ticker, which stops on blur (dancer leaves the
+// screen with the chrono running) and on pause — so the partner saw the
+// session vanish while it was still on. Tie it to the active session instead:
+// it beats every 30 s for as long as a couple session is running, whichever
+// screen is showing (also after an app relaunch restores the session), and
+// stops once the session ends or its lock was released (end flow).
+const COUPLE_HEARTBEAT_MS = 30 * 1000;
+let _coupleBeat = null; // { coupleId, id }
+function _syncCoupleHeartbeat(s) {
+  const want = s && s.couple && s.coupleId && !s.lockReleased ? s.coupleId : null;
+  if (_coupleBeat && _coupleBeat.coupleId === want) return;
+  if (_coupleBeat) { clearInterval(_coupleBeat.id); _coupleBeat = null; }
+  if (!want) return;
+  _coupleBeat = { coupleId: want, id: setInterval(() => { heartbeatCoupleLock(want); }, COUPLE_HEARTBEAT_MS) };
+}
+subscribeToActiveSession(_syncCoupleHeartbeat);
+_syncCoupleHeartbeat(getActiveSession());
+
+// Seconds actually trained in a session: wall clock since start while it runs,
+// frozen at the pause while paused. resumeSession shifts startedAt forward by
+// the paused time, so a pause never counts as practice.
+function practicedSeconds(s) {
+  if (!s?.startedAt) return 0;
+  if (s.pausedElapsed !== undefined) return s.pausedElapsed;
+  if (s.pausedRemaining !== undefined) return Math.max(0, (s.duration || 0) * 60 - s.pausedRemaining);
+  return Math.max(0, (Date.now() - s.startedAt) / 1000);
+}
+// The startedAt a save should report so its elapsed math lands on the time
+// actually trained (pauses excluded, overtime kept).
+function effectiveStartedAt(s) {
+  if (!s?.startedAt) return null;
+  return Date.now() - Math.round(practicedSeconds(s) * 1000);
+}
 
 function formatTime(seconds) {
   const m = Math.floor(seconds / 60).toString().padStart(2, '0');
@@ -659,7 +698,10 @@ function DurationPicker({ value, onChange }) {
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
 export default function FocusSessionScreen({ route, navigation }) {
-  const { focusPointId, sessionId, rank = 0, sessionCount = 0, couple = false, coupleId = null,
+  // sessionCount: sessions already done on this point (null = unknown → the
+  // card shows no "Nth session"); rank: its slot on Train (-1 = past the
+  // slots); bonus: an unlocked bonus point (More focus points).
+  const { focusPointId, sessionId, rank = 0, sessionCount = 0, bonus = false, couple = false, coupleId = null,
     partnerView = false, partnerStartedAt = null, partnerDuration = null,
     focusPointData = null } = route.params || {};
   // DEV ONLY (src/dev/DevCoupleSession): render a state with sample names and
@@ -723,6 +765,9 @@ export default function FocusSessionScreen({ route, navigation }) {
   const [pair, setPair] = useState(preview ? { me: preview.me || '', partner: preview.partner || '' } : null);
   // The dancer's own focus point came from a couple lesson → the "?" (Not for me).
   const [fromCoupleLesson, setFromCoupleLesson] = useState(!!preview?.fromCouple);
+  // The couple that lesson was for: the "?" names that couple's partner, and
+  // drops "It's for <partner>" when the dancer is no longer in it.
+  const [lessonCoupleId, setLessonCoupleId] = useState(null);
   const [notForMeOpen, setNotForMeOpen] = useState(preview?.state === 'sheet');
   useEffect(() => {
     if (preview || !(couple || fromCoupleLesson)) return undefined;
@@ -734,11 +779,13 @@ export default function FocusSessionScreen({ route, navigation }) {
           getPartnerState().catch(() => ({ kind: 'none' })),
         ]);
         let partner = ps?.kind === 'guest' ? ps.firstName : ps?.kind === 'linked' ? ps.name : '';
-        if (!partner) {
+        let coupleNow = ps?.kind === 'guest' || ps?.kind === 'linked' ? ps.coupleId || null : null;
+        if (!partner || !coupleNow) {
           const c = await getMyCouple().catch(() => null);
-          partner = c?.partner?.name && c.partner.name !== 'Partner' ? c.partner.name : '';
+          if (!partner) partner = c?.partner?.name && c.partner.name !== 'Partner' ? c.partner.name : '';
+          if (!coupleNow) coupleNow = c?.coupleId || null;
         }
-        if (alive) setPair({ me: me?.name || '', partner: partner || '' });
+        if (alive) setPair({ me: me?.name || '', partner: partner || '', coupleId: coupleNow });
       } catch { /* labels fall back to plain copy */ }
     })();
     return () => { alive = false; };
@@ -805,6 +852,7 @@ export default function FocusSessionScreen({ route, navigation }) {
   const stopHoldAnim = useRef(new Animated.Value(0)).current;
   const stopHoldTimerRef = useRef(null);
   const intervalRef = useRef(null);
+  const startingRef = useRef(false);
   const contentFade = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -845,8 +893,13 @@ export default function FocusSessionScreen({ route, navigation }) {
           // getFocusPointById filters on user_id).
           const clsId = fp.source_class_input_id || fp.class_input_id;
           if (clsId && !partnerView && !preview) {
-            supabase.from('class_inputs').select('lesson_type').eq('id', clsId).maybeSingle()
-              .then(({ data }) => { if (data?.lesson_type === 'couple') setFromCoupleLesson(true); })
+            supabase.from('class_inputs').select('lesson_type, couple_id').eq('id', clsId).maybeSingle()
+              .then(({ data }) => {
+                if (data?.lesson_type === 'couple' || data?.couple_id) {
+                  setLessonCoupleId(data.couple_id || null);
+                  setFromCoupleLesson(true);
+                }
+              })
               .catch(() => {});
           }
           const inputs = preview ? [] : await getClassInputsForFocus(fp.name).catch(() => []);
@@ -867,6 +920,10 @@ export default function FocusSessionScreen({ route, navigation }) {
       setSessionActive(true);
       if (existing.pausedRemaining !== undefined) {
         setSessionPaused(true);
+        // Paused in overtime: the clock reads 00:00 + the overtime it had.
+        const over = Math.max(0, Math.floor(practicedSeconds(existing) - existing.duration * 60));
+        overTimeRef.current = over;
+        setOverTime(over);
       } else {
         setSessionPaused(false);
         _startInterval(existing.startedAt, existing.duration);
@@ -895,8 +952,6 @@ export default function FocusSessionScreen({ route, navigation }) {
       if (remaining > 0) {
         setTimeLeft(Math.floor(remaining));
         setOverTime(0);
-        // Couple lock heartbeat (~every 30s) so the partner sees it stay live.
-        if (couple && coupleId && Math.floor(elapsed) % 30 === 0) heartbeatCoupleLock(coupleId);
       } else {
         setTimeLeft(0);
         const over = Math.floor(-remaining);
@@ -921,6 +976,10 @@ export default function FocusSessionScreen({ route, navigation }) {
   }
 
   async function startSession() {
+    // One start per session: a double tap used to await the Live Activity
+    // twice and start two of them (and two intervals).
+    if (startingRef.current || (sessionId && getActiveSession()?.sessionId === sessionId)) return;
+    startingRef.current = true;
     const startedAt = Date.now();
     let liveActivityId = null;
     try {
@@ -932,7 +991,7 @@ export default function FocusSessionScreen({ route, navigation }) {
     } catch (err) {
       console.warn('[FocusSession] Could not start live activity:', err);
     }
-    setActiveSession({ sessionId, focusPointId, focusPointName: focusPoint?.name, rank, sessionCount, duration, startedAt, liveActivityId, couple, coupleId });
+    setActiveSession({ sessionId, focusPointId, focusPointName: focusPoint?.name, rank, sessionCount, bonus, duration, startedAt, liveActivityId, couple, coupleId });
     setSessionActive(true);
     setSessionDone(false);
     setTimeLeft(duration * 60);
@@ -1040,6 +1099,7 @@ export default function FocusSessionScreen({ route, navigation }) {
       laEndFocusPoint(active.liveActivityId, false).catch(() => {});
     }
     clearActiveSession();
+    markTrainStale();
     navigation.goBack();
   }
 
@@ -1047,9 +1107,13 @@ export default function FocusSessionScreen({ route, navigation }) {
     if (intervalRef.current) clearInterval(intervalRef.current);
     fadeLayoutIn();
     setSessionPaused(true);
-    // Freeze HomeScreen countdown by storing remaining seconds
+    // Freeze HomeScreen countdown by storing remaining seconds, and the time
+    // trained so far (it keeps any overtime, which timeLeft = 0 would lose).
     const existing = getActiveSession();
-    if (existing) setActiveSession({ ...existing, pausedRemaining: timeLeft });
+    if (existing) {
+      const pausedElapsed = Math.max(0, (Date.now() - existing.startedAt) / 1000);
+      setActiveSession({ ...existing, pausedRemaining: timeLeft, pausedElapsed });
+    }
     if (existing?.liveActivityId) {
       laUpdateFocusPoint(existing.liveActivityId, { isPaused: true }).catch(() => {});
     }
@@ -1058,10 +1122,12 @@ export default function FocusSessionScreen({ route, navigation }) {
   function resumeSession() {
     fadeLayoutIn();
     setSessionPaused(false);
-    // Recalculate startedAt so elapsed math resumes from current timeLeft
-    const newStartedAt = Date.now() - (duration * 60 - timeLeft) * 1000;
+    // Shift startedAt forward by the paused time so elapsed math resumes where
+    // it stopped — overtime included (timeLeft is 0 in overtime).
     const existing = getActiveSession();
-    if (existing) setActiveSession({ ...existing, startedAt: newStartedAt, pausedRemaining: undefined });
+    const trained = existing ? practicedSeconds(existing) : duration * 60 - timeLeft;
+    const newStartedAt = Date.now() - Math.round(trained * 1000);
+    if (existing) setActiveSession({ ...existing, startedAt: newStartedAt, pausedRemaining: undefined, pausedElapsed: undefined });
     if (existing?.liveActivityId) {
       laUpdateFocusPoint(existing.liveActivityId, { isPaused: false }).catch(() => {});
     }
@@ -1083,12 +1149,16 @@ export default function FocusSessionScreen({ route, navigation }) {
     }
     if (couple && coupleId) releaseCoupleLock(coupleId);
     clearActiveSession();
+    startingRef.current = false;
   }
 
+  // The coach of this point's style (a 2-style dancer has one per style).
+  const fpDances = Array.isArray(focusPoint?.dance) ? focusPoint.dance : focusPoint?.dance ? [focusPoint.dance] : [];
+  const fpCategory = categoryFromDances(fpDances);
   useEffect(() => {
     if (preview) { setCoachFirst(preview.coach || ''); return; }
-    getMyCoach().then((c) => setCoachFirst((c?.name || '').trim().split(/\s+/)[0] || '')).catch(() => {});
-  }, []);
+    getMyCoach(fpCategory).then((c) => setCoachFirst((c?.name || '').trim().split(/\s+/)[0] || '')).catch(() => {});
+  }, [fpCategory]);
 
   // "?" → Confirm: hand the point to the partner, the couple, or the coach.
   // It is no longer the dancer's, so the screen closes.
@@ -1104,6 +1174,7 @@ export default function FocusSessionScreen({ route, navigation }) {
       );
       return;
     }
+    markTrainStale(); // the point leaves Train now, not after its 60 s cache
     // The list it goes back to shows "<Name> is now Theo's · Undo" (DP-NotForMe-Done).
     postRedirectToast({ focusPointId, name: focusPoint?.name, choice, partnerFirst, coachFirst });
     setNotForMeOpen(false);
@@ -1115,7 +1186,8 @@ export default function FocusSessionScreen({ route, navigation }) {
   // the "after" counts this session on its focus point (up to its target).
   useEffect(() => {
     if (!showFeelingModal) { setDoneMoment(undefined); return undefined; }
-    setDoneMinutes(Math.max(1, Math.round((duration * 60 - timeLeft + (overTimeRef.current || 0)) / 60)));
+    const act = getActiveSession();
+    setDoneMinutes(Math.max(1, Math.round((act ? practicedSeconds(act) : duration * 60 - timeLeft + (overTimeRef.current || 0)) / 60)));
     let alive = true;
     (async () => {
       try {
@@ -1162,7 +1234,7 @@ export default function FocusSessionScreen({ route, navigation }) {
     await handleSave(feeling, note, { stay: true });
     const nextId = await startTrainingSession(focusPointId, null).catch(() => null);
     navigation.replace('FocusSession', {
-      focusPointId, sessionId: nextId, rank, sessionCount: sessionCount + 1, focusPointData: focusPoint,
+      focusPointId, sessionId: nextId, rank, bonus, sessionCount: sessionCount == null ? null : sessionCount + 1, focusPointData: focusPoint,
     });
   }
 
@@ -1173,7 +1245,8 @@ export default function FocusSessionScreen({ route, navigation }) {
     // either commit to a real session or scrap this attempt.
     const active = getActiveSession();
     if (active?.startedAt) {
-      const elapsedSec = Math.floor((Date.now() - active.startedAt) / 1000);
+      // Time trained — a pause doesn't count.
+      const elapsedSec = Math.floor(practicedSeconds(active));
       if (elapsedSec < MIN_SESSION_SECONDS) {
         setShortSessionElapsed(elapsedSec);
         setShowShortSessionPrompt(true);
@@ -1193,7 +1266,17 @@ export default function FocusSessionScreen({ route, navigation }) {
     // completeCoupleTrainingSession re-releases later (caller-scoped DELETE →
     // harmless no-op). The <3min short-session branch above returns early, so
     // "Keep training" there still holds the lock.
-    if (couple && coupleId) releaseCoupleLock(coupleId);
+    if (couple && coupleId) {
+      releaseCoupleLock(coupleId);
+      const a = getActiveSession();
+      if (a) setActiveSession({ ...a, lockReleased: true }); // stops the heartbeat
+    }
+    // Freeze the time trained at the end, so the save (after the feeling
+    // modal, however long it stays open) records the session, not the wait.
+    const ended = getActiveSession();
+    if (ended && ended.pausedElapsed === undefined) {
+      setActiveSession({ ...ended, pausedElapsed: practicedSeconds(ended) });
+    }
     setShowFeelingModal(true);
   }
 
@@ -1224,7 +1307,8 @@ export default function FocusSessionScreen({ route, navigation }) {
     if (sessionCompletedRef.current) return;
     sessionCompletedRef.current = true;
     const active = getActiveSession();
-    const startedAtMs = active?.startedAt ?? null;
+    // Pauses (and the time spent on the end flow) aren't practice.
+    const startedAtMs = effectiveStartedAt(active);
     try {
       if (couple && coupleId) {
         await completeCoupleTrainingSession(coupleId, focusPointId, feeling, note, startedAtMs);
@@ -1243,6 +1327,7 @@ export default function FocusSessionScreen({ route, navigation }) {
       laEndFocusPoint(active.liveActivityId, true).catch(() => {});
     }
     clearActiveSession();
+    markTrainStale(); // readiness / drills moved: Train refetches on return
     if (stay) return;
     setShowFeelingModal(false);
     navigation.goBack();
@@ -1250,13 +1335,13 @@ export default function FocusSessionScreen({ route, navigation }) {
 
   const domeTop = useDomeTop();
   const progress = sessionActive ? 1 - timeLeft / (duration * 60) : sessionDone ? 1 : 0;
-  const slotLabel = couple ? 'Couple focus' : rank === 0 ? 'Main focus' : 'Secondary focus';
+  const slotLabel = couple ? 'Couple focus' : bonus ? 'Bonus focus' : rank === 0 ? 'Main focus' : 'Secondary focus';
   // DP-Couple-Active: while a couple session runs, the card names the partner
   // and shows the pair's initials.
   const withPartner = couple && sessionActive && !!partnerFirst;
   const cardLabel = withPartner
     ? `Couple focus · with ${partnerFirst}`
-    : `${slotLabel} · ${getSessionLabel(sessionCount).toLowerCase()}`;
+    : sessionCount == null ? slotLabel : `${slotLabel} · ${getSessionLabel(sessionCount).toLowerCase()}`;
   // DP-NotForMe-Start: the "?" on the start of the dancer's own point from a couple lesson.
   // Hidden in the live app until the guest-partner backend is on (GUEST_LIVE); the dev preview shows it.
   const showNotForMe = (GUEST_LIVE || !!preview) && !couple && !partnerView && fromCoupleLesson && !sessionActive && !sessionDone;
@@ -1282,7 +1367,7 @@ export default function FocusSessionScreen({ route, navigation }) {
 
       {/* ── Fixed header ── */}
       <View style={styles.header}>
-        <BackPill label="Train" onPress={() => navigation.goBack()} />
+        <BackPill label={backLabelFor(navigation, route)} onPress={() => navigation.goBack()} />
       </View>
 
       {isPaused ? (
@@ -1467,6 +1552,7 @@ export default function FocusSessionScreen({ route, navigation }) {
                 label="Start session"
                 icon={<PlayIcon size={16} />}
                 onPress={startSession}
+                disabled={!dataReady}
                 height={60}
                 style={{ flex: 1 }}
               />
@@ -1546,6 +1632,7 @@ export default function FocusSessionScreen({ route, navigation }) {
       <NotForMeSheet
         visible={notForMeOpen}
         partnerFirst={partnerFirst}
+        partnerAvailable={!lessonCoupleId || !pair || pair.coupleId === undefined || pair.coupleId === lessonCoupleId}
         coachFirst={coachFirst}
         onConfirm={handleRedirect}
         onClose={() => setNotForMeOpen(false)}

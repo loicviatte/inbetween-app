@@ -46,7 +46,8 @@ export default function LevelSheet({ visible, kind, count, onAnswer, onClose, bu
         <DomeCard tone="cool" radius={34} style={sh.card} contentStyle={sh.inner}>
           <View accessibilityViewIsModal accessibilityLabel={title} style={{ alignItems: 'center', alignSelf: 'stretch' }}>
             <View style={sh.grab} />
-            {up ? <Text style={sh.eyebrow}>3 LESSONS IN A ROW AT 100%</Text> : null}
+            {/* The server's rule: 3 lessons in a row at 90% or more (level_up_percent). */}
+            {up ? <Text style={sh.eyebrow} accessibilityLabel="3 lessons in a row at 90% or more">3 LESSONS IN A ROW AT 90%+</Text> : null}
             <Text style={[sh.title, up ? sh.titleUp : sh.titleDown]} accessibilityRole="header">{title}</Text>
             <View style={sh.bars} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
               {bars.map((t, i) => <View key={i} style={[sh.bar, t === 'gold' && sh.barGold, t === 'off' && sh.barOff]} />)}

@@ -61,6 +61,25 @@ Deno.serve(async (req: Request) => {
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
   )
 
+  // 0. The focus point must be the dancer's own (service role skips RLS, so the
+  // check is here): a log on someone else's point counted in their cycle and
+  // advanced their train count. A locked point (a bonus not earned yet) or a
+  // deleted one cannot be practised either.
+  const { data: owned, error: ownErr } = await supabase
+    .from('focus_points')
+    .select('id, user_id, status, is_deleted')
+    .eq('id', focus_point_id)
+    .maybeSingle()
+  if (ownErr) {
+    return new Response(JSON.stringify({ error: ownErr.message }), { status: 500 })
+  }
+  if (!owned || owned.user_id !== student_id) {
+    return new Response(JSON.stringify({ error: 'focus point not found for this student' }), { status: 403 })
+  }
+  if (owned.is_deleted === true || owned.status === 'locked') {
+    return new Response(JSON.stringify({ error: 'this focus point cannot be practised' }), { status: 409 })
+  }
+
   // 1. Insert practice log
   const { data: newLog, error: insertError } = await supabase
     .from('practice_logs')

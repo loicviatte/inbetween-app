@@ -55,9 +55,9 @@ import { supabase } from '../services/supabase/client';
 import QuestionDetailSheet from '../components/QuestionDetailSheet';
 import BottomSheet from '../components/BottomSheet';
 import PartnerSection, { NoPartnerRow, GuestPartnerRow, LinkedPartnerRow } from '../components/couple/PartnerSection';
-import { DancePartnerSheet, AddGuestSheet } from '../components/couple/GuestPartnerSheets';
+import { DancePartnerSheet, AddGuestSheet, partnerCodeKind, PARTNER_CODE_HINT } from '../components/couple/GuestPartnerSheets';
 import InviteGuestSheet from '../components/couple/InviteGuestSheet';
-import { GUEST_LIVE, getPartnerState, addGuestPartner } from '../services/couple/guestPartner';
+import { GUEST_LIVE, getPartnerState, addGuestPartner, normalizeInviteCode } from '../services/couple/guestPartner';
 import { useProfile } from '../context/ProfileContext';
 import {
   getMyCouple,
@@ -239,8 +239,7 @@ function CoachSlot({ label, coach, code, onCodeChange, linking, linkError, onAdd
               placeholderTextColor={Dome.muted}
               autoCapitalize="characters"
               autoCorrect={false}
-              maxLength={8}
-            />
+              maxLength={8} keyboardAppearance="dark" />
             <CodeGo disabled={!code?.trim() || linking} busy={linking} onPress={onAdd} />
           </View>
           {!!linkError && <Text style={coachStyles.linkError}>{linkError}</Text>}
@@ -382,8 +381,7 @@ function CoupleCoachSheet({ category, couple, onDesignate, onClose }) {
           placeholderTextColor={Dome.muted}
           autoCapitalize="characters"
           autoCorrect={false}
-          maxLength={8}
-        />
+          maxLength={8} keyboardAppearance="dark" />
         <TouchableOpacity
           style={[pm.addBtn, (!code.trim() || busy) && { opacity: 0.5 }]}
           disabled={!code.trim() || busy}
@@ -594,7 +592,7 @@ function AddChildModal({ visible, onClose, onCreated }) {
               <Text style={ac.label}>NAME</Text>
               <View style={ac.field}>
                 <TextInput style={ac.input} value={name} onChangeText={setName} placeholder="Noah"
-                  placeholderTextColor={Dome.muted} autoCapitalize="words" autoFocus />
+                  placeholderTextColor={Dome.muted} autoCapitalize="words" autoFocus keyboardAppearance="dark" />
               </View>
               <Text style={ac.label}>DANCE STYLE</Text>
               <View style={ac.styles}>
@@ -616,7 +614,7 @@ function AddChildModal({ visible, onClose, onCreated }) {
               <Text style={ac.label}>MOBILE NUMBER</Text>
               <View style={ac.field}>
                 <TextInput style={ac.input} value={phone} onChangeText={setPhone} placeholder="+44 7700 900123"
-                  placeholderTextColor={Dome.muted} keyboardType="phone-pad" autoFocus />
+                  placeholderTextColor={Dome.muted} keyboardType="phone-pad" autoFocus keyboardAppearance="dark" />
               </View>
               {!!err && <Text style={ac.err}>{err}</Text>}
               {cta('Text me a code', sendCode, phoneOk)}
@@ -631,7 +629,7 @@ function AddChildModal({ visible, onClose, onCreated }) {
               <View style={ac.field}>
                 <TextInput style={ac.input} value={code} onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))}
                   placeholder="123456" placeholderTextColor={Dome.muted} keyboardType="number-pad"
-                  textContentType="oneTimeCode" autoFocus />
+                  textContentType="oneTimeCode" autoFocus keyboardAppearance="dark" />
               </View>
               {!!err && <Text style={ac.err}>{err}</Text>}
               {cta('Verify', verifyCode, /^[0-9]{6}$/.test(code))}
@@ -838,7 +836,7 @@ function PartnerModal({
         <Text style={pm.lead}>Enter your partner's invite code to pair up.</Text>
         <View style={pm.inputRow}>
           <TextInput style={pm.input} value={code} onChangeText={onCodeChange} placeholder="Invite code"
-            placeholderTextColor={Dome.muted} autoCapitalize="characters" autoCorrect={false} maxLength={8} />
+            placeholderTextColor={Dome.muted} autoCapitalize="characters" autoCorrect={false} maxLength={40} keyboardAppearance="dark" />
           <TouchableOpacity style={[pm.addBtn, (!code?.trim() || linking) && { opacity: 0.5 }]} disabled={!code?.trim() || linking}
             onPress={onRequest} activeOpacity={0.85}>
             {linking ? <ActivityIndicator color={Dome.onGold} size="small" /> : <Ionicons name="arrow-forward" size={18} color={Dome.onGold} />}
@@ -872,6 +870,7 @@ export default function StatsScreen({ navigation, route }) {
   // Which style the dashboard is showing. Seeded from the profile, then the
   // scope control drives it — it does NOT write back to the profile.
   const [dashCategory, setDashCategory] = useState(null);
+  const lastTrainCatRef = useRef(null);
   // Solo | Couple scope of the Stats dashboard — lifted here so the header can
   // name the dancer, or the pair.
   const [dashMode, setDashMode] = useState('solo');
@@ -978,6 +977,7 @@ export default function StatsScreen({ navigation, route }) {
   const [guestBusy, setGuestBusy] = useState(false);
   const [guestError, setGuestError] = useState('');
   const [guestInviteOpen, setGuestInviteOpen] = useState(false);
+  const [guestInviteGuest, setGuestInviteGuest] = useState(null); // the guest row's { firstName, inviteCode }
 
   async function loadGuestPartner() {
     try {
@@ -985,9 +985,11 @@ export default function StatsScreen({ navigation, route }) {
       setGuestPartner(p?.kind === 'guest' ? p : null);
     } catch { /* keep what we show */ }
   }
-  useEffect(() => { if (activeTab === 'links') loadGuestPartner(); }, [activeTab]);
+  const coupleLooksGuest = !!couple && (!!couple.isGuest || !!couple.guest || couple.partner?.id == null);
+  useEffect(() => { if (activeTab === 'links' || coupleLooksGuest) loadGuestPartner(); }, [activeTab, coupleLooksGuest]);
 
   async function handleAddGuest(firstName, role) {
+    if (isParent) return; // the sheet is never offered to a parent's account
     setGuestBusy(true);
     setGuestError('');
     try {
@@ -1042,6 +1044,14 @@ export default function StatsScreen({ navigation, route }) {
       resolvedUser = await withTimeout(getUser(), null);
     }
     if (resolvedUser) setUser(resolvedUser); // don't blank a cached user on a failed fetch
+    // A 2-style dancer's dashboard follows Train's style: seeded from it, and
+    // moved again whenever Train's toggle changed since the last load (a pick
+    // made here in between is kept until then).
+    if ((resolvedUser || user)?.dance_style === 'Latin & Ballroom'
+      && (trainCat === 'latin' || trainCat === 'ballroom') && trainCat !== lastTrainCatRef.current) {
+      lastTrainCatRef.current = trainCat;
+      setDashCategory(trainCat);
+    }
     if (resolvedUser?.name) {
       const ini = resolvedUser.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
       setInitials(ini);
@@ -1082,6 +1092,10 @@ export default function StatsScreen({ navigation, route }) {
       AsyncStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify({
         user: resolvedUser ?? prevCache.user ?? null,
         myCoach: coachData ?? prevCache.myCoach ?? null,
+        // A 2-style dancer's per-style coaches, so a cold reopen names them
+        // at once (not "Add coach" until the bundle lands).
+        latinCoach: latinCoachData,
+        ballroomCoach: ballroomCoachData,
         couple: coupleData !== undefined ? coupleData : (prevCache.couple ?? null),
         // The avatar is cached too, so a cold reopen paints it instantly
         // instead of waiting on the (cold-start-slow) bundle.
@@ -1106,6 +1120,13 @@ export default function StatsScreen({ navigation, route }) {
             const c = JSON.parse(raw);
             setUser(c.user);
             setMyCoach(c.myCoach ?? null);
+            // Paint the cached page on Train's style already (load() keeps it in step).
+            if (c.user?.dance_style === 'Latin & Ballroom') {
+              const tc = await AsyncStorage.getItem('train_category_filter').catch(() => null);
+              if (tc === 'latin' || tc === 'ballroom') { lastTrainCatRef.current = tc; setDashCategory(tc); }
+            }
+            if (c.latinCoach !== undefined) setLatinCoach(c.latinCoach);
+            if (c.ballroomCoach !== undefined) setBallroomCoach(c.ballroomCoach);
             if (c.avatar) setPhotoUri(c.avatar);            // photo instantly — don't wait on load()
             if (c.couple !== undefined) setCouple(c.couple); // show partnership instantly from cache
             setIsLoading(false);
@@ -1397,12 +1418,27 @@ export default function StatsScreen({ navigation, route }) {
   }
 
   // ── Partner pairing handlers ──
-  async function handleRequestPartner() {
+  // The partner field takes their 6-character app code (a pairing request) or
+  // a guest invite (THEO-4K7Q2X: the invite landing, then "Join").
+  async function handleRequestPartner(kindArg, codeArg) {
     if (!partnerCode.trim()) return;
+    const kind = kindArg || partnerCodeKind(partnerCode);
+    if (!kind) { setPartnerError(PARTNER_CODE_HINT); return; }
+    if (kind === 'guest') {
+      if (isParent) { setPartnerError('A parent’s account can’t join a couple. Your child joins with the code on their own account.'); return; }
+      const code = codeArg || normalizeInviteCode(partnerCode);
+      setPartnerError('');
+      setPartnerModalVisible(false);
+      setPartnerCode('');
+      // After the sheet's Modal is gone: iOS drops a screen presented while a
+      // Modal is still being dismissed.
+      setTimeout(() => navigation.navigate('InviteLinked', { code }), 500);
+      return;
+    }
     setPartnerLinking(true);
     setPartnerError('');
     try {
-      await requestPartnerByCode(partnerCode);
+      await requestPartnerByCode(codeArg || partnerCode.trim().toUpperCase());
       setPartnerCode('');
       setPartnerOutgoing(await getOutgoingPartnerRequest().catch(() => null));
     } catch (e) {
@@ -1533,7 +1569,12 @@ export default function StatsScreen({ navigation, route }) {
 
   const isDual = user?.dance_style === 'Latin & Ballroom';
 
-  const paired = !!couple;
+  // A couple whose partner has no account (a guest) is not a linked partner:
+  // no "Partner" row, no couple settings to propose to nobody — the guest row
+  // with Invite. The bundle says so (couple.isGuest / couple.guest); a couple
+  // without a partner id is one too.
+  const guestCouple = coupleLooksGuest;
+  const paired = !!couple && !guestCouple;
 
 
 
@@ -1541,7 +1582,9 @@ export default function StatsScreen({ navigation, route }) {
 
   // Partnership rectangle rows — dance types + leader/follower, plus pending state
   const myFirst = user?.name ? user.name.split(' ')[0] : 'You';
-  const partnerFirst = couple?.partner?.name ? couple.partner.name.split(' ')[0] : 'Partner';
+  const partnerFirst = guestCouple
+    ? ((couple?.guest?.firstName || couple?.guest?.first_name || guestPartner?.firstName || '').split(' ')[0] || 'Partner')
+    : (couple?.partner?.name ? couple.partner.name.split(' ')[0] : 'Partner');
   const stylesLabel = couple
     ? ([couple.doesLatin && 'Latin', couple.doesBallroom && 'Ballroom'].filter(Boolean).join(' & ') || '—')
     : '—';
@@ -1662,11 +1705,18 @@ export default function StatsScreen({ navigation, route }) {
 
                 {(() => {
                   const pending = !couple && (!!partnerIncoming || !!partnerOutgoing);
-                  const guest = !couple && !pending ? guestPartner : null;
+                  const g = couple?.guest || {};
+                  const guest = guestCouple
+                    ? {
+                      firstName: g.firstName || g.first_name || guestPartner?.firstName || (couple.partner?.name !== 'Partner' ? couple.partner?.name : null),
+                      role: g.role || guestPartner?.role || null,
+                      inviteCode: g.inviteCode || g.invite_code || guestPartner?.inviteCode || null,
+                    }
+                    : (!couple && !pending ? guestPartner : null);
                   const openPartner = () => { setPartnerError(''); setPartnerModalVisible(true); };
                   return (
-                    <PartnerSection count={couple || guest ? 1 : 0}>
-                      {couple ? (
+                    <PartnerSection count={paired || guest ? 1 : 0}>
+                      {paired ? (
                         <LinkedPartnerRow
                           name={couple.partner?.name}
                           since={couple.createdAt}
@@ -1684,7 +1734,7 @@ export default function StatsScreen({ navigation, route }) {
                         <GuestPartnerRow
                           firstName={guest.firstName}
                           role={guest.role}
-                          onInvite={() => setGuestInviteOpen(true)}
+                          onInvite={() => { setGuestInviteGuest(guest); setGuestInviteOpen(true); }}
                         />
                       ) : (
                         <NoPartnerRow onPress={openPartner} />
@@ -2100,7 +2150,8 @@ export default function StatsScreen({ navigation, route }) {
             linking={partnerLinking}
             error={partnerError}
             myCode={myPartnerCode}
-            showGuest={GUEST_LIVE}
+            // a parent's account never adds a guest (it would pair the parent)
+            showGuest={GUEST_LIVE && !isParent}
             onAddGuest={() => {
               setPartnerModalVisible(false);
               setGuestError('');
@@ -2119,9 +2170,8 @@ export default function StatsScreen({ navigation, route }) {
           <InviteGuestSheet
             visible={guestInviteOpen}
             onClose={() => setGuestInviteOpen(false)}
-            firstName={guestPartner?.firstName}
-            role={guestPartner?.role}
-            inviteCode={guestPartner?.inviteCode}
+            firstName={(guestInviteGuest || guestPartner)?.firstName}
+            inviteCode={(guestInviteGuest || guestPartner)?.inviteCode}
           />
 
           {/* ── Partner pairing modal (a request in flight, or paired) ── */}

@@ -207,15 +207,14 @@ async function _getMyStudentsImpl() {
       .eq('coach_id', coachId)
       .eq('status', 'pending')
       .in('student_id', studentIds),
-    supabase
-      .from('focus_points')
-      .select('user_id')
-      .eq('status', 'pending_coach')
-      .eq('is_other', false)
-      // The roster's "review needed" badge counts what is open for review,
-      // not what is still waiting for the class to be checked.
-      .not('coach_review_deadline', 'is', null)
-      .in('user_id', studentIds),
+    // The roster's "review needed" badge counts what is open for review (or
+    // sent back as "not sure it's mine"), not what is still waiting for the
+    // class to be checked — same rule as Action needed (getPendingFocusPoints).
+    pendingQuery('id, user_id, group_fp, source_class_input_id', (q) => q.in('user_id', studentIds))
+      .then(async (rows) => {
+        const attended = await loadAttendedKeys(rows).catch(() => new Set());
+        return { data: rows.filter((fp) => !fpAttendanceMissing(fp, attended)) };
+      }, () => ({ data: [] })),
     supabase
       .from('focus_points')
       .select('id, name, user_id, status, tier, merge_action, dance, class_input_id')
@@ -568,10 +567,11 @@ export async function getStudentFocusPoints(studentId) {
 }
 
 export async function updateFocusPoint(focusPointId, updates) {
-  await supabase
+  const { error } = await supabase
     .from('focus_points')
     .update(updates)
     .eq('id', focusPointId);
+  if (error) throw error;
 }
 
 // Returns up to 5 candidate focus points for a group-class theme suggestion,
@@ -936,22 +936,34 @@ export async function getPendingQuestions() {
   }));
 }
 
+// Question writes act only on a question still waiting ('pending'): a stale
+// screen (or a second device) must not overwrite a reply already sent. Each
+// resolves to true when it changed the row, false when the question had
+// already been handled; a failed write throws.
 export async function replyToQuestion(messageId, replyText) {
-  await supabase
+  const { data, error } = await supabase
     .from('coach_messages')
     .update({
       reply: replyText,
       status: 'replied',
       replied_at: new Date().toISOString(),
     })
-    .eq('id', messageId);
+    .eq('id', messageId)
+    .eq('status', 'pending')
+    .select('id');
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
 }
 
 export async function dismissQuestion(messageId) {
-  await supabase
+  const { data, error } = await supabase
     .from('coach_messages')
     .update({ status: 'dismissed' })
-    .eq('id', messageId);
+    .eq('id', messageId)
+    .eq('status', 'pending')
+    .select('id');
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
 }
 
 // Mark a question as addressed verbally during the class — sets status to
@@ -961,12 +973,16 @@ export async function dismissQuestion(messageId) {
 // link is persisted too, so the class detail screen can list every
 // question addressed in that lesson under the summary.
 export async function markQuestionCovered(messageId, classInputId = null) {
-  const update = { status: 'replied', reply: 'Covered in your last lesson.' };
+  const update = { status: 'replied', reply: 'Covered in your last lesson.', replied_at: new Date().toISOString() };
   if (classInputId) update.covered_class_input_id = classInputId;
-  await supabase
+  const { data, error } = await supabase
     .from('coach_messages')
     .update(update)
-    .eq('id', messageId);
+    .eq('id', messageId)
+    .eq('status', 'pending')
+    .select('id');
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
 }
 
 // After a class_input row is created, retroactively link a batch of
@@ -976,10 +992,11 @@ export async function markQuestionCovered(messageId, classInputId = null) {
 // the class_input id exists.
 export async function linkCoveredQuestionsToClass(messageIds, classInputId) {
   if (!classInputId || !messageIds?.length) return;
-  await supabase
+  const { error } = await supabase
     .from('coach_messages')
     .update({ covered_class_input_id: classInputId })
     .in('id', messageIds);
+  if (error) throw error;
 }
 
 // Returns questions addressed verbally during a given class — ordered
@@ -1090,7 +1107,8 @@ export async function getReconcileNeeded(studentIds) {
   for (const [userId, fps] of Object.entries(byUser)) {
     for (const category of ['latin', 'ballroom']) {
       const inCat = fps.filter((fp) => focusMatchesCategory(fp, category));
-      if (inCat.length <= (baseCap[`${userId}:${category}`] || 3)) continue;
+      const cap = baseCap[`${userId}:${category}`] || 3;
+      if (inCat.length <= cap) continue;
       const sorted = [...inCat].sort(
         (a, b) => (TIER_RANK[a.tier] ?? 3) - (TIER_RANK[b.tier] ?? 3)
           || new Date(b.created_at) - new Date(a.created_at),
@@ -1108,6 +1126,7 @@ export async function getReconcileNeeded(studentIds) {
       groups.push({
         userId,
         category,
+        cap, // how many the dancer keeps in this style (their base count, 3 to 5)
         kept: { id: kept.id, name: kept.name, tier: kept.tier, done: kept.practice_count ?? 0, target: tierTarget(kept.tier) },
         candidates,
       });
@@ -1122,10 +1141,12 @@ export async function getReconcileNeeded(studentIds) {
 export async function applyReconcile(removedIds) {
   const ids = Array.isArray(removedIds) ? removedIds : (removedIds ? [removedIds] : []);
   if (ids.length === 0) return;
-  await supabase
+  const { error } = await supabase
     .from('focus_points')
     .update({ status: 'past' })
-    .in('id', ids);
+    .in('id', ids)
+    .eq('status', 'active');
+  if (error) throw error;
 }
 
 // ─── Focus Point Validation ───────────────────────────────────────────────────
@@ -1157,52 +1178,58 @@ function fpAttendanceMissing(fp, attendedKeys) {
   return !attendedKeys.has(`${fp.source_class_input_id}:${fp.user_id}`);
 }
 
+// What the coach can act on: a point whose class has opened (it carries a
+// review deadline, migration 20260926b), or one the dancer sent back with
+// "I'm not sure it's mine" (student_flag 'unsure', no deadline — it waits on
+// the coach until they decide, migration 20261209a). An older server without
+// student_flag falls back to the deadline alone.
+const PENDING_OPEN = 'coach_review_deadline.not.is.null,student_flag.eq.unsure';
+function isMissingColumn(err) {
+  return !!err && (err.code === '42703' || err.code === 'PGRST204' || /student_flag/.test(err.message || ''));
+}
+async function pendingQuery(selectStr, scope) {
+  const run = (withFlag) => {
+    let q = supabase
+      .from('focus_points')
+      .select(withFlag ? `${selectStr}, student_flag` : selectStr);
+    q = scope(q)
+      .eq('status', 'pending_coach')
+      .eq('is_other', false)
+      .eq('is_deleted', false);
+    q = withFlag ? q.or(PENDING_OPEN) : q.not('coach_review_deadline', 'is', null);
+    return q.order('created_at', { ascending: true });
+  };
+  let res = await run(true);
+  if (res.error && isMissingColumn(res.error)) res = await run(false);
+  if (res.error) throw res.error;
+  return res.data ?? [];
+}
+
+// The ids of the students this coach has accepted.
+async function acceptedStudentIds() {
+  const coachId = await getCoachId();
+  const { data: requests, error } = await supabase
+    .from('coach_requests')
+    .select('student_id')
+    .eq('coach_id', coachId)
+    .eq('status', 'accepted');
+  if (error) throw error;
+  return [...new Set((requests ?? []).map(r => r.student_id).filter(Boolean))];
+}
+
 export async function getPendingFocusPoints(studentId) {
   const selectStr =
-    'id, name, subtitle, context, drill, tier, coach_review_deadline, group_fp, shared_group_id, source_class_input_id, created_at, user_id, dance, mention_count, ' +
+    'id, name, subtitle, context, drill, tier, coach_review_deadline, group_fp, shared_group_id, source_class_input_id, class_input_id, created_at, user_id, dance, mention_count, ' +
     'source_class_input:source_class_input_id(title, created_at, class_summary, practice_point_1, practice_point_2, ai_primary_focus, ai_secondary_focus, lesson_type, teacher_name, dance)';
 
   let data;
   if (studentId) {
-    const res = await supabase
-      .from('focus_points')
-      .select(selectStr)
-      .eq('user_id', studentId)
-      .eq('status', 'pending_coach')
-      .eq('is_other', false)
-      .eq('is_deleted', false)
-      // A focus point is only up for review once its class has opened — the
-      // admin approved it, or four hours passed (migration 20260926b). Before
-      // that it carries no deadline, and the database refuses to publish it.
-      .not('coach_review_deadline', 'is', null)
-      .order('created_at', { ascending: true });
-    if (res.error) throw res.error;
-    data = res.data ?? [];
+    data = await pendingQuery(selectStr, (q) => q.eq('user_id', studentId));
   } else {
     // No studentId — load all pending FPs for all coach's students
-    const coachId = await getCoachId();
-    const { data: requests } = await supabase
-      .from('coach_requests')
-      .select('student_id')
-      .eq('coach_id', coachId)
-      .eq('status', 'accepted');
-    const studentIds = (requests ?? []).map(r => r.student_id);
+    const studentIds = await acceptedStudentIds();
     if (studentIds.length === 0) return [];
-
-    const res = await supabase
-      .from('focus_points')
-      .select(selectStr)
-      .in('user_id', studentIds)
-      .eq('status', 'pending_coach')
-      .eq('is_other', false)
-      .eq('is_deleted', false)
-      // A focus point is only up for review once its class has opened — the
-      // admin approved it, or four hours passed (migration 20260926b). Before
-      // that it carries no deadline, and the database refuses to publish it.
-      .not('coach_review_deadline', 'is', null)
-      .order('created_at', { ascending: true });
-    if (res.error) throw res.error;
-    data = res.data ?? [];
+    data = await pendingQuery(selectStr, (q) => q.in('user_id', studentIds));
   }
 
   // Hide group focus points whose student hasn't confirmed attendance yet.
@@ -1211,33 +1238,31 @@ export async function getPendingFocusPoints(studentId) {
   return data.filter(fp => !fpAttendanceMissing(fp, attendedKeys));
 }
 
+// How many cards "To validate" holds — the ONE count every coach screen shows
+// (Home, Students, Action needed). A group focus point is one card for the
+// whole group (one per shared_group_id), not one per student row; a couple's
+// shared point is one card.
+export function countToValidate(fps = [], coupleFps = []) {
+  const groups = new Set();
+  let n = 0;
+  for (const fp of fps || []) {
+    if (fp.group_fp) groups.add(fp.shared_group_id || `single-${fp.id}`);
+    else n += 1;
+  }
+  return n + groups.size + (coupleFps || []).length;
+}
+
 export async function getPendingFocusPointsCount() {
-  const coachId = await getCoachId();
-  // Get all student IDs for this coach
-  const { data: requests } = await supabase
-    .from('coach_requests')
-    .select('student_id')
-    .eq('coach_id', coachId)
-    .eq('status', 'accepted');
-  const studentIds = (requests ?? []).map(r => r.student_id);
-  if (studentIds.length === 0) return 0;
-  const { count } = await supabase
-    .from('focus_points')
-    .select('id', { count: 'exact' })
-    .eq('status', 'pending_coach')
-    .eq('is_other', false)
-    .eq('is_deleted', false)
-    // Only what the coach can actually act on — see getPendingFocusPoints.
-    .not('coach_review_deadline', 'is', null)
-    .in('user_id', studentIds);
-  return count ?? 0;
+  const fps = await getPendingFocusPoints(null);
+  return countToValidate(fps);
 }
 
 export async function approveFocusPoint(fpId) {
   // Capture the student before mutating so we can clear related coach notifs.
+  // '*' so an older server without student_flag still answers.
   const { data: fpRow } = await supabase
     .from('focus_points')
-    .select('user_id, group_fp, source_class_input_id')
+    .select('*')
     .eq('id', fpId)
     .maybeSingle();
 
@@ -1245,19 +1270,36 @@ export async function approveFocusPoint(fpId) {
   // attendance. The validation screen filters these out, but this is the
   // last-line guard for stale UI state or race conditions.
   const attendedKeys = fpRow ? await loadAttendedKeys([fpRow]) : new Set();
-  const update = fpRow && fpAttendanceMissing(fpRow, attendedKeys)
-    ? { is_deleted: true, status: 'past', coach_review_deadline: null }
-    : { status: 'active', coach_review_deadline: null };
+  const update = {
+    ...(fpRow && fpAttendanceMissing(fpRow, attendedKeys)
+      ? { is_deleted: true, status: 'past', coach_review_deadline: null }
+      : { status: 'active', coach_review_deadline: null }),
+    // The coach answered the dancer's "not sure it's mine": it is.
+    ...unsureCleared(fpRow),
+  };
 
-  const { error } = await supabase
+  // Only a row still waiting on the coach: a stale card (or the assistant)
+  // must not re-publish a point the student already sent elsewhere.
+  const { data: changed, error } = await supabase
     .from('focus_points')
     .update(update)
-    .eq('id', fpId);
+    .eq('id', fpId)
+    .eq('status', 'pending_coach')
+    .select('id');
   if (error) throw error;
   // Coach has acted on the pending FPs for this student → clear any
   // unread "focus_points_added" notifications targeting this student so
   // the bell badge in the dashboard goes back down.
   await markFocusAddedNotificationsReadForStudent(fpRow?.user_id).catch(() => {});
+  return (changed?.length ?? 0) > 0;
+}
+
+// The flag a dancer's "I'm not sure it's mine" left, cleared once the coach
+// decides (only on a row that carries it, so older servers never see it).
+function unsureCleared(fpRow) {
+  return fpRow?.student_flag === 'unsure'
+    ? { student_flag: null, student_flagged_at: null, needs_check: false }
+    : {};
 }
 
 async function markFocusAddedNotificationsReadForStudent(studentId) {
@@ -1288,7 +1330,7 @@ export async function editAndApproveFocusPoint(fpId, updates) {
   }
   const { data: fpRow } = await supabase
     .from('focus_points')
-    .select('user_id, group_fp, source_class_input_id')
+    .select('*')
     .eq('id', fpId)
     .maybeSingle();
 
@@ -1299,12 +1341,15 @@ export async function editAndApproveFocusPoint(fpId, updates) {
     ? { is_deleted: true, status: 'past', coach_review_deadline: null }
     : { status: 'active', coach_review_deadline: null };
 
-  const { error } = await supabase
+  const { data: changed, error } = await supabase
     .from('focus_points')
-    .update({ ...filtered, ...statusUpdate })
-    .eq('id', fpId);
+    .update({ ...filtered, ...statusUpdate, ...unsureCleared(fpRow) })
+    .eq('id', fpId)
+    .eq('status', 'pending_coach')
+    .select('id');
   if (error) throw error;
   await markFocusAddedNotificationsReadForStudent(fpRow?.user_id).catch(() => {});
+  return (changed?.length ?? 0) > 0;
 }
 
 export async function deletePendingFocusPoint(fpId) {
@@ -1313,21 +1358,28 @@ export async function deletePendingFocusPoint(fpId) {
     .select('user_id')
     .eq('id', fpId)
     .maybeSingle();
-  const { error } = await supabase
+  const { data: changed, error } = await supabase
     .from('focus_points')
     .update({ is_deleted: true, status: 'past' })
-    .eq('id', fpId);
+    .eq('id', fpId)
+    .eq('status', 'pending_coach')
+    .select('id');
   if (error) throw error;
   await markFocusAddedNotificationsReadForStudent(fpRow?.user_id).catch(() => {});
+  return (changed?.length ?? 0) > 0;
 }
 
 export async function rejectPendingFocusPoint({ fpId, studentId, fpName, reason }) {
-  const { error } = await supabase
+  const { data: changed, error } = await supabase
     .from('focus_points')
     .update({ is_deleted: true, status: 'past' })
-    .eq('id', fpId);
+    .eq('id', fpId)
+    .eq('status', 'pending_coach')
+    .select('id');
   if (error) throw error;
   await markFocusAddedNotificationsReadForStudent(studentId).catch(() => {});
+  // Already handled elsewhere: no "declined" notice for a point the student has.
+  if (!changed?.length) return false;
 
   const trimmedReason = (reason || '').trim();
   const { error: notifErr } = await supabase.from('notifications').insert({
@@ -1342,18 +1394,31 @@ export async function rejectPendingFocusPoint({ fpId, studentId, fpName, reason 
   if (notifErr) {
     console.warn('[rejectPendingFocusPoint] notification insert failed:', notifErr.message);
   }
+  return true;
 }
 
 export async function approveAllPendingForStudent(studentId) {
   // Load pending FPs to partition by attendance — group FPs for a class the
   // student didn't confirm should be dropped, not published.
-  const { data: pending } = await supabase
+  // Only what the coach can see and act on: open for review (a deadline — the
+  // class has opened), not an "other" point. A point the dancer marked "I'm not
+  // sure it's mine" (no deadline) needs a decision of its own, never a bulk yes.
+  // Nor a couple lesson's point: who it is for is the coach's call first
+  // (Action needed ▸ "Who is each one for?").
+  const { data: rows, error: readErr } = await supabase
     .from('focus_points')
-    .select('id, user_id, group_fp, source_class_input_id')
+    .select('id, user_id, group_fp, source_class_input_id, source_class_input:source_class_input_id(lesson_type)')
     .eq('user_id', studentId)
     .eq('status', 'pending_coach')
-    .eq('is_deleted', false);
-  if (!pending || pending.length === 0) {
+    .eq('is_deleted', false)
+    .eq('is_other', false)
+    .not('coach_review_deadline', 'is', null);
+  if (readErr) throw readErr;
+  const pending = (rows || []).filter((fp) => {
+    const src = Array.isArray(fp.source_class_input) ? fp.source_class_input[0] : fp.source_class_input;
+    return src?.lesson_type !== 'couple';
+  });
+  if (pending.length === 0) {
     await markFocusAddedNotificationsReadForStudent(studentId).catch(() => {});
     return;
   }
@@ -1366,14 +1431,16 @@ export async function approveAllPendingForStudent(studentId) {
     const { error } = await supabase
       .from('focus_points')
       .update({ status: 'active', coach_review_deadline: null })
-      .in('id', toPublish);
+      .in('id', toPublish)
+      .eq('status', 'pending_coach');
     if (error) throw error;
   }
   if (toDrop.length > 0) {
     const { error } = await supabase
       .from('focus_points')
       .update({ is_deleted: true, status: 'past', coach_review_deadline: null })
-      .in('id', toDrop);
+      .in('id', toDrop)
+      .eq('status', 'pending_coach');
     if (error) throw error;
   }
   await markFocusAddedNotificationsReadForStudent(studentId).catch(() => {});

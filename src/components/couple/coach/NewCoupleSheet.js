@@ -5,6 +5,8 @@
 // coachCreateStudentCouple) and closes the sheet.
 //
 // students: [{ id, name }] — the coach's roster.
+// sent: two students were asked — the button reads "Sent — waiting for both"
+// (the couple exists once both accept in their app).
 import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
@@ -14,8 +16,6 @@ import { GoldButton } from '../../dome';
 import CoupleSheet, { SheetLabel, cs } from '../CoupleSheet';
 
 const firstName = (n) => (n || '').trim().split(/\s+/)[0] || '';
-// The student dances the other role: a leader guest's partner follows ("her app").
-const studentPossessive = (guestRole) => (guestRole === 'leader' ? 'her' : guestRole === 'follower' ? 'his' : 'their');
 
 function ChevronDown({ up = false }) {
   return (
@@ -91,7 +91,7 @@ function StudentPicker({ students, value, onChange, exclude, placeholder, label 
 }
 
 export default function NewCoupleSheet({
-  visible, onClose, students = [], onCreate, busy = false, error = '',
+  visible, onClose, students = [], onCreate, busy = false, error = '', sent = false,
   initialStudentId = null, initialName = '', initialKind = 'guest', initialRole = 'leader',
 }) {
   const [studentId, setStudentId] = useState(initialStudentId);
@@ -115,11 +115,11 @@ export default function NewCoupleSheet({
   const ready = !!studentId && (kind === 'guest' ? !!guestName : !!partnerId && partnerId !== studentId);
   const sName = firstName(student?.name);
   const note = kind === 'guest'
-    ? (sName && guestName ? `${sName} can invite ${guestName} from ${studentPossessive(role)} app.` : null)
+    ? (sName && guestName ? `${sName} can invite ${guestName} from the app.` : null)
     : (sName && partner ? `${sName} and ${firstName(partner.name)} both confirm it in their app.` : null);
 
   const create = () => {
-    if (!ready || busy) return;
+    if (!ready || busy || sent) return;
     if (kind === 'guest') onCreate?.({ kind, studentId, firstName: guestName, role });
     else onCreate?.({ kind, studentId, partnerId });
   };
@@ -164,9 +164,9 @@ export default function NewCoupleSheet({
       )}
       {!!error && <Text style={ns.err}>{error}</Text>}
       <GoldButton
-        label={busy ? 'Creating…' : 'Create couple'}
+        label={sent ? 'Sent — waiting for both' : busy ? 'Creating…' : 'Create couple'}
         onPress={create}
-        disabled={!ready || busy}
+        disabled={!ready || busy || sent}
         height={58}
         full
         style={[ns.create, cs.goldShadow]}

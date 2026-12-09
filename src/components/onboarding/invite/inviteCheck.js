@@ -29,6 +29,9 @@ export async function previewInvite(raw) {
 // `seed` ({ code, preview }) is a code already checked elsewhere (the landing).
 export function useInviteCheck(raw, seed) {
   const code = normalizeInviteCode(raw);
+  // Typed without its dash, the code only looks complete part-way through
+  // (THEO4K7 → T-HEO4K7): wait for a longer pause before asking the server.
+  const typedDash = /[-\u2010-\u2015\u2212]/.test(String(raw || ''));
   const cache = useRef(new Map());
   if (seed?.code && seed.preview && !cache.current.has(normalizeInviteCode(seed.code))) {
     cache.current.set(normalizeInviteCode(seed.code), seed.preview);
@@ -50,8 +53,9 @@ export function useInviteCheck(raw, seed) {
           if (alive) setState({ code, status: p ? 'ok' : 'bad', preview: p || null, message: '' });
         })
         .catch((e) => { if (alive) setState({ code, status: 'error', preview: null, message: e?.message || '' }); });
-    }, 400);
+    }, typedDash ? 400 : 1200);
     return () => { alive = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code]);
   if (state.code === code) return state;
   return { code, status: INVITE_CODE_RE.test(code) ? 'checking' : 'idle', preview: null, message: '' };

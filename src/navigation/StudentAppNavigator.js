@@ -58,6 +58,8 @@ function MainTabs({ navigation }) {
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
       <Tab.Navigator
         initialRouteName="TRAIN"
+        // Android back from Stats or Lessons returns to Train (not the first tab).
+        backBehavior="initialRoute"
         tabBar={(props) => <DomeTabBar {...props} />}
         screenOptions={{
           headerShown: false,

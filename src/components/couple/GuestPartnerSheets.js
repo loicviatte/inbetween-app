@@ -13,6 +13,17 @@ import { Fonts } from '../../theme';
 import { Dome, DomeType } from '../../theme/dome';
 import { GoldButton, TopSheen } from '../dome';
 import CoupleSheet, { SheetLabel, cs } from './CoupleSheet';
+import { isAppPartnerCode, normalizeInviteCode } from '../../services/couple/guestPartner';
+import { isInviteCode } from '../onboarding/invite/inviteCheck';
+
+// What the partner field takes: their 6-character app code, or a guest invite
+// (THEO-4K7Q2X) — typed loosely (lowercase, spaces, no dash).
+export function partnerCodeKind(raw) {
+  if (isAppPartnerCode(raw)) return 'app';
+  if (isInviteCode(raw)) return 'guest';
+  return null;
+}
+export const PARTNER_CODE_HINT = 'Their 6-character InBetween code, or a guest invite like THEO-4K7Q2X.';
 
 function PlusIcon({ size = 18, color = Dome.fg1 }) {
   return (
@@ -56,7 +67,10 @@ export function DancePartnerSheet({
   myCode,
   showGuest = false, onAddGuest,
 }) {
-  const canSend = !!code?.trim() && !linking;
+  const kind = partnerCodeKind(code);
+  const canSend = !!kind && !linking;
+  // Typed but not a code yet: say what it takes, instead of a dead button.
+  const hint = !error && code?.trim() && !kind ? PARTNER_CODE_HINT : '';
   return (
     <CoupleSheet visible={visible} onClose={onClose} title="Dance partner" avoidKeyboard>
       <SheetLabel>Your partner has the app</SheetLabel>
@@ -71,14 +85,20 @@ export function DancePartnerSheet({
           cursorColor={Dome.gold}
           autoCapitalize="characters"
           autoCorrect={false}
-          maxLength={8}
+          maxLength={40}
+          keyboardAppearance="dark"
           returnKeyType="go"
-          onSubmitEditing={() => canSend && onRequest?.()}
+          onSubmitEditing={() => canSend && onRequest?.(kind, kind === 'guest' ? normalizeInviteCode(code) : code.trim().toUpperCase())}
           accessibilityLabel="Your partner's code"
         />
-        <GoCircle onPress={onRequest} disabled={!canSend} busy={linking} />
+        <GoCircle
+          onPress={() => onRequest?.(kind, kind === 'guest' ? normalizeInviteCode(code) : code.trim().toUpperCase())}
+          disabled={!canSend}
+          busy={linking}
+        />
       </View>
       {!!error && <Text style={gs.err}>{error}</Text>}
+      {!!hint && <Text style={gs.hint}>{hint}</Text>}
       <Text style={gs.mine} accessibilityLabel={`Your code ${(myCode || '').split('').join(' ')}`}>
         Your code<Text style={gs.mineCode}>{'  '}{myCode || '——'}</Text>
       </Text>
@@ -111,8 +131,7 @@ export function DancePartnerSheet({
   );
 }
 
-// "You can invite him later." — him for a leader, her for a follower.
-const pronounOf = (role) => (role === 'follower' ? 'her' : 'him');
+// "You can invite Theo later." — the first name once typed, never he/she by role.
 
 export function AddGuestSheet({ visible, onClose, onAdd, initialName = '', initialRole = 'leader', busy = false, error = '' }) {
   const [name, setName] = useState(initialName);
@@ -143,6 +162,7 @@ export function AddGuestSheet({ visible, onClose, onAdd, initialName = '', initi
         autoCorrect={false}
         maxLength={40}
         returnKeyType="done"
+        keyboardAppearance="dark"
         accessibilityLabel="Your partner's first name"
       />
       <SheetLabel>Role</SheetLabel>
@@ -173,7 +193,7 @@ export function AddGuestSheet({ visible, onClose, onAdd, initialName = '', initi
         style={[gs.addBtn, cs.goldShadow]}
         textStyle={gs.addTxt}
       />
-      <Text style={gs.later}>You can invite {pronounOf(role)} later.</Text>
+      <Text style={gs.later}>You can invite {first || 'them'} later.</Text>
     </CoupleSheet>
   );
 }
@@ -187,6 +207,7 @@ const gs = StyleSheet.create({
   },
   go: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
   err: { alignSelf: 'flex-start', marginTop: 8, marginLeft: 6, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.danger },
+  hint: { alignSelf: 'flex-start', marginTop: 8, marginLeft: 6, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
   mine: { alignSelf: 'flex-start', marginTop: 10, marginLeft: 6, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
   mineCode: { fontFamily: DomeType.numeric, fontSize: 13, letterSpacing: 1.5, color: Dome.fg1 },
   divider: { alignSelf: 'stretch', height: 1, marginTop: 22, marginHorizontal: 6 },

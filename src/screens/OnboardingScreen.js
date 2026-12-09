@@ -58,8 +58,9 @@ import {
 // A partner's invite code (boards DO-Invite-*). Not the parent invitation above:
 // that one is minorConsent's pending invite; this one is guestPartner's.
 import {
-  GUEST_LIVE, normalizeInviteCode, inviteCodeFromUrl,
+  GUEST_LIVE, normalizeInviteCode, inviteCodeFromUrl, extractInviteCode, isAppPartnerCode,
   savePendingInvite as saveGuestInvite, clearPendingInvite as clearGuestInvite,
+  savePendingPartnerCode, clearPendingPartnerCode,
 } from '../services/couple/guestPartner';
 import InviteLanding from '../components/onboarding/invite/InviteLanding';
 import InviteCodeField from '../components/onboarding/invite/InviteCodeField';
@@ -807,7 +808,8 @@ export default function OnboardingScreen({ navigation, route }) {
   async function pasteInvite() {
     haptic();
     try {
-      const text = normalizeInviteCode(await Clipboard.getStringAsync());
+      // the code, the shared link, or the whole share message
+      const text = extractInviteCode(await Clipboard.getStringAsync());
       if (!isInviteCode(text)) { set({ codeError: 'There’s no invite code to paste. Copy it again, or type it.' }); return; }
       set({ guestCode: text, codeError: '' });
     } catch {
@@ -858,13 +860,20 @@ export default function OnboardingScreen({ navigation, route }) {
   function next() {
     if (step === 'inviteCode') return openInvite(a.guestCode, 'code');
     if (step === 'partner') {
-      // A known partner code waits for the account; a code dropped (solo, or
-      // the field emptied) is forgotten again.
+      // A known guest invite waits for the account (claimed once signed in);
+      // a partner's own app code waits too (the request goes out once signed
+      // in). A code dropped (solo, or the field emptied) is forgotten again.
       if (a.partnerMode === 'couple' && inviteCheck.status === 'ok') {
         saveGuestInvite(a.partnerCode).catch(() => {});
+        clearPendingPartnerCode().catch(() => {});
+        set({ partnerSaved: true });
+      } else if (a.partnerMode === 'couple' && isAppPartnerCode(a.partnerCode)) {
+        savePendingPartnerCode(a.partnerCode).catch(() => {});
+        clearGuestInvite().catch(() => {});
         set({ partnerSaved: true });
       } else if (a.partnerSaved) {
         clearGuestInvite().catch(() => {});
+        clearPendingPartnerCode().catch(() => {});
         set({ partnerSaved: false });
       }
     }
@@ -896,7 +905,12 @@ export default function OnboardingScreen({ navigation, route }) {
 
   function back() {
     const i = flow.indexOf(step);
-    if (step === 'inviteCode') return go('welcome', -1);
+    // Out of the code screen: the code goes too, or it would hide the
+    // "Dancing solo or as a couple" step of the ordinary sign-up.
+    if (step === 'inviteCode') {
+      set({ guestCode: '', invitePreview: null, inviteFrom: '', codeError: '', fromInvite: false });
+      return go('welcome', -1);
+    }
     if (step === 'inviteRegister') return go('inviteLanding', -1);
     if (step === 'style' && a.inviteMinor) { set({ inviteMinor: false, role: '' }); return go('inviteLanding', -1); }
     if (step === 'minorParent' && a.editingInvite) { set({ editingInvite: false }); return go('minorWaiting', -1); }
@@ -1331,7 +1345,8 @@ export default function OnboardingScreen({ navigation, route }) {
     inviteCode: isInviteCode(a.guestCode),
     inviteRegister: !!(inviteCheck.status === 'ok' && a.name.trim() && a.email.trim() && a.password.length >= 6
       && a.acctChecks.every(Boolean)),
-    partner: !!a.partnerMode && (a.partnerMode === 'solo' || !a.partnerCode.trim() || inviteCheck.status === 'ok'),
+    partner: !!a.partnerMode && (a.partnerMode === 'solo' || !a.partnerCode.trim() || inviteCheck.status === 'ok'
+      || isAppPartnerCode(a.partnerCode)),
   }[step];
 
   const planLine = [a.role && (isCoach ? 'Coach' : isParent ? 'Parent' : 'Student'), a.style, a.level].filter(Boolean).join(' · ');
@@ -1477,7 +1492,7 @@ export default function OnboardingScreen({ navigation, route }) {
             <TextInput style={s.taTall} value={a.recall} onChangeText={(t) => set({ recall: t })} multiline
               textAlignVertical="top" scrollEnabled
               placeholder="She kept saying my hip wasn’t opening on the rumba walk, and my samba bounce dies halfway through the bar…"
-              placeholderTextColor={T.ink3} />
+              placeholderTextColor={T.ink3} keyboardAppearance="dark" />
           </Rise>
           {!!error && <Text style={s.err}>{error}</Text>}
           <TouchableOpacity onPress={() => { haptic(); set({ recall: '', focus: [] }); go('planReady'); }}
@@ -1932,6 +1947,11 @@ export default function OnboardingScreen({ navigation, route }) {
             <Rise style={s.partnerCode}>
               <InviteCodeField label="Partner’s invite code · optional" value={a.partnerCode} check={inviteCheck}
                 okHint={(pv) => `You’ll be linked to ${pv?.inviter_first_name || 'your partner'}`}
+                // their own app code can't be checked before the account exists:
+                // the request goes out once it does. Anything else: what it takes.
+                idleHint={!a.partnerCode.trim() ? ''
+                  : isAppPartnerCode(a.partnerCode) ? 'Your partner gets a request to confirm once your account is ready.'
+                    : 'Their 6-character InBetween code, or a guest invite like THEO-4K7Q2X.'}
                 onChange={(t) => set({ partnerCode: t })} />
               <Text style={s.fieldNote}>No code? You can add your partner later from Links.</Text>
             </Rise>
@@ -1993,7 +2013,10 @@ export default function OnboardingScreen({ navigation, route }) {
       <View style={s.phone}>
         <DomeBackground />
         <View style={{ flex: 1, paddingTop: top, paddingBottom: footBottom }}>
-          <Welcome onStart={() => go('role')} onSignIn={() => navigation.navigate('Login')}
+          <Welcome
+            // the ordinary sign-up starts without a leftover invite code
+            onStart={() => { set({ guestCode: '', invitePreview: null, inviteFrom: '', codeError: '', fromInvite: false }); go('role'); }}
+            onSignIn={() => navigation.navigate('Login')}
             onCode={inviteOn ? () => { set({ codeError: '' }); go('inviteCode'); } : null} />
         </View>
       </View>

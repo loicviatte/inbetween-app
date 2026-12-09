@@ -1,7 +1,9 @@
 // "Who is each one for?" — a couple lesson's focus points waiting on the coach
 // (board DC-Couple-Validate). Presentational: no network. The caller gives the
 // lesson and does the writes (onApprove / onEdit); the recipients picked here
-// stay local until "Approve N".
+// stay local until "Approve N". A point can be declined on its own (the ✕ on
+// its card, undoable until Approve): onApprove gets every point, the declined
+// ones flagged `declined: true`, and the caller rejects those instead.
 //
 // lesson: { date, dance, a: { name }, b: { name, guest, role },
 //           points: [{ key, audience 'a'|'b'|'couple', needsCheck, name, subtitle }] }
@@ -66,6 +68,14 @@ function PencilIcon() {
   );
 }
 
+function CrossIcon() {
+  return (
+    <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M6 6l12 12M18 6L6 18" />
+    </Svg>
+  );
+}
+
 function CheckIcon() {
   return (
     <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={Dome.onGold} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round">
@@ -75,7 +85,23 @@ function CheckIcon() {
 }
 
 // ─── One focus point: (doubt) · recipients · name and cue · edit ───────────
-export function CoupleValidateCard({ point, a, b, onAudience, onEdit }) {
+export function CoupleValidateCard({ point, a, b, onAudience, onEdit, onDecline }) {
+  if (point.declined) {
+    return (
+      <DomeCard tone="cool" style={s.card} contentStyle={s.declinedIn}>
+        <Text style={s.declinedT} numberOfLines={2}>{`Declined · ${point.name}`}</Text>
+        <TouchableOpacity
+          onPress={() => onDecline?.(false)}
+          activeOpacity={0.7}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel={`Undo declining ${point.name}`}
+        >
+          <Text style={s.undo}>Undo</Text>
+        </TouchableOpacity>
+      </DomeCard>
+    );
+  }
   return (
     <View>
       <DomeCard tone="cool" style={s.card} contentStyle={s.cardIn}>
@@ -91,6 +117,17 @@ export function CoupleValidateCard({ point, a, b, onAudience, onEdit }) {
             <Text style={s.name}>{point.name}</Text>
             {!!point.subtitle && <Text style={s.cue}>{point.subtitle}</Text>}
           </View>
+          {!!onDecline && (
+            <TouchableOpacity
+              style={s.edit}
+              onPress={() => onDecline(true)}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel={`Decline ${point.name}`}
+            >
+              <CrossIcon />
+            </TouchableOpacity>
+          )}
           <TouchableOpacity
             style={s.edit}
             onPress={onEdit}
@@ -116,7 +153,9 @@ export default function CoupleValidateView({ lesson, onBack, onApprove, onEdit, 
 
   const a = lesson?.a;
   const b = lesson?.b;
-  const toCheck = points.filter((p) => p.needsCheck).length;
+  const toCheck = points.filter((p) => p.needsCheck && !p.declined).length;
+  const kept = points.filter((p) => !p.declined).length;
+  const declined = points.length - kept;
   // Picking a recipient (even the one already set) answers the doubt.
   const setAudience = (key, audience) => setPoints((ps) => ps.map((p) => (p.key === key ? { ...p, audience, needsCheck: false } : p)));
   const patch = (key, changes) => setPoints((ps) => ps.map((p) => (p.key === key ? { ...p, ...changes } : p)));
@@ -124,7 +163,6 @@ export default function CoupleValidateView({ lesson, onBack, onApprove, onEdit, 
   const kind = lesson?.dance ? `${String(lesson.dance).toLowerCase()} couple` : 'couple';
   const when = [shortDay(lesson?.date), kind].filter(Boolean).join(' · ');
   const guestName = b?.guest ? firstName(b.name) : null;
-  const pr = b?.role === 'leader' ? ['His', 'him'] : b?.role === 'follower' ? ['Her', 'her'] : ['Their', 'them'];
 
   return (
     <View style={s.page}>
@@ -139,7 +177,7 @@ export default function CoupleValidateView({ lesson, onBack, onApprove, onEdit, 
 
         <View style={s.hero}>
           <View style={{ flexShrink: 1 }}>
-            <RollNumber value={points.length} style={s.heroN} lineHeight={96} duration={420} allowFontScaling={false} />
+            <RollNumber value={kept} style={s.heroN} lineHeight={96} duration={420} allowFontScaling={false} />
             <Text style={s.heroL}>to validate</Text>
           </View>
           <View style={s.heroSide}>
@@ -166,12 +204,13 @@ export default function CoupleValidateView({ lesson, onBack, onApprove, onEdit, 
               b={b}
               onAudience={(v) => setAudience(p.key, v)}
               onEdit={() => onEdit?.(p, (changes) => patch(p.key, changes))}
+              onDecline={(on) => patch(p.key, { declined: on })}
             />
           ))}
         </View>
         {!!guestName && (
           <Text style={s.note}>
-            {`${guestName} has no account yet. ${pr[0]} focus points are kept for ${pr[1]}. ${firstName(a?.name)} sees ${a?.role === 'leader' ? 'his' : a?.role === 'follower' ? 'hers' : 'theirs'}, and the couple ones once ${guestName} joins.`}
+            {`${guestName} has no account yet. ${guestName}'s focus points are kept until they join. ${firstName(a?.name)} sees their own now, and the couple ones once ${guestName} joins.`}
           </Text>
         )}
       </ScrollView>
@@ -183,13 +222,14 @@ export default function CoupleValidateView({ lesson, onBack, onApprove, onEdit, 
         style={s.fade}
       />
       <GoldButton
-        label={`Approve ${points.length}`}
-        icon={<CheckIcon />}
-        onPress={() => onApprove?.(points)}
+        label={busy ? 'Saving…' : kept > 0 ? `Approve ${kept}${declined ? ` · decline ${declined}` : ''}` : `Decline ${declined}`}
+        icon={busy || kept === 0 ? null : <CheckIcon />}
+        onPress={() => { if (!busy) onApprove?.(points); }}
         disabled={busy || points.length === 0}
         height={60}
         full
-        style={s.approve}
+        // Without the assistant button the approve bar runs to the edge.
+        style={[s.approve, !onAssistant && { right: Dome.side }]}
         textStyle={s.approveT}
       />
       {!!onAssistant && <AssistantButton style={s.ai} onPress={onAssistant} />}
@@ -234,6 +274,9 @@ const s = StyleSheet.create({
   text: { flex: 1, minWidth: 0 },
   name: { fontFamily: Fonts.medium, fontSize: 18, lineHeight: 23, color: Dome.fg1 },
   cue: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, marginTop: 4 },
+  declinedIn: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 15, paddingHorizontal: 18 },
+  declinedT: { flex: 1, minWidth: 0, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, color: Dome.muted, textDecorationLine: 'line-through' },
+  undo: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.link },
   edit: { width: 44, height: 44, marginTop: -4, marginRight: -4, borderRadius: 22, backgroundColor: Dome.ghostFill, borderWidth: 1, borderColor: 'rgba(255,255,255,0.30)', alignItems: 'center', justifyContent: 'center' },
 
   note: { marginTop: 16, marginHorizontal: 24, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: Dome.fg2 },

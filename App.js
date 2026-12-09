@@ -160,7 +160,17 @@ function handleNotificationTap(data) {
     return;
   }
   if (type && COACH_ACTION_TYPES.has(type)) {
-    navigationRef.navigate('ActionNeeded');
+    // 'focus_point_added' is also sent to the dancer when their coach validates
+    // a focus point (payload has focus_point_id, no student_id) — route by
+    // payload like the Notifications list does. ActionNeeded only exists in the
+    // coach navigator: a dancer's tap used to go nowhere.
+    const studentSide = !!data?.focus_point_id && !data?.student_id;
+    const routeNames = navigationRef.getRootState?.()?.routeNames || [];
+    if (studentSide || (routeNames.length && !routeNames.includes('ActionNeeded'))) {
+      navigationRef.navigate(routeNames.includes('AllFocusPoints') || !routeNames.length ? 'AllFocusPoints' : 'Notifications');
+    } else {
+      navigationRef.navigate('ActionNeeded');
+    }
   } else {
     navigationRef.navigate('Notifications');
   }

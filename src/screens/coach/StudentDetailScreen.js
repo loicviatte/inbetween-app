@@ -6,9 +6,7 @@ import {
   ScrollView,
   TouchableOpacity,
   Pressable,
-  Platform,
-  LayoutAnimation,
-  UIManager,
+  Alert,
   useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -29,6 +27,7 @@ import {
   getStudentRecentActivity,
   getStudentQuestions,
   getStudentLastClassDate,
+  getPendingFocusPoints,
   approveFocusPoint,
   editAndApproveFocusPoint,
   rejectPendingFocusPoint,
@@ -55,10 +54,6 @@ import { useIntroOnce, RollNumber, IntroBarFill, AnimatedPath, useDrawOffset } f
 import { useCoachData } from '../../context/CoachDataContext';
 import { daysAgo, dayLabel, agoLabel } from '../../utils/dates';
 
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
-
 // ─── Coach ▸ Student (Dome · DC-StudentDetail) ──────────────────────────────
 // One page: how ready they are for the next private (the arc, sessions since
 // and minutes left), what's waiting on the coach (to validate, questions,
@@ -77,13 +72,34 @@ function initialsOf(name) {
   return ((w[0]?.[0] || '?') + (w[1]?.[0] || '')).toUpperCase();
 }
 
-function animateNext() {
-  LayoutAnimation.configureNext({
-    duration: 220,
-    update: { type: LayoutAnimation.Types.easeInEaseOut },
-    create: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
-    delete: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
-  });
+// No LayoutAnimation (it misbehaves on the new architecture): lists just change.
+function animateNext() {}
+
+// The merge-request rows for this student, each with both focus points in full
+// for the side-by-side card.
+async function loadMergeRequests(studentId) {
+  const { data: merges, error } = await supabase
+    .from('merge_requests')
+    .select('id, student_id, focus_a, focus_b, status, created_at')
+    .eq('student_id', studentId)
+    .eq('status', 'pending_coach')
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  const mrList = merges || [];
+  if (mrList.length === 0) return [];
+  const fpIds = [...new Set(mrList.flatMap((mr) => [mr.focus_a, mr.focus_b]))];
+  const { data: fpRows } = await supabase
+    .from('focus_points')
+    .select('id, name, user_id, subtitle, context, dance, drill, tier, category, created_at, class_input_id, source_class_input_id')
+    .in('id', fpIds);
+  const fpMap = Object.fromEntries((fpRows || []).map((f) => [f.id, f]));
+  return mrList.map((mr) => ({
+    ...mr,
+    focusA: fpMap[mr.focus_a] || null,
+    focusB: fpMap[mr.focus_b] || null,
+    focusAName: fpMap[mr.focus_a]?.name || '?',
+    focusBName: fpMap[mr.focus_b]?.name || '?',
+  }));
 }
 
 // ── Shared pieces (also used by CoupleDetailScreen) ─────────────────────────
@@ -480,39 +496,107 @@ export default function StudentDetailScreen({ route, navigation }) {
 
   const toggle = (key) => { animateNext(); setOpen((o) => (o === key ? null : key)); };
 
-  async function handleApprovePendingFp(fpId) {
+  // One write at a time (a double tap never fires twice); a failure says so.
+  const busyRef = useRef(false);
+  async function runWrite(fn, failTitle = 'Could not save') {
+    if (busyRef.current) return false;
+    busyRef.current = true;
     try {
+      await fn();
+      return true;
+    } catch (e) {
+      Alert.alert(failTitle, e?.message && !/fetch|network/i.test(e.message) ? e.message : 'Check your connection and try again.');
+      return false;
+    } finally {
+      busyRef.current = false;
+    }
+  }
+
+  function handleApprovePendingFp(fpId) {
+    return runWrite(async () => {
       await approveFocusPoint(fpId);
-      animateNext();
       setPendingFPs((prev) => prev.filter((fp) => fp.id !== fpId));
       refreshCoachData();
-    } catch {}
+    }, 'Could not approve');
   }
 
   async function handleConfirmRejectPendingFp(reason) {
-    if (!rejectingPendingFp) return;
-    try {
+    const target = rejectingPendingFp;
+    if (!target) return;
+    await runWrite(async () => {
       await rejectPendingFocusPoint({
-        fpId: rejectingPendingFp.id,
-        studentId: rejectingPendingFp.user_id ?? studentId,
-        fpName: rejectingPendingFp.name,
+        fpId: target.id,
+        studentId: target.user_id ?? studentId,
+        fpName: target.name,
         reason,
       });
-      animateNext();
-      setPendingFPs((prev) => prev.filter((fp) => fp.id !== rejectingPendingFp.id));
+      setPendingFPs((prev) => prev.filter((fp) => fp.id !== target.id));
       setRejectingPendingFp(null);
       refreshCoachData();
-    } catch {}
+    }, 'Could not decline');
   }
 
   async function handleSavePendingFpEdit(fpId, updates) {
-    try {
+    // On failure the edit sheet stays open with the coach's text.
+    await runWrite(async () => {
       await editAndApproveFocusPoint(fpId, updates);
       setPendingFPs((prev) => prev.filter((fp) => fp.id !== fpId));
       setEditingPendingFp(null);
       refreshCoachData();
-    } catch {}
+    }, 'Could not approve');
   }
+
+  function handleMerge(mr) {
+    return runWrite(async () => {
+      // Re-anchor focus_a to focus_b's class so readiness sees the merge in
+      // the current private (mirrors ActionNeededScreen).
+      const a = mr.focusA;
+      const b = mr.focusB;
+      if (a && b?.class_input_id) {
+        const { error } = await supabase
+          .from('focus_points')
+          .update({
+            class_input_id: b.class_input_id,
+            source_class_input_id: a.source_class_input_id ?? a.class_input_id ?? b.class_input_id,
+          })
+          .eq('id', mr.focus_a);
+        if (error) throw error;
+      }
+      const { error: delErr } = await supabase.from('focus_points').update({ is_deleted: true, status: 'past' }).eq('id', mr.focus_b);
+      if (delErr) throw delErr;
+      const { error: mrErr } = await supabase.from('merge_requests').update({ status: 'merged', resolved_at: new Date().toISOString(), resolved_by: 'coach' }).eq('id', mr.id);
+      if (mrErr) throw mrErr;
+      setMergeRequests((prev) => prev.filter((m) => m.id !== mr.id));
+      refreshCoachData();
+    }, 'Could not merge');
+  }
+
+  function handleKeepBoth(mr) {
+    return runWrite(async () => {
+      // The newer one goes through normal review instead of vanishing.
+      const a = mr.focusA;
+      const b = mr.focusB;
+      const olderFirst = a && b && new Date(a.created_at) <= new Date(b.created_at);
+      const incoming = olderFirst ? b : a;
+      if (incoming) {
+        const deadline = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+        const { error } = await supabase
+          .from('focus_points')
+          .update({ status: 'pending_coach', coach_review_deadline: deadline })
+          .eq('id', incoming.id);
+        if (error) throw error;
+      }
+      const { error: mrErr } = await supabase.from('merge_requests').update({ status: 'rejected', resolved_at: new Date().toISOString(), resolved_by: 'coach' }).eq('id', mr.id);
+      if (mrErr) throw mrErr;
+      setMergeRequests((prev) => prev.filter((m) => m.id !== mr.id));
+      getPendingFocusPoints(studentId).then(setPendingFPs).catch(() => {});
+      refreshCoachData();
+    }, 'Could not save');
+  }
+
+  // The reconcile group for the style on screen (a 2-style dancer can have one
+  // per style), else the first.
+  const pickReconcile = (groups) => (groups || []).find((g) => g.category === viewCategoryRef.current) || (groups || [])[0] || null;
 
   useFocusEffect(
     useCallback(() => {
@@ -529,22 +613,17 @@ export default function StudentDetailScreen({ route, navigation }) {
           // Per-student reads go through the context cache so back → tap → back
           // is instant (60 s); the core pieces come from one bundled RPC.
           const sk = `student:${studentId}`;
-          const [bundle, act, notifs, mergesRes, rdScoped] = await Promise.all([
+          const [bundle, act, , merges, rdScoped, pend] = await Promise.all([
             getOrFetch(`${sk}:bundle`, () => getCoachStudentDetail(studentId)),
             getOrFetch(`${sk}:activity:40`, () => getStudentRecentActivity(studentId, 40)),
             getOrFetch('coach:notifications', () => getNotifications().catch(() => [])),
-            getOrFetch(`${sk}:merges`, () =>
-              supabase
-                .from('merge_requests')
-                .select('id, student_id, focus_a, focus_b, status, created_at')
-                .eq('student_id', studentId)
-                .eq('status', 'pending_coach')
-                .order('created_at', { ascending: false })
-            ),
+            getOrFetch(`${sk}:merges`, () => loadMergeRequests(studentId)).catch(() => []),
             getOrFetch(`${sk}:readiness:${initialView}`, () => getLessonReadiness(studentId, initialView).catch(() => null)),
+            // The same list Action needed shows (incl. points the dancer marked
+            // "not sure it's mine"), not the bundle's narrower one.
+            getPendingFocusPoints(studentId).catch(() => null),
           ]);
           const b = bundle || {};
-          const { data: merges } = mergesRes || {};
           if (!active) return;
           setProfile(b.profile ?? null);
           supabase
@@ -556,33 +635,13 @@ export default function StudentDetailScreen({ route, navigation }) {
           setFocusPoints(b.focusPoints ?? []);
           setActivity(act || []);
           setQuestions(b.questions ?? []);
-          setPendingFPs(b.pendingFps ?? []);
-          getReconcileNeeded([studentId]).then((g) => { if (active) setReconcileGroup(g[0] || null); }).catch(() => {});
+          setPendingFPs(pend ?? b.pendingFps ?? []);
+          getReconcileNeeded([studentId]).then((g) => { if (active) setReconcileGroup(pickReconcile(g)); }).catch(() => {});
           setViewCategory(initialView);
           setIsDualCoach(cat == null);
           setLastClassDate(rdScoped?.lastClassDate ?? b.lastClassDate ?? null);
           setReadiness(rdScoped ?? null);
-          // Merge requests carry both focus points in full for the side-by-side card.
-          const mrList = merges || [];
-          if (mrList.length > 0) {
-            const fpIds = [...new Set(mrList.flatMap((mr) => [mr.focus_a, mr.focus_b]))];
-            const { data: fpRows } = await supabase
-              .from('focus_points')
-              .select('id, name, user_id, subtitle, context, dance, drill, tier, category, created_at, class_input_id, source_class_input_id')
-              .in('id', fpIds);
-            const fpMap = Object.fromEntries((fpRows || []).map((f) => [f.id, f]));
-            if (active) {
-              setMergeRequests(mrList.map((mr) => ({
-                ...mr,
-                focusA: fpMap[mr.focus_a] || null,
-                focusB: fpMap[mr.focus_b] || null,
-                focusAName: fpMap[mr.focus_a]?.name || '?',
-                focusBName: fpMap[mr.focus_b]?.name || '?',
-              })));
-            }
-          } else {
-            setMergeRequests([]);
-          }
+          setMergeRequests(merges || []);
         } catch (e) {
           console.error('StudentDetailScreen load error:', e);
         }
@@ -591,17 +650,28 @@ export default function StudentDetailScreen({ route, navigation }) {
 
       async function reload() {
         invalidateCache(`student:${studentId}:`);
-        const [fp, qsD, act, rd] = await Promise.all([
-          getStudentFocusPoints(studentId),
-          getStudentQuestions(studentId),
-          getStudentRecentActivity(studentId, 40),
-          getLessonReadiness(studentId, viewCategoryRef.current).catch(() => null),
+        // Everything a focus point or a question change can move: the
+        // pending list and the duplicates too, not just the active points.
+        const [fp, qsD, act, rd, pend, mrs, rec] = await Promise.all([
+          getStudentFocusPoints(studentId).catch(() => null),
+          getStudentQuestions(studentId).catch(() => null),
+          getStudentRecentActivity(studentId, 40).catch(() => null),
+          getLessonReadiness(studentId, viewCategoryRef.current).catch(() => undefined),
+          getPendingFocusPoints(studentId).catch(() => null),
+          loadMergeRequests(studentId).catch(() => null),
+          getReconcileNeeded([studentId]).catch(() => null),
         ]);
         if (active) {
-          setFocusPoints(fp);
-          setQuestions(qsD);
-          setActivity(act);
-          setReadiness(rd);
+          if (fp) setFocusPoints(fp);
+          if (qsD) setQuestions(qsD);
+          if (act) setActivity(act);
+          if (rd !== undefined) {
+            setReadiness(rd);
+            setLastClassDate(rd?.lastClassDate ?? null);
+          }
+          if (pend) setPendingFPs(pend);
+          if (mrs) setMergeRequests(mrs);
+          if (rec) setReconcileGroup(pickReconcile(rec));
         }
       }
 
@@ -613,6 +683,8 @@ export default function StudentDetailScreen({ route, navigation }) {
           .on('postgres_changes', { event: '*', schema: 'public', table: 'coach_messages', filter: `student_id=eq.${studentId}` },
             () => active && reload())
           .on('postgres_changes', { event: '*', schema: 'public', table: 'focus_points', filter: `user_id=eq.${studentId}` },
+            () => active && reload())
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'merge_requests', filter: `student_id=eq.${studentId}` },
             () => active && reload())
           .on('postgres_changes', { event: '*', schema: 'public', table: 'practice_logs', filter: `student_id=eq.${studentId}` },
             async () => {
@@ -644,12 +716,19 @@ export default function StudentDetailScreen({ route, navigation }) {
     if (c === viewCategoryRef.current) return;
     viewCategoryRef.current = c;
     setViewCategory(c);
+    // Nothing from the other style lingers while this one loads: a style
+    // with no private yet has no "since last private" date.
+    setLastClassDate(null);
+    setReadiness(null);
     getLessonReadiness(studentId, c)
       .then((rd) => {
         if (viewCategoryRef.current !== c) return;
         setReadiness(rd);
-        if (rd?.lastClassDate) setLastClassDate(rd.lastClassDate);
+        setLastClassDate(rd?.lastClassDate ?? null);
       })
+      .catch(() => {});
+    getReconcileNeeded([studentId])
+      .then((g) => { if (viewCategoryRef.current === c) setReconcileGroup(pickReconcile(g)); })
       .catch(() => {});
   }, [studentId]);
 
@@ -837,44 +916,8 @@ export default function StudentDetailScreen({ route, navigation }) {
                   key={`merge_${mr.id}`}
                   mr={mr}
                   studentName={null}
-                  onMerge={async () => {
-                    // Re-anchor focus_a to focus_b's class so readiness sees the
-                    // merge in the current private (mirrors ActionNeededScreen).
-                    const a = mr.focusA;
-                    const b = mr.focusB;
-                    if (a && b?.class_input_id) {
-                      await supabase
-                        .from('focus_points')
-                        .update({
-                          class_input_id: b.class_input_id,
-                          source_class_input_id: a.source_class_input_id ?? a.class_input_id ?? b.class_input_id,
-                        })
-                        .eq('id', mr.focus_a);
-                    }
-                    await supabase.from('focus_points').update({ is_deleted: true, status: 'past' }).eq('id', mr.focus_b);
-                    await supabase.from('merge_requests').update({ status: 'merged', resolved_at: new Date().toISOString(), resolved_by: 'coach' }).eq('id', mr.id);
-                    animateNext();
-                    setMergeRequests((prev) => prev.filter((m) => m.id !== mr.id));
-                    refreshCoachData();
-                  }}
-                  onKeepBoth={async () => {
-                    // The newer one goes through normal review instead of vanishing.
-                    const a = mr.focusA;
-                    const b = mr.focusB;
-                    const olderFirst = a && b && new Date(a.created_at) <= new Date(b.created_at);
-                    const incoming = olderFirst ? b : a;
-                    if (incoming) {
-                      const deadline = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
-                      await supabase
-                        .from('focus_points')
-                        .update({ status: 'pending_coach', coach_review_deadline: deadline })
-                        .eq('id', incoming.id);
-                    }
-                    await supabase.from('merge_requests').update({ status: 'rejected', resolved_at: new Date().toISOString(), resolved_by: 'coach' }).eq('id', mr.id);
-                    animateNext();
-                    setMergeRequests((prev) => prev.filter((m) => m.id !== mr.id));
-                    refreshCoachData();
-                  }}
+                  onMerge={() => handleMerge(mr)}
+                  onKeepBoth={() => handleKeepBoth(mr)}
                 />
               ))}
             </View>
@@ -882,11 +925,11 @@ export default function StudentDetailScreen({ route, navigation }) {
 
           {reconcileGroup && (
             <DomeCard style={st.recon} contentStyle={st.reconIn} onPress={() => setShowReconcile(true)}
-              accessibilityLabel="Too many focus points. Keep 3, pick one to drop">
+              accessibilityLabel={`Too many focus points. Keep ${reconcileGroup.cap || 3}, pick what to drop`}>
               <Text style={st.reconN}>{1 + reconcileGroup.candidates.length}</Text>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={st.reconT} numberOfLines={1}>Too many focus points</Text>
-                <Text style={st.reconS} numberOfLines={1}>Keep 3 — pick one to drop</Text>
+                <Text style={st.reconS} numberOfLines={1}>{`Keep ${reconcileGroup.cap || 3} — pick what to drop`}</Text>
               </View>
               <ArrowCircle />
             </DomeCard>
@@ -957,12 +1000,14 @@ export default function StudentDetailScreen({ route, navigation }) {
             fp={editingFocus}
             saveLabel="Save"
             onSave={async (fpId, updates) => {
-              await updateFocusPoint(fpId, updates);
-              setFocusPoints((prev) => prev.map((f) => (f.id === fpId ? { ...f, ...updates } : f)));
-              if (updates?.name) {
-                setReadiness((r) => (r ? { ...r, focuses: r.focuses.map((f) => (f.focusPointId === fpId ? { ...f, name: updates.name } : f)) } : r));
-              }
-              setEditingFocus(null);
+              await runWrite(async () => {
+                await updateFocusPoint(fpId, updates);
+                setFocusPoints((prev) => prev.map((f) => (f.id === fpId ? { ...f, ...updates } : f)));
+                if (updates?.name) {
+                  setReadiness((r) => (r ? { ...r, focuses: r.focuses.map((f) => (f.focusPointId === fpId ? { ...f, name: updates.name } : f)) } : r));
+                }
+                setEditingFocus(null);
+              });
             }}
             onClose={() => setEditingFocus(null)}
           />
@@ -1003,11 +1048,13 @@ export default function StudentDetailScreen({ route, navigation }) {
             student={{ name: displayName, initials: initialsOf(displayName) }}
             kept={reconcileGroup.kept}
             candidates={reconcileGroup.candidates}
+            cap={reconcileGroup.cap || 3}
             onConfirm={async (removedId) => {
-              await applyReconcile(removedId);
+              const ok = await runWrite(() => applyReconcile(removedId));
+              if (!ok) return;
               setShowReconcile(false);
               refreshCoachData();
-              getReconcileNeeded([studentId]).then((g) => setReconcileGroup(g[0] || null)).catch(() => {});
+              getReconcileNeeded([studentId]).then((g) => setReconcileGroup(pickReconcile(g))).catch(() => {});
             }}
             onClose={() => setShowReconcile(false)}
           />

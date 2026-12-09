@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import BottomSheet from '../BottomSheet';
 import { Fonts } from '../../theme';
@@ -20,7 +20,9 @@ import { SheetSurface, sheetFrame, SHEET_OVERLAY } from '../FocusPointEditSheet'
 //   kept      { name, tier, done, target }            — always-kept hero (new critical)
 //   candidates[] { id, name, carried, done, target }  — the 3 "drop one" options
 //   defaultRemovedId? string                          — preselected drop (else the last)
-//   onConfirm(removedIds[])  onClose()  — coach keeps 1–3 (critical always kept)
+//   cap       number — how many the dancer keeps in this style (their base
+//             count, 3 to 5; getReconcileNeeded's group.cap). Default 3.
+//   onConfirm(removedIds[])  onClose()  — coach keeps 1–cap (critical always kept)
 
 const C = {
   ink: Dome.fg1,
@@ -40,6 +42,7 @@ export default function ReconcileFocusSheet({
   coachName = 'your coach',
   kept = { name: '—', tier: 'critical', done: 0, target: 3 },
   candidates = [],
+  cap: capProp = 3,
   onConfirm,
   onClose,
 }) {
@@ -48,10 +51,11 @@ export default function ReconcileFocusSheet({
   const [infoFp, setInfoFp] = useState(null); // { name, concept } for the "?" popup
   const [showErr, setShowErr] = useState(false);
 
-  // The critical hero is always kept (1). The coach may end with 1–3 total, i.e.
-  // remove candidates until at most 2 remain. Confirm is enabled once kept ≤ 3.
+  // The critical hero is always kept (1). The coach may end with 1–cap total
+  // (cap = the dancer's base count). Confirm is enabled once kept ≤ cap.
+  const cap = Math.max(1, Number(capProp) || 3);
   const keptCount = 1 + candidates.filter((c) => !removed.has(c.id)).length;
-  const valid = keptCount <= 3;
+  const valid = keptCount <= cap;
   const carried = candidates.find((c) => c.carried);
   const carriedKept = carried && !removed.has(carried.id);
 
@@ -70,6 +74,8 @@ export default function ReconcileFocusSheet({
     setSubmitting(true);
     try {
       await onConfirm?.(Array.from(removed));
+    } catch (e) {
+      Alert.alert('Could not save', 'Check your connection and try again.');
     } finally {
       setSubmitting(false);
     }
@@ -96,7 +102,7 @@ export default function ReconcileFocusSheet({
         </View>
 
         <Text style={s.intro}>
-          This lesson left <Text style={s.introB}>{1 + candidates.length} focus points</Text>. Keep up to 3 — remove the rest.
+          This lesson left <Text style={s.introB}>{1 + candidates.length} focus points</Text>. Keep up to {cap} — remove the rest.
         </Text>
 
         {/* Always-kept hero */}
@@ -113,7 +119,7 @@ export default function ReconcileFocusSheet({
           </View>
         </DomeCard>
 
-        {/* Tap to remove — keep up to 3 */}
+        {/* Tap to remove — keep up to cap */}
         <View style={s.dropk}>
           <Text style={s.dropkLabel}>Tap to remove</Text>
           <Text style={[s.dropkN, !valid && { color: C.crit }]}>keeping {keptCount}</Text>
@@ -171,7 +177,7 @@ export default function ReconcileFocusSheet({
             <Text style={s.errMsg}>
               {removed.size === 0
                 ? 'Select a focus point to remove from training plan.'
-                : `Remove ${keptCount - 3} more to keep 3 or fewer.`}
+                : `Remove ${keptCount - cap} more to keep ${cap} or fewer.`}
             </Text>
           )}
           <GoldButton

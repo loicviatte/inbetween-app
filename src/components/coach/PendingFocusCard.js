@@ -54,9 +54,18 @@ export default function PendingFocusCard({
   const name = (studentName || '').trim();
 
   const head = [name || null, lessonLabel(src, fp.group_fp)].filter(Boolean).join(' · ');
+  // The dancer sent it back ("I'm not sure this one is mine"): no deadline,
+  // it waits on the coach.
+  const unsure = fp.student_flag === 'unsure';
 
   return (
     <DomeCard tone="warm" style={s.card} contentStyle={s.in}>
+      {unsure && (
+        <View style={s.unsure}>
+          <View style={s.unsureDot} />
+          <Text style={s.unsureT}>Not sure it's theirs</Text>
+        </View>
+      )}
       <View style={s.cb}>
         <Text style={s.tag} numberOfLines={1}>{head}</Text>
         {!!left && <Text style={s.lft}>{left}</Text>}
@@ -135,6 +144,9 @@ const s = StyleSheet.create({
   in: { paddingTop: 21, paddingRight: 19, paddingBottom: 19, paddingLeft: 23 },
 
   cb: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  unsure: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
+  unsureDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#FF6B5E' },
+  unsureT: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: '#FF6B5E' },
   tag: { flex: 1, minWidth: 0, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
   lft: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.gold, fontVariant: ['tabular-nums'] },
 

@@ -68,9 +68,12 @@ function CoachTabsFrame({ activeRoute, setActiveRoute, top }) {
       <View style={{ flex: 1 }}>
         <Tab.Navigator
           initialRouteName="DASHBOARD"
+          // Android back from a tab returns to Home (the first tab is Students).
+          backBehavior="initialRoute"
           // The floating glass pill (Students · Home · Lessons); each tab leaves
           // useDomeTabBarSpace() free at its foot.
-          tabBar={(props) => (fullPage ? null : <DomeTabBar {...props} />)}
+          // Hidden, not unmounted, on a full page: the assistant keeps its conversation.
+          tabBar={(props) => <DomeTabBar {...props} hidden={fullPage} />}
           screenListeners={{
             state: (e) => {
               const r = e.data?.state?.routes?.[e.data.state.index];

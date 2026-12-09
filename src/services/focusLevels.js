@@ -64,7 +64,12 @@ export async function getFocusLevel(studentId, category = null) {
     .eq('coach_id', coachId).eq('student_id', studentId).eq('status', 'accepted');
   const { data, error } = await q;
   if (error || !data?.length) return null; // older server: no columns yet
-  const row = data.find((r) => !category || r.category === category) || data[0];
+  // The row for this style; a legacy row with no category stands for any
+  // style. Never another style's row: its setting is not this one's.
+  const row = !category
+    ? data[0]
+    : data.find((r) => r.category === category) || data.find((r) => r.category == null);
+  if (!row) return null;
   return {
     requestId: row.id,
     mode: row.focus_mode || 'auto',

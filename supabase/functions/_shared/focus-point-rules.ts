@@ -102,7 +102,8 @@ export const FOCUS_POINT_FIELD_RULES = `## FOR EACH FOCUS POINT
 
 ### dance
 - Array of dance names this focus point applies to, based only on what the coach explicitly mentioned
-- Example: ["Rumba", "Cha-cha", "Samba"]
+- Use ONLY these exact spellings: "Cha Cha", "Samba", "Rumba", "Paso Doble", "Jive", "Waltz", "Tango", "Viennese Waltz", "Foxtrot", "Quickstep"
+- Example: ["Rumba", "Cha Cha", "Samba"]
 
 ### drill
 - A short, gym style exercise prescription the student can do alone. Think

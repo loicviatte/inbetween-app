@@ -33,7 +33,6 @@ import {
   removePendingClass,
 } from '../storage/pendingClasses';
 import { getMyCouple } from '../storage/coupleStorage';
-import { supabase } from '../services/supabase/client';
 import { processClassDraft } from '../services/classSubmission';
 import LogModal from '../components/LogModal';
 import TabHeader, { useIsParentAccount } from '../components/TabHeader';
@@ -44,6 +43,7 @@ import LogSkeleton from '../components/LogSkeleton';
 import { dayLabel } from '../utils/dates';
 import { lessonPrep } from '../components/lessons/lessonReadiness';
 import NotReadySheet from '../components/lessons/NotReadySheet';
+import { lessonFocusCount, isCoupleLessonItem, getCoupleLessonFocusCounts } from '../components/lessons/lessonFocusPoints';
 
 const LOG_CACHE_KEY = '@cache_log';
 const SKIP_ADD_REMINDER_KEY = '@skip_add_class_reminder';
@@ -157,7 +157,7 @@ function lessonStatus(item) {
 }
 
 function lessonMeta(item, minutes) {
-  const parts = [isPrivateLesson(item.lesson_type) ? 'Private' : 'Group'];
+  const parts = [isCoupleLessonItem(item) ? 'Private couple lesson' : isPrivateLesson(item.lesson_type) ? 'Private' : 'Group'];
   if (minutes) parts.push(`${minutes} min`);
   parts.push(item._corrections > 0 ? plural(item._corrections, 'correction') : 'no corrections');
   return parts.join(' · ');
@@ -464,7 +464,8 @@ function CalendarListHead({ title, day, onWhole }) {
 // `preview` (DEV only, src/dev/DevPending): { inputs, notes?, minutesById?,
 // dancer?, view?, notReadyId? } handed in instead of fetched — nothing is
 // loaded or written.
-export default function LogScreen({ navigation, preview }) {
+export default function LogScreen({ navigation, preview: previewProp }) {
+  const preview = __DEV__ ? (previewProp || null) : null; // ignored in release builds
   const [inputs, setInputs] = useState([]);
   const [notes, setNotes] = useState([]);
   const [pending, setPending] = useState([]);
@@ -534,19 +535,9 @@ export default function LogScreen({ navigation, preview }) {
 
     // Secondary, non-blocking: durations, couple corrections, header names.
     getLessonMinutes(allInputs.map((i) => i.id)).then(setMinutesById).catch(() => {});
-    const coupleIds = allInputs.filter((i) => i.couple_id).map((i) => i.id);
+    const coupleIds = allInputs.filter(isCoupleLessonItem).map((i) => i.id);
     if (coupleIds.length) {
-      supabase
-        .from('couple_focus_points')
-        .select('class_input_id')
-        .in('class_input_id', coupleIds)
-        .eq('is_deleted', false)
-        .eq('is_other', false)
-        .then(({ data }) => {
-          const counts = {};
-          for (const r of data || []) counts[r.class_input_id] = (counts[r.class_input_id] || 0) + 1;
-          setCoupleCorrections(counts);
-        }, () => {});
+      getCoupleLessonFocusCounts(coupleIds).then(setCoupleCorrections).catch(() => {});
     }
     getUser().then((u) => { if (u) setDancer(u); }).catch(() => {});
     getMyCouple().then((c) => setPartnerName(c?.partner?.name || null)).catch(() => {});
@@ -702,9 +693,9 @@ export default function LogScreen({ navigation, preview }) {
       .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     return merged.map((l) => ({
       ...l,
-      _corrections: l.couple_id
-        ? (coupleCorrections[l.id] || 0)
-        : (l.focus_points || []).filter((fp) => !fp.is_other && !fp.is_deleted).length,
+      // One count everywhere (lessonFocusPoints.js): own points ready for the
+      // dancer + a couple lesson's shared points.
+      _corrections: lessonFocusCount(l, coupleCorrections),
     }));
   }, [pending, inputs, coupleCorrections]); // eslint-disable-line react-hooks/exhaustive-deps
 

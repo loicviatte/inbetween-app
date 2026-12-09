@@ -1,3 +1,5 @@
+import { isLatinDance, toDanceList } from './dance.ts'
+
 export type Tier = 'critical' | 'important' | 'supporting'
 export type FocusStatus = 'active' | 'past_candidate' | 'past'
 export type Rating = 'hard' | 'struggled' | 'okay' | 'good' | 'great'
@@ -59,19 +61,19 @@ export const RECONCILE_TIER_RANK: Record<string, number> = {
 // Reconciliation is PER dance category — a 2-style dancer keeps up to 3 Latin
 // AND up to 3 Ballroom, they must never be mixed into one bucket. Mirrors the
 // client's danceCategory.js: untagged focuses (no dance) belong to BOTH styles.
-const LATIN_DANCES_RECONCILE = ['Cha Cha', 'Samba', 'Rumba', 'Paso Doble', 'Jive']
-
-export function categoryFromDance(dance: string[] | null | undefined): 'latin' | 'ballroom' | null {
-  const d = dance ?? []
+// Any dance value (TEXT, comma list, array) is read through toDanceList, so a
+// "Cha-cha" or a class_inputs.dance string lands in the right style.
+export function categoryFromDance(dance: unknown): 'latin' | 'ballroom' | null {
+  const d = toDanceList(dance, { keepUnknown: true })
   if (d.length === 0) return null
-  return d.some((x) => LATIN_DANCES_RECONCILE.includes(x)) ? 'latin' : 'ballroom'
+  return d.some((x) => isLatinDance(x)) ? 'latin' : 'ballroom'
 }
 
-export function focusInCategory(dance: string[] | null | undefined, category: 'latin' | 'ballroom' | null): boolean {
+export function focusInCategory(dance: unknown, category: 'latin' | 'ballroom' | null): boolean {
   if (!category) return true
-  const d = dance ?? []
+  const d = toDanceList(dance, { keepUnknown: true })
   if (d.length === 0) return true // untagged → counts in both styles
-  const isLatin = d.some((x) => LATIN_DANCES_RECONCILE.includes(x))
+  const isLatin = d.some((x) => isLatinDance(x))
   return category === 'latin' ? isLatin : !isLatin
 }
 
@@ -148,7 +150,7 @@ export function clampBase(n: unknown): number {
 /** A lesson's style from its dances; the coach's registered style when the
  *  lesson names none; null when neither says (then any setting matches). */
 export function styleFromDance(
-  dance: string[] | null | undefined,
+  dance: unknown,
   coachStyle?: string | null,
 ): 'latin' | 'ballroom' | null {
   const fromDance = categoryFromDance(dance)

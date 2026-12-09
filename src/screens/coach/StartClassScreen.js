@@ -26,7 +26,7 @@ import { useCoachData } from '../../context/CoachDataContext';
 import { isAwaitingVerification, guardStudent } from '../../utils/studentLock';
 import { useDjiSync } from '../../context/DjiSyncContext';
 import { getStudentFocusPoints, getStudentQuestions, getStartClassRoster, markQuestionCovered, linkCoveredQuestionsToClass, getCoachStudentDetailBundle } from '../../storage/coachStorage';
-import { getMyCouples, getCoupleReadiness, getCoupleFocusPoints, getCoupleActivity } from '../../storage/coupleStorage';
+import { getMyCouples, getCoupleReadiness, getCoupleFocusPoints, getCoupleActivity, coupleReadinessCategory } from '../../storage/coupleStorage';
 import QuestionSheet from '../../components/coach/QuestionSheet';
 import MicCueSheet from '../../components/MicCueSheet';
 import { Pulse, Bone, FadeIn } from '../../components/GroupSwitchSkeleton';
@@ -291,7 +291,7 @@ const CONSENT_BLOCKED = ['pending', 'withdrawn'];
 // ── Main Component ─────────────────────────────────────────────────────────
 // ════════════════════════════════════════════════════════════════════════════
 export default function StartClassScreen({ navigation }) {
-  const { students, getOrFetch } = useCoachData();
+  const { students, getOrFetch, styleCategory } = useCoachData();
   const insets = useSafeAreaInsets();
   const domeTop = useDomeTop();
   const { width: winWidth } = useWindowDimensions();
@@ -318,7 +318,8 @@ export default function StartClassScreen({ navigation }) {
         // Enrich with the same info as the solo roster: readiness % + last
         // couple-private date (getMyCouples itself returns neither).
         const enriched = await Promise.all((cs || []).map(async (c) => {
-          const r = await getCoupleReadiness(c.coupleId, null).catch(() => null);
+          // Same style as Home and the couple page read it for.
+          const r = await getCoupleReadiness(c.coupleId, coupleReadinessCategory(c, styleCategory)).catch(() => null);
           return { ...c, readiness: r?.percent ?? null, lastPrivateClassDate: r?.lastClassDate ?? null };
         }));
         if (alive) setCouples(enriched);
@@ -327,7 +328,7 @@ export default function StartClassScreen({ navigation }) {
       }
     })();
     return () => { alive = false; };
-  }, []);
+  }, [styleCategory]);
   // Per-student readiness + focus briefings, loaded for the select view.
   const [roster, setRoster] = useState([]);
   const [rosterLoading, setRosterLoading] = useState(false);
@@ -2291,7 +2292,8 @@ export default function StartClassScreen({ navigation }) {
     try {
       const ck = `couple:${couple.coupleId}`;
       const [readiness, fps, activity] = await Promise.all([
-        getOrFetch(`${ck}:readiness`, () => getCoupleReadiness(couple.coupleId, null).catch(() => null)),
+        getOrFetch(`${ck}:readiness:${coupleReadinessCategory(couple, styleCategory) || 'any'}`,
+          () => getCoupleReadiness(couple.coupleId, coupleReadinessCategory(couple, styleCategory)).catch(() => null)),
         getOrFetch(`${ck}:fps`, () => getCoupleFocusPoints(couple.coupleId).catch(() => [])),
         getOrFetch(`${ck}:activity`, () => getCoupleActivity(couple.coupleId, 80).catch(() => [])),
       ]);
@@ -2309,7 +2311,7 @@ export default function StartClassScreen({ navigation }) {
       setCoupleActivity(activity || []);
     } catch {}
     setDetailLoading(false);
-  }, []);
+  }, [getOrFetch, styleCategory]);
 
   // Load group focus data
   const loadGroupData = useCallback(async () => {

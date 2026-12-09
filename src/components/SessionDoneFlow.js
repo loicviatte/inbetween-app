@@ -227,7 +227,9 @@ function DoneMoment({ visible, focusName, before, after, done, target, onContinu
 
         {/* The stage: arc, light, burst, figure */}
         <View style={{ height: stageH, marginTop: 6, width: W }} accessible accessibilityRole="image"
-          accessibilityLabel={`Readiness for your next private lesson went from ${Math.round(before)} to ${Math.round(after)} percent`}>
+          accessibilityLabel={bonus
+            ? `100 plus percent ready for your next private. Bonus ${Math.min(done, target)} of ${target} done`
+            : `Readiness for your next private lesson went from ${Math.round(before)} to ${Math.round(after)} percent`}>
           {/* The soft gold light behind */}
           <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, top: -20 * k, width: W, height: 330 * k, opacity: v.glow, transform: [{ scale: v.glowS }] }}>
             <Svg width="100%" height="100%">
@@ -372,7 +374,9 @@ function DoneMoment({ visible, focusName, before, after, done, target, onContinu
               contentStyle={[st.cardIn, pair && st.cardInPair]}
               accessibilityLabel={pair
                 ? `${Math.min(done, target)} of ${target} times practised together before your next lesson. It counts for both of you.`
-                : undefined}
+                : bonus
+                  ? `Bonus point: ${Math.min(done, target)} of ${target} times practised`
+                  : undefined}
             >
               <View style={st.cardNum}>
                 <Text style={st.cardBig} allowFontScaling={false}>{Math.min(done, target)}</Text>

@@ -23,7 +23,22 @@ function stripHyphens(str) {
     .trim();
 }
 
-async function invokeAiChat({ systemPrompt, prompt, messages, maxTokens }) {
+// The chat (the app assistant) keeps hyphens inside words: stripping them
+// turned "cha-cha" into "cha cha", "2-3 times" into "2 3 times" and broke a
+// drafted reply the coach sends as is. Only a spaced dash used as punctuation
+// ("foo — bar", "foo - bar") becomes a comma, on one line (never a line's
+// leading "- ").
+function softenDashes(str) {
+  if (!str) return str;
+  return String(str)
+    .replace(/[ \t]+[\u2013\u2014\u2015-]+[ \t]+/g, ', ')
+    .replace(/(\S)[\u2014\u2015](?=\S)/g, '$1, ')
+    .replace(/ ,/g, ',')
+    .replace(/,\s*([.,;:!?])/g, '$1')
+    .trim();
+}
+
+async function invokeAiChat({ systemPrompt, prompt, messages, maxTokens, clean = stripHyphens }) {
   const mergedSystem = systemPrompt
     ? `${systemPrompt}\n\n${NO_HYPHEN_RULE}`
     : NO_HYPHEN_RULE;
@@ -38,11 +53,11 @@ async function invokeAiChat({ systemPrompt, prompt, messages, maxTokens }) {
   if (error) throw new Error(`ai-chat invoke error: ${error.message || error}`);
   if (data?.error) throw new Error(data.error);
   const raw = (data?.text ?? '').trim();
-  return stripHyphens(raw);
+  return clean(raw);
 }
 
 export async function callClaudeChat(systemPrompt, messages, maxTokens = 500) {
-  return await invokeAiChat({ systemPrompt, messages, maxTokens });
+  return await invokeAiChat({ systemPrompt, messages, maxTokens, clean: softenDashes });
 }
 
 async function callClaude(prompt, maxTokens = 200) {

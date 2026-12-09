@@ -485,7 +485,8 @@ export default function DashboardScreen({ navigation }) {
     return w.map((m) => Math.round(m));
   }, [students]);
 
-  const questions = students.reduce((n, s) => n + (s.pendingQuestions || 0), 0);
+  // One set of counts for Home, Students and Action needed (CoachDataContext).
+  const questions = actionCounts?.questions || 0;
   const toValidate = actionCounts?.focus || 0;
   const duplicates = actionCounts?.merge || 0;
 

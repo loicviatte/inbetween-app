@@ -12,9 +12,11 @@ import { Fonts } from '../../../theme';
 const SHEET_R = 34;
 const TUCK = 40; // the sheet runs this far below the screen so its bottom corners never show
 
-export function NotForMeSheetBody({ partnerFirst, coachFirst, choice, onChoice, onConfirm, onCancel, busy }) {
+// partnerAvailable=false: the dancer is no longer in the couple that lesson
+// was for — no "It's for <partner>" (it would name someone else, or nobody).
+export function NotForMeSheetBody({ partnerFirst, coachFirst, choice, onChoice, onConfirm, onCancel, busy, partnerAvailable = true }) {
   const options = [
-    { key: 'partner', label: partnerFirst ? `It's for ${partnerFirst}` : "It's for my partner" },
+    ...(partnerAvailable ? [{ key: 'partner', label: partnerFirst ? `It's for ${partnerFirst}` : "It's for my partner" }] : []),
     { key: 'couple', label: "It's for both of us" },
     { key: 'unsure', label: "I'm not sure", sub: coachFirst ? `Goes to ${coachFirst}` : 'Goes to your coach' },
   ];
@@ -66,10 +68,11 @@ export function NotForMeSheetBody({ partnerFirst, coachFirst, choice, onChoice, 
   );
 }
 
-export default function NotForMeSheet({ visible, partnerFirst, coachFirst, onConfirm, onClose }) {
-  const [choice, setChoice] = useState('partner');
+export default function NotForMeSheet({ visible, partnerFirst, coachFirst, onConfirm, onClose, partnerAvailable = true }) {
+  const first = partnerAvailable ? 'partner' : 'couple';
+  const [choice, setChoice] = useState(first);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (visible) { setChoice('partner'); setBusy(false); } }, [visible]);
+  useEffect(() => { if (visible) { setChoice(first); setBusy(false); } }, [visible, first]);
 
   async function confirm() {
     if (!choice || busy) return;
@@ -87,6 +90,7 @@ export default function NotForMeSheet({ visible, partnerFirst, coachFirst, onCon
       <View style={s.dock} pointerEvents="box-none">
         <NotForMeSheetBody
           partnerFirst={partnerFirst}
+          partnerAvailable={partnerAvailable}
           coachFirst={coachFirst}
           choice={choice}
           onChoice={setChoice}

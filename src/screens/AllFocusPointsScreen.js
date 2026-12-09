@@ -38,6 +38,9 @@ import {
   startTrainingSession,
 } from '../utils/algorithm';
 import { getActiveSession } from '../storage/activeSession';
+import { handleRunningSession } from '../utils/openFocusSession';
+import { backLabelFor } from '../utils/backLabel';
+import { isGuestCouple } from '../utils/guestCouple';
 import { SkeletonBox } from '../components/Skeleton';
 import { StyleMenu, MENU_W } from '../components/StyleTitle';
 import { dayLabel } from '../utils/dates';
@@ -220,7 +223,7 @@ const FocusCard = React.memo(function FocusCard({ item, kind, live, busy, disabl
             onPress={() => onPractice(item)}
             disabled={disabled}
             style={c.ghost}
-            accessibilityLabel={`${label} ${item.name}`}
+            accessibilityLabel={`${label} ${bonus ? 'bonus focus point ' : ''}${item.name}${complete ? `, ${bonus ? 'bonus ' : ''}done, ${done} of ${target}` : ''}`}
           />
         ) : (
           <GoldPill
@@ -228,7 +231,7 @@ const FocusCard = React.memo(function FocusCard({ item, kind, live, busy, disabl
             icon={busy ? spinner : <PlayIcon />}
             onPress={() => onPractice(item)}
             disabled={disabled}
-            accessibilityLabel={`${label} ${item.name}`}
+            accessibilityLabel={`${label} ${bonus ? 'bonus focus point ' : ''}${item.name}`}
           />
         )}
       </View>
@@ -460,12 +463,17 @@ export default function AllFocusPointsScreen({ navigation, route }) {
   // Train knows whether the dancer's styles and their couple's add up to both.
   const showDanceFilter = danceStyle === 'Latin & Ballroom' || !!route?.params?.canSwitch;
   const tabs = [{ key: 'solo', label: 'Solo' }];
-  const guestTeaser = !couple && guest?.kept > 0 ? guest : null;
-  if (couple || guestTeaser) tabs.push({ key: 'couple', label: 'Couple' });
+  // A guest partner: the bundle may still report the couple (flagged isGuest),
+  // but its shared points are hidden — the Couple side is the teaser + invite,
+  // never an empty list. Without the guest's details, no Couple tab.
+  const guestPartner = !!guest || isGuestCouple(couple);
+  const linkedCouple = couple && !guestPartner ? couple : null;
+  const guestTeaser = guestPartner && guest?.kept > 0 ? guest : null;
+  if (linkedCouple || guestTeaser) tabs.push({ key: 'couple', label: 'Couple' });
   tabs.push({ key: 'group', label: 'Group' });
-  const activeTab = (tab === 'couple' && !couple && !guestTeaser) ? 'solo' : tab;
+  const activeTab = (tab === 'couple' && !linkedCouple && !guestTeaser) ? 'solo' : tab;
   const goneId = redirected?.focusPointId || null;
-  const sideList = activeTab === 'solo' ? solo : activeTab === 'couple' ? couplePts : group;
+  const sideList = activeTab === 'solo' ? solo : activeTab === 'couple' ? (linkedCouple ? couplePts : []) : group;
   const list = goneId ? sideList.filter((x) => x.id !== goneId) : sideList;
   // Couple focus points have no retired list here: that side shows its active set.
   const pastList = activeTab === 'solo' ? past : activeTab === 'group' ? pastGroup : [];
@@ -496,24 +504,14 @@ export default function AllFocusPointsScreen({ navigation, route }) {
   async function handlePractice(item) {
     if (startingId || !item?.id) return;
 
-    // A session is already running — resume it rather than starting a second one.
-    const session = getActiveSession();
-    if (session) {
-      navigation.navigate('FocusSession', {
-        focusPointId: session.focusPointId,
-        sessionId: session.sessionId,
-        rank: session.rank,
-        sessionCount: session.sessionCount,
-        couple: session.couple,
-        coupleId: session.coupleId,
-      });
-      return;
-    }
+    // A session is already running: its own point resumes it, any other says
+    // to finish it first (the same everywhere — utils/openFocusSession).
+    if (handleRunningSession(navigation, item.id)) return;
 
     setStartingId(item.id);
     try {
       const sessionId = await startTrainingSession(item.id, null);
-      if (activeTab === 'couple' && couple) {
+      if (activeTab === 'couple' && linkedCouple) {
         // Couple FP: pass the full row + couple params, exactly like the Train
         // couple card — acquireCoupleLock inside FocusSession is the atomic gate.
         navigation.navigate('FocusSession', {
@@ -523,7 +521,7 @@ export default function AllFocusPointsScreen({ navigation, route }) {
           rank: 0,
           sessionCount: 0,
           couple: true,
-          coupleId: couple.coupleId,
+          coupleId: linkedCouple.coupleId,
         });
       } else {
         const count = await getSessionCountForFocus(item.id);
@@ -557,7 +555,7 @@ export default function AllFocusPointsScreen({ navigation, route }) {
 
   const topBar = (
     <View style={s.top}>
-      <BackPill label="Train" onPress={() => navigation.goBack()} />
+      <BackPill label={backLabelFor(navigation, route, 'Train')} onPress={() => navigation.goBack()} />
       {showDanceFilter && (
         <TouchableOpacity
           ref={styleBtnRef}

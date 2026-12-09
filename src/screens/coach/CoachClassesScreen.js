@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, RefreshControl, BackHandler } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path, Rect, Circle } from 'react-native-svg';
@@ -507,6 +507,20 @@ export default function CoachClassesScreen({ navigation }) {
   const openClass = (c) => navigation.navigate('CoachClassDetail', { classId: c.id });
   const onAdd = () => (view === 'notes' ? navigation.navigate('CoachNoteDetail', {}) : navigation.navigate('StartClass'));
   const back = () => { setDay(null); setClassesView('list'); };
+
+  // Android back on the full-page Calendar / Notes returns to the list (a
+  // picked day first goes back to its month), never out of the app.
+  const backRef = useRef(null);
+  backRef.current = () => {
+    if (view === 'list') return false;
+    if (view === 'cal' && day != null) { setDay(null); return true; }
+    back();
+    return true;
+  };
+  useFocusEffect(useCallback(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => backRef.current?.() ?? false);
+    return () => sub.remove();
+  }, []));
 
   const pullLogo = pull.ios ? (
     <View pointerEvents="none" style={s.pullLogo}>

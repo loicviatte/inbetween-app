@@ -7,6 +7,9 @@ import {
   stripHyphens,
   trimAllDrills,
 } from '../_shared/focus-point-rules.ts'
+import { normalizeExtractionDances, toDanceList, isLatinDance } from '../_shared/dance.ts'
+import { splitRawAi, mergeRawAi } from '../_shared/rawAi.ts'
+import { hasFocusLevels } from '../_shared/yoda-score.ts'
 
 // ─── Deno / Supabase Edge Runtime globals ────────────────────────────────────
 
@@ -25,7 +28,9 @@ interface ClassInputRecord {
   student_ids: string[] | null
   student_id: string | null
   status: string | null
-  dance?: string[] | null
+  // class_inputs.dance is TEXT (one dance, or a comma list) — read it through
+  // toDanceList, never as an array.
+  dance?: unknown
 }
 
 interface WebhookPayload {
@@ -886,22 +891,21 @@ async function rerunCoupleShared(classInputId: string): Promise<Record<string, u
   )
   const { data: row, error } = await supabase
     .from('class_inputs')
-    .select('id, user_id, lesson_type, transcript, raw_ai_json')
+    .select('id, user_id, lesson_type, transcript, raw_ai_json, couple_id')
     .eq('id', classInputId)
     .single()
   if (error || !row) throw new Error(`cannot load class_input ${classInputId}: ${error?.message}`)
+  const priv = await loadRawAiPrivate(supabase, classInputId)
   if (row.lesson_type !== 'couple') throw new Error(`class_input ${classInputId} is not a couple lesson`)
   if (!row.raw_ai_json) throw new Error(`class_input ${classInputId} has no extraction to repair`)
   if (!row.transcript?.trim()) throw new Error(`class_input ${classInputId} has no transcript`)
 
-  const parsed = row.raw_ai_json as any
+  const parsed = mergeRawAi(row.raw_ai_json, priv) as any
   await ensureCoupleShared(supabase, parsed, { id: row.id, userId: row.user_id, transcript: row.transcript })
+  normalizeExtractionDances(parsed)
 
-  const { error: upErr } = await supabase
-    .from('class_inputs')
-    .update({ raw_ai_json: parsed })
-    .eq('id', classInputId)
-  if (upErr) throw new Error(`raw_ai_json update failed: ${upErr.message}`)
+  const guestCouple = await isGuestCouple(supabase, (row as any).couple_id ?? null)
+  await saveRawAi(supabase, classInputId, parsed, { guestCouple })
 
   // Then hand it to yoda-score exactly as the extraction does, in the mode
   // that writes the couple's rows and leaves everything else alone. Invoked
@@ -931,6 +935,75 @@ async function rerunCoupleShared(classInputId: string): Promise<Record<string, u
     shared_focus_points: parsed.shared_focus_points ?? [],
     none_reason: parsed.couple_shared_none_reason ?? null,
   }
+}
+
+// ─── raw_ai_json for the dancer, class_input_private for the server ──────────
+// A guest's own points and a guest couple's shared points never go into
+// raw_ai_json (the app dancer can read it): they go to class_input_private.raw_ai,
+// a table only the service role reads. Scoring merges both (mergeRawAi).
+
+async function isGuestCouple(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  coupleId: string | null,
+): Promise<boolean> {
+  if (!coupleId) return false
+  const { data } = await supabase.from('couples').select('guest_id').eq('id', coupleId).maybeSingle()
+  return !!(data as any)?.guest_id
+}
+
+async function loadRawAiPrivate(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  classInputId: string,
+): Promise<unknown | null> {
+  const { data, error } = await supabase
+    .from('class_input_private')
+    .select('raw_ai')
+    .eq('class_input_id', classInputId)
+    .maybeSingle()
+  if (error) return null // table not there yet: everything is in raw_ai_json
+  return (data as any)?.raw_ai ?? null
+}
+
+/**
+ * Writes the extraction split in two, with any extra columns. When
+ * class_input_private does not exist yet (migration not applied) the whole
+ * extraction goes to raw_ai_json as before, so nothing is lost.
+ */
+async function saveRawAi(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  classInputId: string,
+  // deno-lint-ignore no-explicit-any
+  parsed: any,
+  opts: { guestCouple: boolean },
+  extra: Record<string, unknown> = {},
+): Promise<void> {
+  const { pub, priv } = splitRawAi(parsed, opts)
+  // The private part first (server-only table class_input_private); only once
+  // it is safely stored does raw_ai_json lose it.
+  let privOk = priv == null
+  if (priv != null) {
+    const { error: pErr } = await supabase
+      .from('class_input_private')
+      .upsert({ class_input_id: classInputId, raw_ai: priv, updated_at: new Date().toISOString() }, { onConflict: 'class_input_id' })
+    privOk = !pErr
+    if (pErr) console.warn(`[yoda-extract] class_input_private not written for ${classInputId} (${pErr.message}); keeping the whole extraction in raw_ai_json`)
+  }
+  if (privOk) {
+    const { error } = await supabase
+      .from('class_inputs')
+      .update({ ...extra, raw_ai_json: pub })
+      .eq('id', classInputId)
+    if (!error) return
+    throw new Error(`raw_ai_json update failed: ${error.message}`)
+  }
+  const { error: e2 } = await supabase
+    .from('class_inputs')
+    .update({ ...extra, raw_ai_json: parsed })
+    .eq('id', classInputId)
+  if (e2) throw new Error(`raw_ai_json update failed: ${e2.message}`)
 }
 
 // ─── Couple roster: roles + a guest partner ──────────────────────────────────
@@ -1007,11 +1080,9 @@ async function coupleRoster(
 // same pick as public.start_focus_cycle): auto → least(level, ceiling),
 // manual → the fixed count. Clamped 3..5, default 3 — also when the columns
 // are not there yet (migration 20261209d not applied) or anything fails.
-const LATIN_DANCES_EXTRACT = ['Cha Cha', 'Samba', 'Rumba', 'Paso Doble', 'Jive']
-
-function styleFromDance(dance: string[] | null, coachStyle: string | null): 'latin' | 'ballroom' | null {
-  const d = Array.isArray(dance) ? dance : []
-  if (d.length > 0) return d.some((x) => LATIN_DANCES_EXTRACT.includes(x)) ? 'latin' : 'ballroom'
+function styleFromDance(dance: unknown, coachStyle: string | null): 'latin' | 'ballroom' | null {
+  const d = toDanceList(dance, { keepUnknown: true })
+  if (d.length > 0) return d.some((x) => isLatinDance(x)) ? 'latin' : 'ballroom'
   const cs = (coachStyle ?? '').trim().toLowerCase()
   if (cs === 'latin') return 'latin'
   if (cs === 'ballroom' || cs === 'standard') return 'ballroom'
@@ -1042,6 +1113,32 @@ async function baseCountFromSetting(
     return clamp(Math.min(cr.focus_level ?? 3, cr.focus_ceiling ?? 5))
   } catch {
     return 3
+  }
+}
+
+/**
+ * A private lesson's points, held to the dancer's base count. The model is
+ * asked for at most max_focus_points but a request is not a promise: anything
+ * past the count becomes one of the lesson's other points (in front, so it is
+ * the first bonus candidate), and base_count travels with the student so
+ * yoda-score starts the cycle with the same number (start_focus_cycle p_base).
+ */
+// deno-lint-ignore no-explicit-any
+function capMainPoints(parsed: any, maxByStudent: Record<string, number>, lessonId: string): void {
+  for (const st of Array.isArray(parsed?.students) ? parsed.students : []) {
+    const cap = maxByStudent[st?.student_id]
+    if (!cap) continue
+    st.base_count = cap
+    const main: any[] = Array.isArray(st.focus_points) ? st.focus_points : []
+    if (main.length <= cap) continue
+    const extra = main.slice(cap)
+    st.focus_points = main.slice(0, cap)
+    const others: any[] = Array.isArray(st.other_focus_points) ? st.other_focus_points : []
+    st.other_focus_points = [
+      ...extra.map((fp) => ({ title: fp.title, timestamp: fp.timestamp ?? null, dance: fp.dance ?? [] })),
+      ...others,
+    ]
+    console.log(`[yoda-extract] ${lessonId}: capped ${main.length} focus points to the base count ${cap} for ${st.student_id}`)
   }
 }
 
@@ -1197,14 +1294,20 @@ async function processRecord(record: ClassInputRecord): Promise<void> {
 
     // Load existing focus points for each student (for merge detection).
     // A guest has none to merge into: their points are kept as they come.
+    // A bonus point (locked or unlocked) sits on top of a cycle's base and is
+    // never offered for a merge: re-anchoring it would pull a hidden point into
+    // the new lesson's base.
     const existingFPsByStudent: Record<string, any[]> = {}
+    const levels = await hasFocusLevels(supabase)
     for (const s of students) {
-      const { data: fps } = await supabase
+      let q = supabase
         .from('focus_points')
         .select('id, name, subtitle, tier, status')
         .eq('user_id', s.id)
-        .neq('status', 'past')
+        .not('status', 'in', '(past,locked)')
         .eq('is_other', false)
+      if (levels) q = q.or('focus_role.is.null,focus_role.neq.bonus')
+      const { data: fps } = await q
       existingFPsByStudent[s.id] = fps ?? []
     }
 
@@ -1281,16 +1384,24 @@ async function processRecord(record: ClassInputRecord): Promise<void> {
       await ensureCoupleShared(supabase, parsed as any, { id, userId: user_id, transcript })
     }
 
-    // Write raw JSON back
-    await supabase
-      .from('class_inputs')
-      .update({
-        raw_ai_json: parsed,
-        status: 'extracted',
-        processed_at: new Date().toISOString(),
-        error_message: null,
-      })
-      .eq('id', id)
+    // The app's ten dance spellings, whatever the model wrote ("Cha-cha").
+    normalizeExtractionDances(parsed)
+
+    // A private lesson: each dancer's points held to their base count.
+    if (isPrivateLesson) capMainPoints(parsed, maxByStudent, id)
+
+    // Write raw JSON back — the guest's part (and a guest couple's shared
+    // points) to class_input_private, out of the app dancer's reach.
+    let guestCouple = false
+    if (lesson_type === 'couple') {
+      const { data: ciCouple } = await supabase.from('class_inputs').select('couple_id').eq('id', id).maybeSingle()
+      guestCouple = await isGuestCouple(supabase, (ciCouple as any)?.couple_id ?? null)
+    }
+    await saveRawAi(supabase, id, parsed, { guestCouple }, {
+      status: 'extracted',
+      processed_at: new Date().toISOString(),
+      error_message: null,
+    })
 
     // Update practice_point_1 / practice_point_2 / class_summary on class_inputs
     const aiData = parsed as any

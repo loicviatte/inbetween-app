@@ -59,7 +59,8 @@ export function deriveSyncProgress({ mode, mins, bytes, parts = 0, partsLeft = 0
         finding,
         preparing,
       ],
-      note: 'You can close the app. We’ll notify you when it’s ready.',
+      // The parts leave from this phone: closing the app stalls them.
+      note: 'Keep the app open until every part is sent. We’ll notify you when it’s ready.',
     };
   }
 
@@ -71,7 +72,11 @@ export function deriveSyncProgress({ mode, mins, bytes, parts = 0, partsLeft = 0
       finding,
       preparing,
     ],
-    note: 'You can close the app. We’ll notify you when it’s ready.',
+    // 'device': this phone does the transcription itself, so it has to stay
+    // open; on the server the coach is free to go.
+    note: mode === 'device'
+      ? 'Keep the app open while it’s written down — it happens on this phone. We’ll notify you when it’s ready.'
+      : 'You can close the app. We’ll notify you when it’s ready.',
   };
 }
 

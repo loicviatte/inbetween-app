@@ -5,7 +5,7 @@
 // When the partner is a guest (no account) the page is CoupleGuestDetailView
 // (DC-Couple-Guest-Detail): no couple or guest points, the app dancer's "not
 // sure" points to assign. Its data (coachAudience.getCoupleGuestDetail) is null
-// until AUDIENCE_LIVE/GUEST_LIVE are on, so today every couple gets the page below.
+// when both dancers have an account: those couples get the page below.
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Text, StyleSheet, Alert } from 'react-native';
@@ -14,6 +14,7 @@ import { Dome } from '../../theme/dome';
 import { supabase } from '../../services/supabase/client';
 import { getCoupleDetail, getCoupleFocusPoints, getCoupleActivity } from '../../storage/coupleStorage';
 import { getCoupleGuestDetail, setFocusAudience } from '../../services/couple/coachAudience';
+import { useCoachData } from '../../context/CoachDataContext';
 import CoupleGuestDetailView from '../../components/couple/coach/CoupleGuestDetail';
 import { Pulse, FadeIn } from '../../components/GroupSwitchSkeleton';
 import { dayLabel } from '../../components/coach/LessonUI';
@@ -48,6 +49,10 @@ function CoupleSkeleton({ name, onBack }) {
 
 export default function CoupleDetailScreen({ route, navigation }) {
   const { coupleId, coupleName } = route?.params || {};
+  // Readiness for the same style Home shows it for (the header's group), or
+  // the one the caller names — so the % here matches the roster's.
+  const { styleCategory } = useCoachData();
+  const category = route?.params?.category || styleCategory || null;
   const [detail, setDetail] = useState(null);
   const [fps, setFps] = useState([]);
   const [activity, setActivity] = useState([]);
@@ -56,13 +61,13 @@ export default function CoupleDetailScreen({ route, navigation }) {
 
   const reload = useCallback(async () => {
     const [d, f, a, gd] = await Promise.all([
-      getCoupleDetail(coupleId).catch(() => null),
+      getCoupleDetail(coupleId, category).catch(() => null),
       getCoupleFocusPoints(coupleId).catch(() => []),
       getCoupleActivity(coupleId).catch(() => []),
       getCoupleGuestDetail(coupleId).catch(() => null),
     ]);
     setDetail(d); setFps(f); setActivity(a); setGuest(gd); setLoading(false);
-  }, [coupleId]);
+  }, [coupleId, category]);
 
   useEffect(() => { reload(); }, [reload]);
 

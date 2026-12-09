@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { AssistantButton, AssistantSheet } from '../components/dome/AssistantSheet';
 import {
   View,
@@ -20,12 +21,16 @@ import { Fonts } from '../theme';
 import { Dome, DomeText } from '../theme/dome';
 import { DomeScreen, DomeCard, Glass, BackPill, GhostButton, Initials, CoupleTone } from '../components/dome';
 import { ArrowUpRight } from '../components/dome/icons';
-import { getClassInputs, getNotesLinkedToClass, getNotes, saveNote } from '../storage/storage';
+import { getClassInputs, getNotesLinkedToClass, getNotes, saveNote, invalidateCache } from '../storage/storage';
 import { getQuestionsCoveredInClass } from '../storage/coachStorage';
 import { SkeletonBox } from '../components/Skeleton';
 import { longDate, dayLabel } from '../utils/dates';
 import LessonSummary from '../components/lessons/LessonSummary';
 import { summaryFrom, isSummaryEmpty } from '../components/lessons/lessonSummaryData';
+import { backLabelFor } from '../utils/backLabel';
+import NotReadySheet from '../components/lessons/NotReadySheet';
+import { lessonPrep } from '../components/lessons/lessonReadiness';
+import { ownLessonFocusPoints, isCoupleLessonItem, getCoupleLessonFocusPoints } from '../components/lessons/lessonFocusPoints';
 
 // Skeleton bones on the dark ground.
 const BONE = 'rgba(255,255,255,0.08)';
@@ -42,31 +47,6 @@ const TIER_ORDER = { critical: 0, important: 1, supporting: 2 };
 function sortFocusPoints(fps) {
   return [...fps]
     .sort((a, b) => (TIER_ORDER[a.tier] ?? 3) - (TIER_ORDER[b.tier] ?? 3));
-}
-
-// Where the back pill returns to: the screen under this one in the stack.
-const TAB_LABELS = { PROFILE: 'Stats', TRAIN: 'Train', LOG: 'Lessons' };
-const ROUTE_LABELS = {
-  StatsDetail: 'Stats',
-  NoteDetail: 'Note',
-  Notifications: 'Notifications',
-  AllFocusPoints: 'Focus points',
-};
-function backLabelFor(navigation, route) {
-  if (route.params?.backLabel) return route.params.backLabel;
-  try {
-    const st = navigation.getState?.();
-    const idx = st?.routes?.findIndex((r) => r.key === route.key) ?? -1;
-    const prev = idx > 0 ? st.routes[idx - 1] : null;
-    if (!prev) return 'Back';
-    if (prev.name === 'MainTabs') {
-      const tab = prev.state?.routes?.[prev.state.index ?? 0]?.name;
-      return TAB_LABELS[tab] || 'Lessons';
-    }
-    return ROUTE_LABELS[prev.name] || 'Back';
-  } catch (_) {
-    return 'Back';
-  }
 }
 
 function NotePicker({ visible, allNotes, linkedIds, onToggle, onDone }) {
@@ -254,15 +234,16 @@ function LessonTabs({ options, value, onChange, reduceMotion }) {
   );
 }
 
-function FocusCard({ index, total, focus }) {
+function FocusCard({ index, total, focus, label }) {
+  const head = label ? `${label} · focus ${index + 1}` : `Focus ${index + 1}`;
   return (
     <DomeCard
-      tone={index === 0 ? 'warm' : 'cool'}
+      tone={!label && index === 0 ? 'warm' : 'cool'}
       style={s.cardGutter}
       contentStyle={s.focusCardInner}
-      accessibilityLabel={`Focus ${index + 1} of ${total}: ${focus.name}${focus.subtitle ? `. ${focus.subtitle}` : ''}`}
+      accessibilityLabel={`${label ? `${label}, focus` : 'Focus'} ${index + 1} of ${total}: ${focus.name}${focus.subtitle ? `. ${focus.subtitle}` : ''}`}
     >
-      <Text style={DomeText.meta}>Focus {index + 1}</Text>
+      <Text style={DomeText.meta}>{head}</Text>
       <Text style={s.focusTitle} numberOfLines={2}>{focus.name}</Text>
       {!!focus.subtitle && (
         <Text style={s.focusBody} numberOfLines={2}>{focus.subtitle}</Text>
@@ -301,7 +282,9 @@ function LinkedNoteCard({ note, onPress }) {
 export default function ClassDetailScreen({ route, navigation }) {
   // `preview` (DEV only, src/dev/DevCoupleHome): { item, pair, questions, notes }
   // handed in whole — nothing is fetched.
-  const { inputId, preview } = route.params;
+  // Ignored in release builds.
+  const { inputId } = route.params || {};
+  const preview = __DEV__ ? (route.params?.preview || null) : null;
   const insets = useSafeAreaInsets();
   const [item, setItem] = useState(null);
   const [linkedNotes, setLinkedNotes] = useState([]);
@@ -310,6 +293,12 @@ export default function ClassDetailScreen({ route, navigation }) {
   const [pickerVisible, setPickerVisible] = useState(false);
   const [asking, setAsking] = useState(false);
   const [coveredQuestions, setCoveredQuestions] = useState([]);
+  // A couple lesson's shared points ("Together").
+  const [sharedPoints, setSharedPoints] = useState([]);
+  // The lesson isn't in the list (deleted, or not visible to this dancer).
+  const [notFound, setNotFound] = useState(false);
+  // Its focus points aren't ready yet: the "Not ready yet" sheet, then back.
+  const [notReady, setNotReady] = useState(false);
 
   // DL-Motion-Tabs: the new tab's content fades in (220 ms ease-out) as the
   // pill slides; Reduce Motion switches at once.
@@ -332,20 +321,41 @@ export default function ClassDetailScreen({ route, navigation }) {
       setLinkedNotes(preview.notes || []);
       setAllNotes(preview.notes || []);
       setCoveredQuestions(preview.questions || []);
+      setSharedPoints(preview.shared || []);
       return;
     }
-    const [inputs, notes, linked, covered] = await Promise.all([
-      getClassInputs(), getNotes(), getNotesLinkedToClass(inputId),
-      getQuestionsCoveredInClass(inputId).catch(() => []),
-    ]);
-    const found = inputs.find((i) => i.id === inputId);
-    setItem(found || null);
-    setLinkedNotes(linked);
-    setAllNotes(notes);
-    setCoveredQuestions(covered || []);
+    try {
+      const [inputs, notes, linked, covered] = await Promise.all([
+        getClassInputs(), getNotes(), getNotesLinkedToClass(inputId),
+        getQuestionsCoveredInClass(inputId).catch(() => []),
+      ]);
+      let found = (inputs || []).find((i) => i.id === inputId);
+      // Opened from a notification for a lesson newer than the 60 s list
+      // cache: fetch the list again once before giving up.
+      if (!found) {
+        invalidateCache('classInputs');
+        const fresh = await getClassInputs().catch(() => []);
+        found = (fresh || []).find((i) => i.id === inputId);
+      }
+      setLinkedNotes(linked || []);
+      setAllNotes(notes || []);
+      setCoveredQuestions(covered || []);
+      if (!found) { setNotFound(true); return; }
+      setNotFound(false);
+      setItem(found);
+      if (lessonPrep(found)) setNotReady(true);
+      if (isCoupleLessonItem(found)) {
+        getCoupleLessonFocusPoints(found.id).then(setSharedPoints).catch(() => {});
+      }
+    } catch {
+      if (!itemRef.current) setNotFound(true);
+    }
   }
+  const itemRef = useRef(null);
+  itemRef.current = item;
 
-  useEffect(() => { load(); }, [inputId]);
+  // On every focus: a note added from here (NoteDetail) shows at once.
+  useFocusEffect(useCallback(() => { load(); }, [inputId])); // eslint-disable-line react-hooks/exhaustive-deps
 
   function handleToggleNote(note) {
     if (preview) return;
@@ -364,6 +374,17 @@ export default function ClassDetailScreen({ route, navigation }) {
   // The note button floats at the foot, where the tab bar sits on the tabs.
   const footBottom = Math.max(insets.bottom - 8, 14);
   const bottomPad = footBottom + 60 + 38;
+
+  if (!item && notFound) {
+    return (
+      <DomeScreen>
+        <View style={s.topBar}>
+          <BackPill label={backLabel} onPress={() => navigation.goBack()} />
+        </View>
+        <Text style={s.placeholder}>This lesson isn't available any more.</Text>
+      </DomeScreen>
+    );
+  }
 
   if (!item) {
     return (
@@ -400,14 +421,12 @@ export default function ClassDetailScreen({ route, navigation }) {
   const title = item.title || item.ai_primary_focus || 'Lesson';
   const isRecorded = !!item.transcript;
   const teacherDisplay = item.teacher_name || item._teacher_fallback || null;
-  const focusPoints = item.focus_points
-    ? sortFocusPoints(
-        item.focus_points.filter(
-          (fp) => fp.status !== 'pending_coach' && !fp.is_deleted && !fp.is_other,
-        ),
-      )
-    : [];
-  const isCoupleLesson = item.lesson_type === 'couple';
+  // Same filter as the Lessons list and Train (lessonFocusPoints.js), so the
+  // count on the tab matches theirs: own points + the pair's shared ones.
+  const focusPoints = sortFocusPoints(ownLessonFocusPoints(item));
+  const together = sortFocusPoints(sharedPoints);
+  const focusTotal = focusPoints.length + together.length;
+  const isCoupleLesson = isCoupleLessonItem(item);
   const lessonTypeLabel = item.lesson_type
     ? (isCoupleLesson
         ? 'Private couple lesson'
@@ -455,7 +474,7 @@ export default function ClassDetailScreen({ route, navigation }) {
             reduceMotion={reduceMotion}
             options={[
               { key: 'summary', label: 'Summary' },
-              { key: 'focus', label: 'Focus points', badge: focusPoints.length > 0 ? focusPoints.length : null },
+              { key: 'focus', label: 'Focus points', badge: focusTotal > 0 ? focusTotal : null },
               { key: 'notes', label: 'Notes', badge: linkedNotes.length > 0 ? linkedNotes.length : null },
             ]}
           />
@@ -500,9 +519,22 @@ export default function ClassDetailScreen({ route, navigation }) {
                   <FocusCard key={fp.id || idx} index={idx} total={focusPoints.length} focus={fp} />
                 ))}
               </View>
-            ) : (
+            ) : together.length === 0 ? (
               <Text style={s.placeholder}>No focus points extracted from this lesson.</Text>
-            )}
+            ) : null}
+            {together.length > 0 ? (
+              <>
+                <View style={[s.sectionHead, focusPoints.length === 0 && { paddingTop: 16 }]}>
+                  <Text style={DomeText.h2}>Together</Text>
+                  <Text style={DomeText.meta}>{together.length}</Text>
+                </View>
+                <View style={{ gap: 10 }}>
+                  {together.map((fp, idx) => (
+                    <FocusCard key={fp.id || idx} index={idx} total={together.length} focus={fp} label="Together" />
+                  ))}
+                </View>
+              </>
+            ) : null}
           </>
         )}
 
@@ -564,6 +596,12 @@ export default function ClassDetailScreen({ route, navigation }) {
       {/* The assistant, bottom right (board DL-ClassDetail). */}
       <AssistantButton style={[s.ai, { bottom: footBottom }]} onPress={() => setAsking(true)} />
       <AssistantSheet visible={asking} role="student" navigation={navigation} onClose={() => setAsking(false)} />
+
+      <NotReadySheet
+        visible={notReady}
+        lessonTitle={title}
+        onClose={() => { setNotReady(false); navigation.goBack(); }}
+      />
 
       <NotePicker
         visible={pickerVisible}

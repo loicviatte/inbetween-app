@@ -171,6 +171,10 @@ const SNAP_THRESHOLD = 44;
 function SwipeToDelete({ id, onDelete, onSwipeStart, onSwipeEnd, children, dome }) {
   const translateX = useRef(new Animated.Value(0)).current;
   const isOpen = useRef(false);
+  // isOpen mirrored in state: render reads this (a ref read in render went
+  // stale — the row stayed untappable after closing, or tappable while open).
+  const [open, setOpenState] = useState(false);
+  const setOpen = (v) => { isOpen.current = v; setOpenState(v); };
   // Only render delete zone after swipe starts — prevents it showing on long press
   const [swipeStarted, setSwipeStarted] = useState(false);
 
@@ -187,20 +191,20 @@ function SwipeToDelete({ id, onDelete, onSwipeStart, onSwipeEnd, children, dome 
   });
 
   function slideOut() {
-    isOpen.current = false;
+    setOpen(false);
     onSwipeEnd?.();
     Animated.timing(translateX, { toValue: -500, duration: 240, useNativeDriver: true })
       .start(() => onDelete(id));
   }
 
   function snapOpen() {
-    isOpen.current = true;
+    setOpen(true);
     onSwipeEnd?.();
     Animated.spring(translateX, { toValue: -DELETE_ZONE_WIDTH, useNativeDriver: true, tension: 90, friction: 10 }).start();
   }
 
   function snapClose() {
-    isOpen.current = false;
+    setOpen(false);
     onSwipeEnd?.();
     Animated.spring(translateX, { toValue: 0, useNativeDriver: true, tension: 90, friction: 12 }).start();
   }
@@ -254,7 +258,9 @@ function SwipeToDelete({ id, onDelete, onSwipeStart, onSwipeEnd, children, dome 
           // Dome: see-through on the card at rest, solid only while it slides.
           backgroundColor: dome ? (swipeStarted ? Dome.cardMid : 'transparent') : '#FFFFFF',
         }}
-        pointerEvents={isOpen.current ? 'none' : 'auto'}
+        // Open: the row's own tap is off (box-only), but it still takes the
+        // swipe that closes it.
+        pointerEvents={open ? 'box-only' : 'auto'}
         {...panResponder.panHandlers}
       >
         {children}
@@ -308,6 +314,8 @@ export default function NotificationsScreen({ navigation }) {
   // for a coach (who also has no settings button).
   const [isCoach, setIsCoach] = useState(false);
   const [coachName, setCoachName] = useState(null);
+  // A 2-style dancer with a different coach per style: the tab can't name one.
+  const [manyCoaches, setManyCoaches] = useState(false);
 
   const scrollRef = useRef(null);
   const notificationsRef = useRef([]);
@@ -494,8 +502,10 @@ export default function NotificationsScreen({ navigation }) {
       if (role === 'coach') { setIsCoach(true); return; }
       AsyncStorage.getItem('@cache_profile').then((profile) => {
         const p = profile && JSON.parse(profile);
-        const coach = p?.myCoach?.name || p?.latinCoach?.name || p?.ballroomCoach?.name;
-        if (coach) setCoachName(coach);
+        const names = [...new Set([p?.myCoach?.name, p?.latinCoach?.name, p?.ballroomCoach?.name]
+          .map((n) => (n || '').trim()).filter(Boolean))];
+        if (names.length === 1) setCoachName(names[0]);
+        else if (names.length > 1) setManyCoaches(true);
       }).catch(() => {});
     }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -519,7 +529,7 @@ export default function NotificationsScreen({ navigation }) {
   const coachFirst = firstName(coachName);
   const tabs = [
     ['all', 'All'],
-    ['coach', isCoach ? 'Students' : coachFirst ? `From ${coachFirst}` : 'From coach'],
+    ['coach', isCoach ? 'Students' : manyCoaches ? 'From coaches' : coachFirst ? `From ${coachFirst}` : 'From coach'],
     ['class', 'Lessons'],
   ];
   const shown = notifications.filter((n) => filter === 'all' || (TYPE_META[n.type] || DEFAULT_META).group === filter);
