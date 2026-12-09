@@ -1,5 +1,12 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { computeAnthropicCost, AnthropicUsage } from '../_shared/anthropic-pricing.ts'
+import {
+  NO_HYPHEN_RULE,
+  FOCUS_POINT_FIELD_RULES,
+  sanitizeStrings,
+  stripHyphens,
+  trimAllDrills,
+} from '../_shared/focus-point-rules.ts'
 
 // ─── Deno / Supabase Edge Runtime globals ────────────────────────────────────
 
@@ -18,6 +25,7 @@ interface ClassInputRecord {
   student_ids: string[] | null
   student_id: string | null
   status: string | null
+  dance?: string[] | null
 }
 
 interface WebhookPayload {
@@ -26,77 +34,7 @@ interface WebhookPayload {
   record: ClassInputRecord
 }
 
-// ─── Style rule & sanitizer (applies to every AI output) ─────────────────────
-
-const NO_HYPHEN_RULE = `
-
-## CRITICAL STYLE RULE — NO HYPHENS
-Never use hyphens, en dashes, or em dashes in any string value. Do not use "-", "–", or "—" anywhere — not in titles, subtitles, context, drills, class_summary, notes, reasoning, or any other text field. Replace with a space, a comma, or rephrase. Applies to every text field inside the JSON.`
-
-function stripHyphens(str: string): string {
-  if (!str) return str
-  return String(str)
-    .replace(/[\u2010-\u2015\u2212\-]/g, ' ')
-    .replace(/[ \t]{2,}/g, ' ')
-    .replace(/ ([.,;:!?])/g, '$1')
-    .trim()
-}
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-// Recursively walk a parsed JSON object and strip hyphens from every string,
-// except UUID values and any key ending in _id (to protect primary keys).
-function sanitizeStrings<T>(value: T, parentKey?: string): T {
-  if (typeof value === 'string') {
-    if (UUID_RE.test(value)) return value as unknown as T
-    if (parentKey && /_id$|^id$/.test(parentKey)) return value as unknown as T
-    return stripHyphens(value) as unknown as T
-  }
-  if (Array.isArray(value)) return value.map((v) => sanitizeStrings(v, parentKey)) as unknown as T
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = sanitizeStrings(v, k)
-    }
-    return out as unknown as T
-  }
-  return value
-}
-
-// Hard cap drill length to a gym-prescription style. We keep the first
-// imperative sentence and at most one short reps/counts line. Anything
-// beyond that is the model relapsing into explanation mode and we strip
-// it before persisting. The display layer also chunks by newline.
-function trimDrill(raw: unknown): string | null {
-  if (typeof raw !== 'string') return raw as null
-  const cleaned = raw.replace(/\r/g, '').trim()
-  if (!cleaned) return null
-  // Split on existing line breaks first, then on sentence boundaries.
-  const lines = cleaned
-    .split(/\n+/)
-    .flatMap((l) => l.split(/(?<=[.!?])\s+/))
-    .map((l) => l.trim())
-    .filter(Boolean)
-  if (lines.length === 0) return null
-  const first = lines[0].slice(0, 140)
-  // Pick a short trailing line that looks like reps / counts / time.
-  const repsRegex = /^\d|reps?\b|sets?\b|seconds?\b|sec\b|minutes?\b|min\b|each (side|leg|arm)|hold/i
-  const reps = lines.slice(1).find((l) => l.length <= 40 && repsRegex.test(l))
-  return reps ? `${first}\n${reps}` : first
-}
-
-// Walk the extracted JSON and apply trimDrill to every "drill" field.
-function trimAllDrills(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(trimAllDrills)
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = k === 'drill' ? trimDrill(v) : trimAllDrills(v)
-    }
-    return out
-  }
-  return value
-}
+// ─── Style rule & sanitizer: _shared/focus-point-rules.ts ───────────────────
 
 // ─── Anthropic call with retry on 5xx / 429 ──────────────────────────────────
 //
@@ -288,86 +226,13 @@ async function logAnthropicCallSafe(
 
 // ─── System prompt ────────────────────────────────────────────────────────────
 
-// The field rules every focus point obeys — title length, subtitle length,
-// drill shape, category. Held in one constant because two prompts need them:
-// the main extraction below, and the couple second look, which produced a
-// 64 character title the first time it ran without them.
-const FOCUS_POINT_FIELD_RULES = `## FOR EACH FOCUS POINT
-
-### title
-- 1 to 2 words maximum
-- HARD LENGTH LIMIT: maximum 24 characters (it must fit 2 lines on a phone card)
-- A mental tag the student can instantly recall
-- Must not be ambiguous or plurivocal
-- No hyphens
-- Examples: "Hips Settle", "Back Connection", "Go Extreme"
-
-### subtitle
-- One short actionable instruction
-- HARD LENGTH LIMIT: maximum 90 characters (it must fit 2 short lines on a phone card). One sentence, no list.
-- Must be fully understandable without reading the context
-- No hyphens
-- Examples: "Hip settles on every weight transfer", "Connect through your back, not your shoulders", "Push movement to its limit, medium is not enough"
-
-### context
-- Written in second person ("you", "your") as if speaking directly to the student
-- Explains the root cause, not the symptoms
-- Symptoms can be mentioned to illustrate, but the focus must be on why the problem exists
-- No hyphens
-
-### dance
-- Array of dance names this focus point applies to, based only on what the coach explicitly mentioned
-- Example: ["Rumba", "Cha-cha", "Samba"]
-
-### drill
-- A short, gym style exercise prescription the student can do alone. Think
-  of how a strength coach writes a workout, NOT how a teacher explains a
-  concept. All the explanation already lives in the "context" field, so do
-  not repeat it here.
-- HARD LENGTH LIMIT: maximum 25 words total in the drill field. If the
-  coach's explicit instruction is longer than that, distill it to the
-  bare action and reps. Long drills are a bug, not a feature.
-- Format: ONE short imperative sentence (the action), optionally followed
-  by a single line of reps or counts in this exact form: "3 sets of 8" or
-  "30 seconds" or "10 reps each side". Never produce 3+ sentences. Never
-  produce paragraphs. Never re-explain why.
-- Based strictly on what the coach said explicitly. Do not invent a drill
-  if the coach did not give one. Do not reformulate the correction as a
-  drill.
-- null if the coach gave no explicit exercise.
-
-Good drill examples (target style):
-  "Slow side step with weight transfer. 3 sets of 8."
-  "Hip drop on the 4 count, walking pattern. 30 seconds."
-  "Stand on one leg with arm frame held. Hold 20 seconds each side."
-
-Bad drill examples (do NOT do this):
-  Anything 3+ sentences. Anything that explains the concept. Anything
-  with bullet points listing common mistakes. Anything starting with
-  "First, ... Then, ... Finally, ...".
-
-### category
-Classify this focus point into exactly one of these five categories:
-- "Stability" — balance, posture, frame, hold, weight distribution, hip position, grounding
-- "Technicality" — footwork, steps, rotation, timing, lead/follow, CBM, alignment, rise/fall, swing/sway
-- "Strength" — power, drive, energy, speed, force, endurance, push/pull
-- "Creativity" — expression, artistry, performance, character, style, interpretation, emotion, presentation
-- "Musicality" — rhythm, beat, tempo, phrasing, accent, musical interpretation, syncopation
-
-Pick the best fit. Every focus point must have a category.
-
-### Other fields
-- timestamp: MM:SS when first addressed (from paragraph timestamps)
-- mention_count: how many times this was addressed across the full lesson
-- explicit_priority: true if coach used words like "most important", "above all", "focus on this", "before anything else"`
-
 const SYSTEM_PROMPT = `You are Yoda Extract, a specialized AI that processes coaching lesson transcripts. Your sole job is to output a single structured JSON object — nothing else. No explanation, no preamble, no markdown.
 
 ## INPUTS YOU RECEIVE
 - lesson_type: "private", "group", "public", or "couple" ("group" and "public" are both multi-student classes and follow the same rules)
 - coach_name: string
 - coach_speaker_id: string (e.g. "A")
-- students: array of { id, name } (couple lesson: also role, "leader" or "follower")
+- students: array of { id, name } (couple lesson: also role, "leader" or "follower"; private lesson: also max_focus_points, a number from 3 to 5 set by the coach, see SELECTING FOCUS POINTS)
 - existing_focus_points: array of { id, name, subtitle, tier } — focus points already in the system for each student
 - transcript: raw lesson transcript with paragraph timestamps in format [MM:SS - MM:SS] Speaker X: ...
 
@@ -405,8 +270,10 @@ Extract all corrections first. Then select the most important ones as focus_poin
 
 Rules:
 - Minimum 1, maximum 3 focus points per student
+- Private lesson: when the student carries max_focus_points, that number replaces 3 for this student: minimum 1, maximum max_focus_points focus points
 - Couple lesson: minimum 1, maximum 3 shared_focus_points for the pair, by the same criteria (see ASSIGNMENT RULES)
-- Only include what is genuinely important — do not force 3 if only 1 or 2 qualify
+- Only include what is genuinely important — never pad to reach the maximum if fewer qualify
+- Order focus_points from most to least important by these criteria: the first one is the most important
 - All remaining corrections go into other_focus_points
 
 ## TIER
@@ -489,6 +356,7 @@ For each student, ALSO write "summary": the same lesson, structured for the app'
 ## OTHER FOCUS POINTS
 All corrections that did not qualify as focus_points go here.
 No limit on number.
+Order them from most to least important, by the same SELECTING criteria (the first one is the most important).
 Simplified format only:
 - title: 1 to 2 words, same rules as focus point title
 - timestamp: MM:SS when first addressed
@@ -1134,6 +1002,49 @@ async function coupleRoster(
 
 // ─── Processing logic ─────────────────────────────────────────────────────────
 
+// ─── "More focus points": the dancer's base count ────────────────────────────
+// Read from the coach's setting for this dancer and style (coach_requests, the
+// same pick as public.start_focus_cycle): auto → least(level, ceiling),
+// manual → the fixed count. Clamped 3..5, default 3 — also when the columns
+// are not there yet (migration 20261209d not applied) or anything fails.
+const LATIN_DANCES_EXTRACT = ['Cha Cha', 'Samba', 'Rumba', 'Paso Doble', 'Jive']
+
+function styleFromDance(dance: string[] | null, coachStyle: string | null): 'latin' | 'ballroom' | null {
+  const d = Array.isArray(dance) ? dance : []
+  if (d.length > 0) return d.some((x) => LATIN_DANCES_EXTRACT.includes(x)) ? 'latin' : 'ballroom'
+  const cs = (coachStyle ?? '').trim().toLowerCase()
+  if (cs === 'latin') return 'latin'
+  if (cs === 'ballroom' || cs === 'standard') return 'ballroom'
+  return null
+}
+
+async function baseCountFromSetting(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  coachId: string,
+  studentId: string,
+  style: 'latin' | 'ballroom' | null,
+): Promise<number> {
+  const clamp = (n: unknown) =>
+    Math.max(3, Math.min(5, typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : 3))
+  try {
+    const { data, error } = await supabase
+      .from('coach_requests')
+      .select('category, focus_mode, focus_ceiling, focus_manual_count, focus_level')
+      .eq('coach_id', coachId)
+      .eq('student_id', studentId)
+      .eq('status', 'accepted')
+    if (error || !data || data.length === 0) return 3
+    const rows = (data as any[]).filter((r) => !style || r.category == null || r.category === style)
+    const cr = rows.find((r) => style && r.category === style) ?? rows[0]
+    if (!cr) return 3
+    if (cr.focus_mode === 'manual') return clamp(cr.focus_manual_count ?? 3)
+    return clamp(Math.min(cr.focus_level ?? 3, cr.focus_ceiling ?? 5))
+  } catch {
+    return 3
+  }
+}
+
 async function processRecord(record: ClassInputRecord): Promise<void> {
   const { id, transcript, raw_ai_json, user_id, lesson_type, student_id } = record
 
@@ -1297,9 +1208,23 @@ async function processRecord(record: ClassInputRecord): Promise<void> {
       existingFPsByStudent[s.id] = fps ?? []
     }
 
+    // "More focus points": a private lesson gives each dancer their base
+    // count (3 to 5, the coach's setting) instead of the fixed 3. Group and
+    // couple lessons are unchanged. Best effort: before migration 20261209d
+    // the columns do not exist and every dancer stays at 3.
+    const isPrivateLesson = !lesson_type || lesson_type === 'private'
+    const maxByStudent: Record<string, number> = {}
+    if (isPrivateLesson) {
+      const lessonStyle = styleFromDance(record.dance ?? null, coachRow?.dance_style ?? null)
+      for (const s of students) {
+        maxByStudent[s.id] = await baseCountFromSetting(supabase, user_id, s.id, lessonStyle)
+      }
+    }
+
     // Build user message
     const studentsWithFPs = rosterStudents.map(s => ({
       ...s,
+      ...(isPrivateLesson && maxByStudent[s.id] ? { max_focus_points: maxByStudent[s.id] } : {}),
       existing_focus_points: existingFPsByStudent[s.id] ?? [],
     }))
 

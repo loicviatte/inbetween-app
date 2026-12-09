@@ -131,37 +131,115 @@ export function focusPointToDbUpdate(fp: FocusPoint): Record<string, unknown> {
   }
 }
 
+// ─── More focus points (migration 20261209d) ─────────────────────────────────
+// Every number mirrors public.focus_level_config / src/config/focusLevels.js.
+// The code runs before AND after the migration: anything that needs its
+// columns or tables checks hasFocusLevels() first and falls back to the old
+// behaviour (3 per style, no cycle, no bonus) when they are not there yet.
+export const BASE_MIN = 3
+export const BASE_MAX = 5
+export const BASE_DEFAULT = 3
+
+export function clampBase(n: unknown): number {
+  const v = typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : BASE_DEFAULT
+  return Math.max(BASE_MIN, Math.min(BASE_MAX, v))
+}
+
+/** A lesson's style from its dances; the coach's registered style when the
+ *  lesson names none; null when neither says (then any setting matches). */
+export function styleFromDance(
+  dance: string[] | null | undefined,
+  coachStyle?: string | null,
+): 'latin' | 'ballroom' | null {
+  const fromDance = categoryFromDance(dance)
+  if (fromDance) return fromDance
+  const cs = (coachStyle ?? '').trim().toLowerCase()
+  if (cs === 'latin') return 'latin'
+  if (cs === 'ballroom' || cs === 'standard') return 'ballroom'
+  return null
+}
+
+// Probe once per isolate: true is cached for good, false for a minute (the
+// migration can land while an isolate is warm).
+let focusLevelsProbe: { ok: boolean; at: number } | null = null
+export async function hasFocusLevels(supabase: any): Promise<boolean> {
+  if (focusLevelsProbe && (focusLevelsProbe.ok || Date.now() - focusLevelsProbe.at < 60_000)) {
+    return focusLevelsProbe.ok
+  }
+  let ok = false
+  try {
+    const [a, b] = await Promise.all([
+      supabase.from('focus_points').select('focus_role, focus_rank').limit(1),
+      supabase.from('focus_cycles').select('id').limit(1),
+    ])
+    ok = !a.error && !b.error
+  } catch {
+    ok = false
+  }
+  focusLevelsProbe = { ok, at: Date.now() }
+  return ok
+}
+
+/** The dancer's base count for a style: the latest cycle's base_count in that
+ *  style (or an untagged cycle), default 3. Never throws. */
+export async function currentBaseCount(
+  supabase: any,
+  userId: string,
+  category: 'latin' | 'ballroom' | null,
+  levels?: boolean,
+): Promise<number> {
+  if (!(levels ?? await hasFocusLevels(supabase))) return BASE_DEFAULT
+  try {
+    let q = supabase
+      .from('focus_cycles')
+      .select('base_count')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+    if (category) q = q.or(`category.eq.${category},category.is.null`)
+    const { data, error } = await q
+    if (error || !data?.[0]) return BASE_DEFAULT
+    return clampBase(data[0].base_count)
+  } catch {
+    return BASE_DEFAULT
+  }
+}
+
 // ─── Reconciliation auto-resolve (18h publish) ────────────────────────────────
-// When the new focuses auto-publish and a student is left with >3 active,
+// When the new focuses auto-publish and a student is left with more than their
+// base count (3 by default, 3..5 with "More focus points") of active,
 // non-group private focuses IN A DANCE CATEGORY because a "not yet" carry-over
 // (is_held=true) was never reconciled, the carry-over WINS by default: drop the
-// lowest-ranked NEW (non-held) focuses down to 3, keeping the carry-over(s).
-// PER CATEGORY — a 2-style dancer can hold 3 Latin + 3 Ballroom. Mirrors the
-// coach's ReconcileFocusSheet default. Returns how many were dropped.
+// lowest-ranked NEW (non-held) focuses down to the cap, keeping the carry-over(s).
+// PER CATEGORY — a 2-style dancer can hold N Latin + N Ballroom. Bonus points
+// (focus_role='bonus') never count toward the cap and are never dropped here.
+// Mirrors the coach's ReconcileFocusSheet default. Returns how many were dropped.
 export async function autoResolveCarryover(supabase: any, studentId: string): Promise<number> {
+  const levels = await hasFocusLevels(supabase)
   const { data: rows } = await supabase
     .from('focus_points')
-    .select('id, tier, is_held, created_at, dance')
+    .select(levels ? 'id, tier, is_held, created_at, dance, focus_role' : 'id, tier, is_held, created_at, dance')
     .eq('user_id', studentId)
     .eq('status', 'active')
     .eq('is_other', false)
     .eq('is_deleted', false)
     .or('group_fp.is.null,group_fp.eq.false')
 
-  const all = (rows ?? []) as any[]
+  const all = ((rows ?? []) as any[]).filter((f) => f.focus_role !== 'bonus')
   const droppedIds = new Set<string>()
 
   for (const category of ['latin', 'ballroom'] as const) {
+    const cap = await currentBaseCount(supabase, studentId, category, levels)
     const fps = all.filter((f) => !droppedIds.has(f.id) && focusInCategory(f.dance, category))
-    if (fps.length <= 3) continue
+    if (fps.length <= cap) continue
     const carried = fps.filter((f) => f.is_held === true)
-    if (carried.length === 0) continue // >3 without a carry-over is not an auto case
+    if (carried.length === 0) continue // over the cap without a carry-over is not an auto case
     const fresh = fps.filter((f) => f.is_held !== true)
     if (fresh.length === 0) continue
 
-    // Keep all carry-overs (capped at 3) + the highest-ranked fresh up to 3
+    // Keep all carry-overs (capped) + the highest-ranked fresh up to the cap
     // total; drop the lowest-ranked fresh (supporting first, then newest).
-    const keepFresh = Math.max(0, 3 - carried.length)
+    const keepFresh = Math.max(0, cap - carried.length)
     const dropIds = [...fresh]
       .sort((a, b) =>
         (RECONCILE_TIER_RANK[b.tier] ?? 2) - (RECONCILE_TIER_RANK[a.tier] ?? 2)
