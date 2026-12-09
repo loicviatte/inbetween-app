@@ -2,8 +2,9 @@
 -- (and older prod-only functions) put in prod. Rules (product owner, see the
 -- 20261209a and 20261209c headers):
 --   · A couple's shared points are visible to its dancers only when both have
---     an account (no guest); a couple whose second dancer erased their account
---     keeps its history for the one who stays and the coach.
+--     an account (no guest). Erasing an account keeps the published rule
+--     (erase_user of 20261209a, unchanged): a two-account couple is deleted, a
+--     guest couple ends and its guest data goes 30 days later.
 --   · The coach never sees a guest's points nor a guest couple's shared points.
 --   · A guest's data goes 30 days after the guest couple ends; the couple row
 --     and its lessons stay, so the dancer keeps their lesson history.
@@ -102,8 +103,8 @@ end; $$;
 drop function if exists public.unaccent_safe(text);
 
 -- ─── Who sees a couple's shared points ──────────────────────────────────────
--- Not while a guest dances in it. A couple that lost an account (erased) has
--- no guest and keeps its history for the dancer who stays and the coach.
+-- Not while a guest dances in it (a couple of two accounts is deleted when one
+-- of them is erased, so "no guest" means both dancers have an account).
 create or replace function public.can_see_couple_points(p_couple uuid)
 returns boolean
 language sql stable security definer
@@ -964,13 +965,16 @@ end; $$;
 
 -- ─── Practice: only on your own focus points ─────────────────────────────────
 -- A session counts toward a cycle and unlocks a bonus: it must be the
--- dancer's (or their guardian's child's) own focus point.
+-- dancer's (or their guardian's child's) own focus point, live (not locked,
+-- not deleted).
 create or replace function public.focus_point_owned_by(p_focus uuid, p_user uuid)
 returns boolean
 language sql stable security definer
 set search_path = public, pg_temp
 as $$
-  select exists (select 1 from focus_points f where f.id = p_focus and f.user_id = p_user);
+  select exists (select 1 from focus_points f
+                  where f.id = p_focus and f.user_id = p_user
+                    and f.status <> 'locked' and f.is_deleted is not true);
 $$;
 
 drop policy if exists practice_logs_insert on public.practice_logs;
@@ -1253,144 +1257,11 @@ BEGIN
 END;
 $function$;
 
--- ─── Erasing an account: the couple stays for the partner ────────────────────
-CREATE OR REPLACE FUNCTION public.erase_user(p_user uuid, p_dry_run boolean DEFAULT true, p_requested_by text DEFAULT 'support'::text)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'auth', 'pg_temp'
-AS $function$
-declare
-  v_email text;
-  v_role text;
-  v_counts jsonb;
-begin
-  if p_user is null then
-    raise exception 'erase_user: no user';
-  end if;
-
-  select u.email, u.role into v_email, v_role from public.users u where u.id = p_user;
-  if v_email is null then
-    select au.email into v_email from auth.users au where au.id = p_user;
-  end if;
-  if v_email is null then
-    return jsonb_build_object('error', 'no such user', 'user_id', p_user);
-  end if;
-
-  -- What is about to go. Counted before anything is touched, so a dry run and
-  -- a real run report the same numbers.
-  select jsonb_build_object(
-    'class_inputs_owned',      (select count(*) from class_inputs where user_id = p_user),
-    'class_inputs_about',      (select count(*) from class_inputs where student_id = p_user),
-    'group_lessons_unlinked',  (select count(*) from class_inputs where student_ids @> array[p_user] and user_id <> p_user and student_id is distinct from p_user),
-    'class_recordings',        (select count(*) from class_recordings where user_id = p_user),
-    'class_recording_chunks',  (select count(*) from class_recording_chunks c join class_recordings r on r.id = c.recording_id where r.user_id = p_user),
-    'focus_points',            (select count(*) from focus_points where user_id = p_user),
-    'focus_score_history',     (select count(*) from focus_score_history where user_id = p_user),
-    'practice_logs',           (select count(*) from practice_logs where student_id = p_user),
-    'notes',                   (select count(*) from notes where user_id = p_user),
-    'coach_knowledge',         (select count(*) from coach_knowledge where coach_id = p_user),
-    'coach_messages',          (select count(*) from coach_messages where student_id = p_user or coach_id = p_user),
-    'notifications',           (select count(*) from notifications where user_id = p_user),
-    'user_events',             (select count(*) from user_events where user_id = p_user),
-    'push_tokens',             (select count(*) from push_tokens where user_id = p_user),
-    'attendance_responses',    (select count(*) from attendance_responses where student_id = p_user),
-    'unmatched_recordings',    (select count(*) from unmatched_recordings where user_id = p_user),
-    'couples_left',            (select count(*) from couples where p_user in (user_a_id, user_b_id))
-  ) into v_counts;
-
-  if p_dry_run then
-    return jsonb_build_object(
-      'dry_run', true, 'user_id', p_user, 'email', v_email, 'role', v_role, 'counts', v_counts
-    );
-  end if;
-
-  -- 1. The focus points that name a lesson about to be deleted. NO ACTION, so
-  --    they have to move first — their own go, anyone else's is only unlinked.
-  delete from focus_points
-   where user_id = p_user
-     and class_input_id in (select id from class_inputs where student_id = p_user);
-  update focus_points
-     set class_input_id = null
-   where class_input_id in (select id from class_inputs where student_id = p_user);
-
-  -- 2. Lessons that are ABOUT this person, taught by someone else. A private
-  --    lesson's transcript is a recording of them, so it goes with them; this
-  --    also clears the NO ACTION reference that would otherwise refuse the
-  --    delete outright.
-  delete from class_inputs where student_id = p_user;
-
-  -- 3. Group lessons stay for the other dancers — the person is taken out of
-  --    them instead.
-  update class_inputs
-     set student_ids = array_remove(student_ids, p_user)
-   where student_ids @> array[p_user];
-
-  -- 4. Private recordings OF this person, taught by someone else. Same rule as
-  --    their class_inputs above — and the constraint leaves no choice:
-  --    class_recordings_private_has_student forbids a private recording with a
-  --    null student, which is what the SET NULL foreign key would produce.
-  delete from class_recordings where student_id = p_user and lesson_type = 'private';
-  update class_recordings set student_id = null where student_id = p_user;
-
-  -- 5. The partnership OUTLIVES the person: the couple ends (unpaired_at), the
-  --    member is blanked, and its lessons, shared points and practice stay
-  --    with the partner (or, for a guest couple, 30 days for the guest:
-  --    purge_ended_guest_couples) and the coach. The partner is told, as after
-  --    a split.
-  insert into notifications (user_id, type, title, body, data)
-  select case when c.user_a_id = p_user then c.user_b_id else c.user_a_id end,
-         'couple_unpaired', 'Couple ended', 'Your dance partnership has ended.',
-         jsonb_build_object('couple_id', c.id)
-    from couples c
-   where p_user in (c.user_a_id, c.user_b_id) and c.unpaired_at is null
-     and (case when c.user_a_id = p_user then c.user_b_id else c.user_a_id end) is not null;
-  update users set couple_id = null
-   where couple_id in (select id from couples where p_user in (user_a_id, user_b_id));
-  delete from couple_focus_locks
-   where couple_id in (select id from couples where p_user in (user_a_id, user_b_id));
-  update couples
-     set user_a_id = case when user_a_id = p_user then null else user_a_id end,
-         user_b_id = case when user_b_id = p_user then null else user_b_id end,
-         leader_user_id = case when leader_user_id = p_user then null else leader_user_id end,
-         unpaired_at = case when p_user in (user_a_id, user_b_id) then coalesce(unpaired_at, now()) else unpaired_at end
-   where p_user in (user_a_id, user_b_id) or leader_user_id = p_user;
-  delete from couple_requests
-   where requester_id = p_user or target_id = p_user or proposed_leader_id = p_user;
-
-  -- 6. A partner's focus point can be an alias of, or a merge candidate for,
-  --    one of this person's — that is what merging a couple's two plans leaves
-  --    behind. Both references are NO ACTION and would refuse the cascade.
-  --    The partner keeps their focus point; it simply stops pointing at a row
-  --    that no longer exists.
-  update focus_points
-     set alias_of = null
-   where alias_of in (select id from focus_points where user_id = p_user)
-     and user_id <> p_user;
-  update focus_points
-     set merge_candidate_id = null
-   where merge_candidate_id in (select id from focus_points where user_id = p_user)
-     and user_id <> p_user;
-
-  -- 7. The remaining NO ACTION references: the "edited by" / "approved by"
-  --    audit stamps, which have no business keeping an erased person's id
-  --    alive.
-  update class_inputs set admin_approved_by = null where admin_approved_by = p_user;
-  delete from class_input_edits where edited_by = p_user;
-  delete from focus_point_edits where edited_by = p_user;
-
-  -- 8. The account. public.users.id references auth.users on delete cascade,
-  --    so one delete takes the profile and every table keyed to it.
-  delete from auth.users where id = p_user;
-
-  insert into public.data_erasures (subject_id, subject_email, subject_role, requested_by, deleted)
-  values (p_user, v_email, v_role, p_requested_by, v_counts);
-
-  return jsonb_build_object(
-    'dry_run', false, 'user_id', p_user, 'email', v_email, 'role', v_role, 'counts', v_counts
-  );
-end;
-$function$;
+-- ─── Erasing an account ──────────────────────────────────────────────────────
+-- erase_user is NOT redefined here: the 20261209a version stays, as published
+-- in docs/DATA_PROTECTION.md — a couple of two accounts is deleted with the
+-- person; a couple with a GUEST is not (the person is blanked, unpaired_at is
+-- set, and the guest's data goes 30 days later with purge_ended_guest_couples).
 
 -- ─── Grants ──────────────────────────────────────────────────────────────────
 -- Nothing here is for a visitor without an account but invite_preview.
@@ -1412,7 +1283,8 @@ revoke all on function public.coach_pending_couple_lessons() from public, anon;
 revoke all on function public.coach_set_focus_audience(text, uuid, text, boolean, text, text) from public, anon;
 revoke all on function public.coach_couple_guest_detail(uuid) from public, anon;
 revoke all on function public.purge_ended_guest_couples() from public, anon, authenticated;
-revoke all on function public.erase_user(uuid, boolean, text) from public, anon, authenticated;
+revoke all on function public.ascii_fold_upper(text) from public, anon;
+revoke all on function public.new_guest_invite_code(text) from public, anon;
 grant execute on function public.focus_point_owned_by(uuid, uuid) to authenticated;
 grant execute on function public.can_see_couple_points(uuid) to authenticated;
 grant execute on function public.kept_couple_points_count(uuid) to authenticated;
@@ -1435,6 +1307,6 @@ commit;
 --   · guestPartner.getMyCouple: drop invite_code from the guest_dancers select,
 --     read it with rpc('my_guest_invite_code', { p_guest }).
 --   · coachAudience.createGuestCouple: no inviteCode in the result any more.
---   · minor-consent (erase a child): don't delete the child's couples; blank
---     the member and set unpaired_at as erase_user does.
+--   · minor-consent (erase a child): same rule as erase_user — delete a
+--     two-account couple, blank the child in a guest couple.
 --   · publish-expired-fps must keep skipping student_flag = 'unsure' rows.

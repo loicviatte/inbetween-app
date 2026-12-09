@@ -113,6 +113,37 @@ alter table public.focus_points
   add column if not exists focus_rank int,           -- the extraction's order, 1 = first
   add column if not exists unlocked_at timestamptz;
 
+-- The cycle columns are the server's: the app (dancer or coach, through the
+-- focus_points update policies) can't take a point out of the base, re-rank
+-- it, fake an unlock, or lock / unlock a point. The functions of this file
+-- and yoda-score (service role) run as their owner and are not concerned.
+create or replace function public.guard_focus_point_cycle_columns()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+begin
+  if current_user not in ('authenticated', 'anon') then
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    if new.status = 'locked' or new.focus_role is not null or new.unlocked_at is not null then
+      raise exception 'Bonus and base points are set by the server.' using errcode = '42501';
+    end if;
+    return new;
+  end if;
+  if new.focus_role is distinct from old.focus_role
+     or new.focus_rank is distinct from old.focus_rank
+     or new.unlocked_at is distinct from old.unlocked_at
+     or (new.status is distinct from old.status and 'locked' in (old.status, new.status)) then
+    raise exception 'Bonus and base points are set by the server.' using errcode = '42501';
+  end if;
+  return new;
+end; $$;
+drop trigger if exists guard_focus_point_cycle_columns on public.focus_points;
+create trigger guard_focus_point_cycle_columns before insert or update on public.focus_points
+  for each row execute function public.guard_focus_point_cycle_columns();
+
 -- ─── One cycle per lesson and dancer ─────────────────────────────────────────
 create table if not exists public.focus_cycles (
   id                 uuid primary key default gen_random_uuid(),
@@ -302,11 +333,12 @@ begin
    limit 1;
 
   -- Earlier lessons of this style still open: judge them, oldest first, and
-  -- move the level once per lesson. Their bonus ends here.
+  -- move the level once per lesson. Their bonus ends here. No style given →
+  -- nothing is judged (another style's cycles are not this lesson's business).
   for prev in
     select * from focus_cycles
      where user_id = p_user and frozen_at is null and lesson_at < v_lesson_at
-       and (p_category is null or category is not distinct from p_category)
+       and p_category is not null and category = p_category
      order by lesson_at, created_at
   loop
     select * into pp from _focus_cycle_progress(prev.id, true);
@@ -354,9 +386,9 @@ begin
 
   -- A lesson scored late, older than one already running: it never runs itself
   -- (judged at once, no bonus, the level untouched).
-  v_newer := exists (select 1 from focus_cycles
-                      where user_id = p_user and lesson_at > v_lesson_at
-                        and (p_category is null or category is not distinct from p_category));
+  v_newer := p_category is not null
+             and exists (select 1 from focus_cycles
+                          where user_id = p_user and lesson_at > v_lesson_at and category = p_category);
 
   select count(*) into v_others from focus_points f
    where f.user_id = p_user and f.class_input_id = p_class and f.is_other = true
@@ -541,6 +573,7 @@ BEGIN
             AND fp.is_deleted IS NOT TRUE
             AND fp.is_archived IS NOT TRUE
             AND fp.status NOT IN ('past', 'locked')
+            AND fp.focus_role IS DISTINCT FROM 'bonus'
             AND fp.class_input_id IS NOT NULL
             AND (
               p_category IS NULL
@@ -687,6 +720,7 @@ $function$;
 revoke all on function public._focus_cycle_progress(uuid, boolean) from public, anon, authenticated;
 revoke all on function public._pick_focus_base(uuid, uuid, int) from public, anon, authenticated;
 revoke all on function public.guard_focus_level_columns() from public, anon, authenticated;
+revoke all on function public.guard_focus_point_cycle_columns() from public, anon, authenticated;
 revoke all on function public.focus_cycle_progress(uuid) from public, anon;
 revoke all on function public.start_focus_cycle(uuid, uuid, text, int) from public, anon, authenticated;
 revoke all on function public.unlock_bonus_if_complete(uuid) from public, anon, authenticated;
