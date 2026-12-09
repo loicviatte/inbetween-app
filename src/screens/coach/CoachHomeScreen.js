@@ -28,6 +28,8 @@ import CoachLinksView from '../../components/CoachLinksView';
 import { useCoachTabView } from '../../context/CoachTabView';
 import { useCoachData } from '../../context/CoachDataContext';
 import { getStudentsReadiness } from '../../storage/storage';
+import { moreFocus } from '../../services/focusLevels';
+import { coachBonusLine } from '../../components/morefocus/coach/CoachBonus';
 import { dateLabel } from '../../utils/dates';
 import NewCoupleSheet from '../../components/couple/coach/NewCoupleSheet';
 import { COACH_COUPLES_LIVE, coachCreateGuestCouple, coachCreateStudentCouple } from '../../services/couple/coachAudience';
@@ -131,7 +133,7 @@ function QuestionChip({ count }) {
 // Memoized on what it shows (onPress left out: callers pass handlers that only
 // capture the row's own data and a ref), so typing in the search doesn't redraw
 // every card.
-const Row = React.memo(function Row({ name, readiness, trend, left, right, rightBright, rightTone, questions, reviewing, waiting, first, onPress, label }) {
+export const Row = React.memo(function Row({ name, readiness, plus, trend, left, right, rightBright, rightTone, questions, reviewing, waiting, first, onPress, label }) {
   const pct = readiness == null ? null : Math.max(0, Math.min(100, readiness));
   return (
     <DomeCard
@@ -153,6 +155,7 @@ const Row = React.memo(function Row({ name, readiness, trend, left, right, right
           ) : (
             <>
               <Text style={st.pct}>{readiness}</Text>
+              {plus ? <Text style={st.pctPlus}>+</Text> : null}
               <Text style={st.pctSign}>%</Text>
               <TrendArrow trend={trend} />
             </>
@@ -202,7 +205,7 @@ function RosterBones() {
 
 // A roster section head. The first one on the page also carries the sort and
 // search buttons on its right (DC-CoachStudents, padding 22 16 10 22).
-function SectionHead({ label, count, dot, tools }) {
+export function SectionHead({ label, count, dot, tools }) {
   if (tools) {
     return (
       <View style={st.sectionHeadTools}>
@@ -275,6 +278,8 @@ export default function CoachHomeScreen({ navigation, route }) {
   // Lesson readiness % per student — the ring and the number on each row.
   // null: no private lesson yet, so nothing to be ready for.
   const [readinessByStudent, setReadinessByStudent] = useState({});
+  // More focus points: the bonus line for a student at 100+ (server keys only).
+  const [bonusByStudent, setBonusByStudent] = useState({});
   const [readinessFor, setReadinessFor] = useState(null); // the roster + group it was read for
   const lastReadinessSigRef = useRef(null);
   const readinessSig = `${styleCategory}:${students.map((s) => s.id).sort().join('|')}`;
@@ -282,6 +287,7 @@ export default function CoachHomeScreen({ navigation, route }) {
     const signature = readinessSig;
     if (!students || students.length === 0) {
       setReadinessByStudent({});
+      setBonusByStudent({});
       setReadinessFor(signature);
       lastReadinessSigRef.current = null; // an empty group, then back: read it again
       return;
@@ -296,14 +302,18 @@ export default function CoachHomeScreen({ navigation, route }) {
         const map = await getStudentsReadiness(students.map((s) => s.id), styleCategory);
         if (!current()) return;
         const byStudent = {};
+        const bonus = {};
         for (const s of students) {
           const r = map[s.id];
           byStudent[s.id] = r ? (r.percent ?? 0) : null;
+          const m = r ? moreFocus(r) : null;
+          if (m?.plus) bonus[s.id] = coachBonusLine(m, r.focuses);
         }
         setReadinessByStudent(byStudent);
+        setBonusByStudent(bonus);
         setReadinessFor(signature);
       } catch {
-        if (current()) { setReadinessByStudent({}); setReadinessFor(signature); }
+        if (current()) { setReadinessByStudent({}); setBonusByStudent({}); setReadinessFor(signature); }
       }
     })();
   }, [students, styleCategory]);
@@ -544,12 +554,13 @@ export default function CoachHomeScreen({ navigation, route }) {
 
   function studentRow(s, i, attentionRow, showLast) {
     const readiness = readinessByStudent[s.id] ?? null;
+    const bonusLine = readiness != null ? bonusByStudent[s.id] || null : null;
     const status = statusOf(s);
     const open = s.activeFocuses || 0;
     const trained = s.fpSincePrivate || 0;
     const left = showLast
       ? `Last private · ${lessonDate(s.lastPrivateClassDate)}`
-      : `${trained} of ${open} focus point${open === 1 ? '' : 's'} trained`;
+      : bonusLine || `${trained} of ${open} focus point${open === 1 ? '' : 's'} trained`;
     // The right line: what's going on when it needs saying, else the last practice.
     const right = status.practice ? practisedLabel(s.lastActiveDate) : status.text;
     return (
@@ -558,6 +569,7 @@ export default function CoachHomeScreen({ navigation, route }) {
         first={i === 0}
         name={s.name}
         readiness={readiness}
+        plus={!!bonusLine}
         trend={trendOf(s.weeklySessions)}
         left={left}
         right={right}
@@ -566,7 +578,7 @@ export default function CoachHomeScreen({ navigation, route }) {
         questions={s.pendingQuestions || 0}
         reviewing={!!s.age_review_pending}
         waiting={s.age_check === 'minor_pending' && !s.age_review_pending}
-        label={`${s.name}. ${readiness == null ? 'No readiness yet' : `${readiness}% ready`}. ${left}. ${status.text}`}
+        label={`${s.name}. ${readiness == null ? 'No readiness yet' : `${readiness}% ready${bonusLine ? ' plus bonus' : ''}`}. ${left}. ${status.text}`}
         onPress={() => openStudentRef.current(s)}
       />
     );
@@ -957,6 +969,7 @@ const st = StyleSheet.create({
   pctWrap: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
   pct: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: Dome.fg1 },
   pctSign: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  pctPlus: { fontFamily: Fonts.medium, fontSize: 20, color: Dome.gold, marginLeft: -2 },
   pctNone: { fontFamily: Fonts.regular, fontSize: 26, lineHeight: 30, color: Dome.muted },
   track: { height: 4, marginTop: 10, marginRight: 6, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden' },
   fill: { height: 4, borderRadius: 2, backgroundColor: '#FFFFFF' },

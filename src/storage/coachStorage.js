@@ -1049,7 +1049,7 @@ export async function getReconcileNeeded(studentIds) {
   if (!studentIds || studentIds.length === 0) return [];
   const { data } = await supabase
     .from('focus_points')
-    .select('id, user_id, name, subtitle, context, tier, practice_count, is_held, created_at, dance, group_fp')
+    .select('*')
     .in('user_id', studentIds)
     .eq('status', 'active')
     .eq('is_deleted', false)
@@ -1063,14 +1063,34 @@ export async function getReconcileNeeded(studentIds) {
   const byUser = {};
   for (const fp of data ?? []) {
     if (fp.group_fp) continue;
+    // A bonus point (More focus points) never counts toward the cap.
+    if (fp.focus_role === 'bonus') continue;
     (byUser[fp.user_id] ||= []).push(fp);
   }
+  // The cap per style is the dancer's base count for their latest lesson
+  // (More focus points: 3 to 5); 3 when there is no cycle (or an older server).
+  const baseCap = {};
+  try {
+    const { data: cycles, error: cyErr } = await supabase
+      .from('focus_cycles')
+      .select('user_id, category, base_count, created_at')
+      .in('user_id', Object.keys(byUser))
+      .order('created_at', { ascending: false });
+    if (!cyErr) {
+      for (const c of cycles ?? []) {
+        for (const cat of c.category ? [c.category] : ['latin', 'ballroom']) {
+          const key = `${c.user_id}:${cat}`;
+          if (baseCap[key] == null) baseCap[key] = c.base_count;
+        }
+      }
+    }
+  } catch {}
 
   const groups = [];
   for (const [userId, fps] of Object.entries(byUser)) {
     for (const category of ['latin', 'ballroom']) {
       const inCat = fps.filter((fp) => focusMatchesCategory(fp, category));
-      if (inCat.length <= 3) continue;
+      if (inCat.length <= (baseCap[`${userId}:${category}`] || 3)) continue;
       const sorted = [...inCat].sort(
         (a, b) => (TIER_RANK[a.tier] ?? 3) - (TIER_RANK[b.tier] ?? 3)
           || new Date(b.created_at) - new Date(a.created_at),
@@ -2052,4 +2072,28 @@ export async function unlinkNoteFromClass(noteId) {
     .from('notes')
     .update({ linked_class_input_id: null })
     .eq('id', noteId);
+}
+
+// "More focus points": the bonus points still locked for a student's latest
+// lesson (the lesson of `baseFocusPointId`, one of its base points). The coach
+// reads locked rows under RLS; the dancer never does. Read-only. [] on an older
+// server (no status 'locked', no focus_role) or on any error.
+export async function getLockedBonusPoints(studentId, baseFocusPointId) {
+  if (!studentId || !baseFocusPointId) return [];
+  const { data: base, error: e1 } = await supabase
+    .from('focus_points')
+    .select('class_input_id')
+    .eq('id', baseFocusPointId)
+    .maybeSingle();
+  if (e1 || !base?.class_input_id) return [];
+  const { data, error } = await supabase
+    .from('focus_points')
+    .select('id, name, focus_rank, train_target')
+    .eq('user_id', studentId)
+    .eq('class_input_id', base.class_input_id)
+    .eq('status', 'locked')
+    .eq('focus_role', 'bonus')
+    .order('focus_rank', { ascending: true, nullsFirst: false });
+  if (error) return [];
+  return (data || []).map((f) => ({ id: f.id, name: f.name, target: f.train_target ?? 2 }));
 }

@@ -35,7 +35,11 @@ import {
   updateFocusPoint,
   getReconcileNeeded,
   applyReconcile,
+  getLockedBonusPoints,
 } from '../../storage/coachStorage';
+import { moreFocus, getFocusLevel } from '../../services/focusLevels';
+import { BonusCard, FocusSettingRow } from '../../components/morefocus/coach/CoachBonus';
+import FocusLevelSheet from '../../components/morefocus/coach/FocusLevelSheet';
 import PendingFocusCard from '../../components/coach/PendingFocusCard';
 import RejectFocusSheet from '../../components/coach/RejectFocusSheet';
 import ReconcileFocusSheet from '../../components/coach/ReconcileFocusSheet';
@@ -166,7 +170,7 @@ function ReadyLit({ d: path, lit, intro }) {
   );
 }
 
-export function ReadyArc({ percent, label = 'ready for next private', intro = null }) {
+export function ReadyArc({ percent, plus = false, label = 'ready for next private', intro = null }) {
   const { width } = useWindowDimensions();
   const k = width / 390;
   const ARC = { x0: ARC0.x0 * k, y: ARC0.y * k, r: ARC0.r * k };
@@ -186,7 +190,7 @@ export function ReadyArc({ percent, label = 'ready for next private', intro = nu
   const gx2 = ex; // the gold gradient runs to where the lit arc ends
   return (
     <View style={[d.arcBox, { width, height: H }]} accessible accessibilityRole="image"
-      accessibilityLabel={percent == null ? 'No readiness yet' : `Ready for next private ${percent} percent`}>
+      accessibilityLabel={percent == null ? 'No readiness yet' : `Ready for next private ${percent} percent${plus ? ' plus bonus' : ''}`}>
       <Svg width={width} height={H} style={{ overflow: 'visible' }}>
         <Defs>
           <SvgLinear id="arcLine" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={width} y2="0">
@@ -221,7 +225,9 @@ export function ReadyArc({ percent, label = 'ready for next private', intro = nu
           ) : (
             <Text style={d.big} allowFontScaling={false}>{percent == null ? '—' : percent}</Text>
           )}
-          {percent != null ? <Text style={d.bigPct}>%</Text> : null}
+          {percent != null && plus ? (
+            <Text style={d.bigPctPlus} numberOfLines={1}><Text style={d.plus}>+</Text>%</Text>
+          ) : percent != null ? <Text style={d.bigPct}>%</Text> : null}
         </View>
         <Text style={d.arcLabel}>{label}</Text>
       </View>
@@ -466,6 +472,11 @@ export default function StudentDetailScreen({ route, navigation }) {
   const [editingFocus, setEditingFocus] = useState(null);
   const [lessonMinutes, setLessonMinutes] = useState(null);
   const [lessonCount, setLessonCount] = useState(null); // every lesson logged for them
+  // More focus points: still-locked bonus rows, and the coach's setting (null on
+  // a server without the setting columns → no row).
+  const [lockedBonus, setLockedBonus] = useState([]);
+  const [focusSetting, setFocusSetting] = useState(null);
+  const [settingOpen, setSettingOpen] = useState(false);
 
   const toggle = (key) => { animateNext(); setOpen((o) => (o === key ? null : key)); };
 
@@ -699,6 +710,21 @@ export default function StudentDetailScreen({ route, navigation }) {
     }));
   }, [readiness, focusPoints]);
 
+  const more = useMemo(() => moreFocus(readiness), [readiness]);
+  const firstBaseId = readiness?.focuses?.[0]?.focusPointId || null;
+  useEffect(() => {
+    if (!more.hasCycle || more.lockedCount <= 0 || !firstBaseId) { setLockedBonus([]); return undefined; }
+    let alive = true;
+    getLockedBonusPoints(studentId, firstBaseId).then((rows) => { if (alive) setLockedBonus(rows); }).catch(() => {});
+    return () => { alive = false; };
+  }, [studentId, more.hasCycle, more.lockedCount, firstBaseId]);
+  useEffect(() => {
+    if (!viewCategory) return undefined;
+    let alive = true;
+    getFocusLevel(studentId, viewCategory).then((v) => { if (alive) setFocusSetting(v); }).catch(() => { if (alive) setFocusSetting(null); });
+    return () => { alive = false; };
+  }, [studentId, viewCategory]);
+
   const openFocus = (row) => {
     const fp = focusPoints.find((f) => f.id === row.id);
     setEditingFocus(fp || { id: row.id, name: row.name, tier: row.tier });
@@ -746,7 +772,7 @@ export default function StudentDetailScreen({ route, navigation }) {
       >
         <FadeIn>
           {/* ── Readiness ── */}
-          <ReadyArc percent={hasReadiness ? pct : null} label={hasReadiness ? 'ready for next private' : 'no private logged yet'} intro={intro} />
+          <ReadyArc percent={hasReadiness ? pct : null} plus={more.plus} label={hasReadiness ? 'ready for next private' : 'no private logged yet'} intro={intro} />
           <Figures
             left={{ n: sessions.length, unit: '×', label: lastClassDate ? 'since last private' : 'last 14 days' }}
             right={{ n: hasReadiness ? readiness.minutesRemaining : '—', label: 'minutes left' }}
@@ -877,6 +903,15 @@ export default function StudentDetailScreen({ route, navigation }) {
             <FocusCard rows={focusRows} onPress={openFocus} intro={intro} />
           )}
 
+          {/* ── More focus points: the bonus, then the coach's setting ── */}
+          {(more.plus || (more.hasCycle && more.lockedCount > 0)) ? (
+            <>
+              <SectionTitle title="Bonus" right={more.plus ? 'unlocked at 100%' : 'unlocks at 100%'} />
+              <BonusCard bonus={more.plus ? more.bonus : []} locked={lockedBonus} lockedCount={more.lockedCount} />
+            </>
+          ) : null}
+          {focusSetting ? <FocusSettingRow setting={focusSetting} onPress={() => setSettingOpen(true)} /> : null}
+
           {/* ── Practice since the last private, down to the lesson ── */}
           <SectionTitle
             title="Practice"
@@ -943,6 +978,18 @@ export default function StudentDetailScreen({ route, navigation }) {
           />
       )}
 
+      {!!focusSetting && (
+        <FocusLevelSheet
+          visible={settingOpen}
+          onClose={() => setSettingOpen(false)}
+          studentId={studentId}
+          studentName={displayName}
+          category={viewCategory}
+          setting={focusSetting}
+          onSaved={setFocusSetting}
+        />
+      )}
+
       <RejectFocusSheet
         visible={!!rejectingPendingFp}
         fp={rejectingPendingFp}
@@ -1002,6 +1049,10 @@ const d = StyleSheet.create({
   // Michroma sits high in its iOS line box: a taller box pulled back by margins.
   big: { fontFamily: DomeType.numeric, fontSize: 58, lineHeight: 76, marginVertical: -8, letterSpacing: -2.5, color: Dome.fg1 },
   bigPct: { position: 'absolute', right: -32, width: 26, top: 9, fontFamily: Fonts.regular, fontSize: 22, color: Dome.link },
+  // 100+%: the gold "+" before the sign, the pair starting where "%" did.
+  // (absolute boxes need a width: from 6 past the number, as wide as "+%" needs)
+  bigPctPlus: { position: 'absolute', right: -46, width: 40, top: 9, fontFamily: Fonts.regular, fontSize: 22, color: Dome.link },
+  plus: { fontFamily: Fonts.medium, color: Dome.gold },
   arcLabel: { marginTop: 4, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2 },
 
   fig: {
