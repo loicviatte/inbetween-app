@@ -984,7 +984,11 @@ async function saveRawAi(
   // The private part first (server-only table class_input_private); only once
   // it is safely stored does raw_ai_json lose it.
   let privOk = priv == null
-  if (priv != null) {
+  if (priv == null) {
+    // Nothing private any more (e.g. the guest has joined and the lesson was
+    // re-extracted): drop a stale private row so scoring can't bring it back.
+    await supabase.from('class_input_private').delete().eq('class_input_id', classInputId).then(() => {}, () => {})
+  } else {
     const { error: pErr } = await supabase
       .from('class_input_private')
       .upsert({ class_input_id: classInputId, raw_ai: priv, updated_at: new Date().toISOString() }, { onConflict: 'class_input_id' })

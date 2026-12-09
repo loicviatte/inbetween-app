@@ -243,8 +243,10 @@ async function kickDueBonuses(): Promise<number> {
         .is('frozen_at', null)        // judged: its bonus ended with the next lesson
         .is('bonus_failed_at', null)  // given up
         .lt('bonus_attempts', BONUS_MAX_ATTEMPTS)
-        .order('lesson_at', { ascending: false })
-        .limit(50)
+        // Oldest first and a wide window: due cycles must not starve behind
+        // newer ones (the loop below stops at BONUS_KICK_MAX kicks).
+        .order('lesson_at', { ascending: true })
+        .limit(500)
     const { data, error } = await pick('id, bonus_attempts, bonus_failed_at, frozen_at')
     if (error || !data || data.length === 0) return 0
     // deno-lint-ignore no-explicit-any
