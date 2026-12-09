@@ -325,7 +325,8 @@ ${ACTION_RULE}`;
       // Approve all: every point waiting for that student (the full list, not
       // the 30 shown above), by id, so the card's count is what gets approved.
       ...Object.fromEntries(list.map((s) => {
-        const ids = pendingFps.filter((f) => f.user_id === s.id).map((f) => f.id);
+        // "Not sure it's mine" points need a decision of their own: never in approve all.
+        const ids = pendingFps.filter((f) => f.user_id === s.id && f.student_flag !== 'unsure').map((f) => f.id);
         return [s.ref, { type: 'student', id: s.id, studentName: s.name, pendingCount: ids.length, fpIds: ids }];
       })),
     },

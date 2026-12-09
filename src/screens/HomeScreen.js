@@ -694,6 +694,7 @@ export default function HomeScreen({ navigation, preview }) {
   const [levelBusy, setLevelBusy] = useState(false);
   const [unlockOn, setUnlockOn] = useState(false);
   const levelShownRef = useRef(null);
+  const readinessLiveRef = useRef(false);
   const unlockPlayedRef = useRef(null);
   useFocusEffect(useCallback(() => {
     let alive = true;
@@ -872,6 +873,7 @@ export default function HomeScreen({ navigation, preview }) {
     setSlot1(d.slot1);
     setSlot2(d.slot2);
     setSlot3(d.slot3);
+    readinessLiveRef.current = true; // from the network: the unlock motion may play
     setReadiness(d.readiness);
     if (hasCouple) {
       setCoupleSlots(d.coupleSlots || { slot1: null, slot2: null, slot3: null });
@@ -1491,13 +1493,17 @@ export default function HomeScreen({ navigation, preview }) {
   // and the unlocked bonus first. A server without the feature has no cycle:
   // the slots alone, as before.
   const more = moreFocus(isCouple || isMixed ? null : readiness);
+  // The dancer's own cycle, also when the couple's cards share the row (mixed):
+  // bonus cards, extra base cards and the unlock motion follow it; the dome
+  // keeps the merged reading in mixed mode.
+  const moreSolo = moreFocus(isCouple ? null : readiness);
   const slotItems = [slot1, slot2, slot3].filter(Boolean);
-  const baseExtra = more.hasCycle
+  const baseExtra = moreSolo.hasCycle
     ? (readiness?.focuses || []).map((f) => f.focusPointId).filter((id) => !slotItems.some((s) => s.id === id)).map((id) => extraRows[id]).filter(Boolean)
     : [];
-  const bonusIds = new Set(more.plus ? more.bonus.map((b) => b.focusPointId) : []);
-  const bonusItems = more.plus
-    ? more.bonus.map((b) => extraRows[b.focusPointId] || { id: b.focusPointId, name: b.name, subtitle: null })
+  const bonusIds = new Set(moreSolo.plus ? moreSolo.bonus.map((b) => b.focusPointId) : []);
+  const bonusItems = moreSolo.plus
+    ? moreSolo.bonus.map((b) => extraRows[b.focusPointId] || { id: b.focusPointId, name: b.name, subtitle: null })
     : [];
   const soloItems = isCouple ? [] : [...bonusItems, ...slotItems, ...baseExtra];
   const items = [...coupleItems, ...soloItems];
@@ -1524,7 +1530,7 @@ export default function HomeScreen({ navigation, preview }) {
   const focuses = sideReadiness?.focuses ?? [];
   const progressOf = (fp) => {
     const r = focuses.find((f) => f.focusPointId === fp.id)
-      || (bonusIds.has(fp.id) ? more.bonus.find((b) => b.focusPointId === fp.id) : null);
+      || (bonusIds.has(fp.id) ? moreSolo.bonus.find((b) => b.focusPointId === fp.id) : null);
     const target = r?.target ?? fp.train_target ?? (fp.tier ? (fp.tier === 'critical' ? 3 : 2) : 0);
     return { done: Math.min(r?.done ?? 0, target), target };
   };
@@ -1624,7 +1630,7 @@ export default function HomeScreen({ navigation, preview }) {
   function startSolo(fp) {
     const rank = slotItems.indexOf(fp);
     const r = focuses.find((f) => f.focusPointId === fp.id)
-      || (bonusIds.has(fp.id) ? more.bonus.find((b) => b.focusPointId === fp.id) : null);
+      || (bonusIds.has(fp.id) ? moreSolo.bonus.find((b) => b.focusPointId === fp.id) : null);
     const count = r && typeof r.done === 'number' ? r.done
       : rank === 0 ? sessionCount : rank === 1 ? slot2Count : null;
     handleStartSession(fp, rank, count, { bonus: bonusIds.has(fp.id) });
@@ -1675,8 +1681,8 @@ export default function HomeScreen({ navigation, preview }) {
 
   // More focus points — the cycle's cards past the 3 slots, fetched by id
   // (read only). Never runs without a cycle, so today's server fetches nothing.
-  const wantIds = more.hasCycle
-    ? [...(readiness?.focuses || []).map((f) => f.focusPointId), ...(more.plus ? more.bonus.map((b) => b.focusPointId) : [])]
+  const wantIds = moreSolo.hasCycle
+    ? [...(readiness?.focuses || []).map((f) => f.focusPointId), ...(moreSolo.plus ? moreSolo.bonus.map((b) => b.focusPointId) : [])]
       .filter((id) => id && !slotItems.some((s) => s.id === id) && !extraRows[id])
     : [];
   const wantKey = wantIds.join(',');
@@ -1693,10 +1699,10 @@ export default function HomeScreen({ navigation, preview }) {
 
   // The bonus unlock motion: once per cycle, marked seen the moment it starts
   // (so it never plays twice, on any device). Reduce motion: skipped, still marked.
-  const unlockDue = !isLoading && more.plus && !more.unlockSeen && !!more.cycleId && unlockPlayedRef.current !== more.cycleId;
+  const unlockDue = !isLoading && (readinessLiveRef.current || !!preview) && moreSolo.plus && !moreSolo.unlockSeen && !!moreSolo.cycleId && unlockPlayedRef.current !== moreSolo.cycleId;
   useEffect(() => {
     if (!unlockDue) return undefined;
-    const cycleId = more.cycleId;
+    const cycleId = moreSolo.cycleId;
     // (Marking it played flips unlockDue at the next render: no cleanup guard,
     // or that re-render would cancel the motion before it starts.)
     unlockPlayedRef.current = cycleId;
@@ -1941,7 +1947,7 @@ export default function HomeScreen({ navigation, preview }) {
     <LevelSheet
       visible={!!levelSheet}
       kind={levelSheet}
-      count={more.baseCount}
+      count={moreSolo.baseCount}
       busy={levelBusy}
       onAnswer={answerLevel}
       onClose={() => setLevelSheet(null)}
@@ -1951,8 +1957,8 @@ export default function HomeScreen({ navigation, preview }) {
         visible={unlockOn}
         // The last drill of the base took it to 100.
         percentFrom={(() => { const T = focuses.reduce((n, f) => n + (f.target || 0), 0); return T > 1 ? Math.round(((T - 1) / T) * 100) : 0; })()}
-        baseCount={more.baseCount}
-        bonus={more.bonus.map((b) => ({
+        baseCount={moreSolo.baseCount}
+        bonus={moreSolo.bonus.map((b) => ({
           focusPointId: b.focusPointId, name: b.name, target: b.target,
           description: extraRows[b.focusPointId]?.subtitle || undefined,
         }))}

@@ -83,6 +83,7 @@ export async function getPendingCoupleLessons() {
       table: p.table,
       id: p.id,
       audience: p.audience,
+      ownerAudience: p.audience, // who the row belongs to now (the chips change `audience`)
       needsCheck: !!p.needs_check,
       // The dancer said "not sure it's mine" (the "?"): it waits on the coach.
       studentFlag: p.student_flag || null,

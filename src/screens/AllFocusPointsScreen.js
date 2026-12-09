@@ -525,11 +525,14 @@ export default function AllFocusPointsScreen({ navigation, route }) {
         });
       } else {
         const count = await getSessionCountForFocus(item.id);
+        // A bonus point opens as one ("Bonus focus"), like from Train.
+        const isBonus = Array.isArray(bonusRows) && bonusRows.some((r) => r.id === item.id);
         navigation.navigate('FocusSession', {
           focusPointId: item.id,
           sessionId,
-          rank: 0,
+          rank: isBonus ? -1 : 0,
           sessionCount: count,
+          ...(isBonus ? { bonus: true } : {}),
         });
       }
     } finally {

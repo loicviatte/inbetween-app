@@ -438,6 +438,9 @@ export function AssistantSheet({ visible, role, onClose, navigation, focus = nul
   // Open: rise to half height and load (once per open) what it knows.
   useEffect(() => {
     if (!visible) return;
+    // Cards from an earlier opening point at tags that are about to be
+    // renumbered: expire them right away, not once the context has loaded.
+    setMsgs(expireCards);
     y.setValue(H);
     setFull(false);
     snap(TOP_HALF);

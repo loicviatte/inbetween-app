@@ -548,7 +548,8 @@ export default function ActionNeededScreen({ navigation, route }) {
           if (p.table === 'couple_focus_points') {
             await rejectCoupleFocusPoint({ fpId: p.id, coupleId: lesson.coupleId, fpName: p.name });
           } else {
-            const owner = p.audience === 'b' ? lesson.b?.id : lesson.a?.id;
+            // The row's real owner, not the chip the coach may have moved.
+            const owner = (p.ownerAudience ?? p.audience) === 'b' ? lesson.b?.id : lesson.a?.id;
             await rejectPendingFocusPoint({ fpId: p.id, studentId: owner, fpName: p.name });
           }
         } else {
