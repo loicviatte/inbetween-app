@@ -77,7 +77,7 @@ everything keyed to it, in one transaction.
 
 **Goes:** the auth account and profile; by cascade — focus points, score
 history, practice logs, notes, notifications, push tokens, events, coach
-knowledge, attendance, merge requests, couples, coach messages, recordings and
+knowledge, attendance, merge requests, coach messages, recordings and
 chunks; lessons they own with their transcripts and summaries; private lessons
 *about* them taught by someone else; every object under their prefix in
 `class-audio` and `avatars`.
@@ -88,6 +88,22 @@ data) with the person removed from the roster and from `student_ids`;
 given and withdrawn outlives the data, exactly as the consent text promises;
 `ai_call_logs` rows (token counts and cost, no content); one `data_erasures` row
 holding counts, never content.
+
+**A couple ends, it is not deleted** (since 10 December 2026, migration
+`20261210a`, published in the privacy policy §9). Lessons taken as a couple and
+the couple's shared focus points are the partner's history too, so erasing one
+dancer must not erase the other's. `end_couples_of_erased_user` (also called by
+minor-consent) blanks the person's place, sets `unpaired_at`, unlinks the
+partner and tells them once ("Your partner closed their InBetween account").
+The partner keeps the couple lessons, the shared points and the couple practice.
+The person's own focus points, notes, practice and private lessons still go.
+The shared lesson summaries may still mention the person's first name, as the
+policy says. A couple with a guest partner ends the same way and its guest data
+goes 30 days later (`purge_ended_guest_couples`). A couple left with nobody, both
+dancers erased and no guest, is deleted at once. Before this, a two-account
+couple was deleted with the person, which took the partner's shared points and
+cut them off from their couple lessons. Tested in a rolled-back transaction
+(`supabase/tests/erase_keeps_partner_test.sql`).
 
 **No model-side cache to clear:** prompts are sent per request, and Anthropic's
 prompt cache is ephemeral and request-keyed. Nothing about a user is persisted

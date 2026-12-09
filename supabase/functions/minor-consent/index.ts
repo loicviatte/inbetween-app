@@ -607,37 +607,11 @@ async function withdraw(admin: SupabaseClient, req: Request, b: Row, ip: string)
   // 6. Rows whose foreign keys would otherwise block deleting the account.
   note('couple requests', (await admin.from('couple_requests').delete()
     .or(`requester_id.eq.${childId},target_id.eq.${childId},proposed_leader_id.eq.${childId}`)).error)
-  // Couples, as erase_user does (docs/DATA_PROTECTION.md): a couple where both
-  // dancers have accounts goes with the child (its delete trigger tells the
-  // partner). A couple with a GUEST partner is not deleted: it ends
-  // (unpaired_at), the child's place is blanked, and the guest's data is purged
-  // 30 days later (purge_ended_guest_couples).
-  const { data: cpls, error: cplErr } = await admin.from('couples')
-    .select('id, user_a_id, user_b_id, leader_user_id, unpaired_at, guest_id')
-    .or(`user_a_id.eq.${childId},user_b_id.eq.${childId},leader_user_id.eq.${childId}`)
-  note('couples', cplErr)
-  const guestCpls = (cpls || []).filter((c: Row) => !!c.guest_id)
-  const accountIds = (cpls || []).filter((c: Row) => !c.guest_id).map((c: Row) => c.id)
-  if (accountIds.length) {
-    note('couples', (await admin.from('couples').delete().in('id', accountIds)).error)
-  }
-  const guestMemberIds = guestCpls
-    .filter((c: Row) => c.user_a_id === childId || c.user_b_id === childId)
-    .map((c: Row) => c.id)
-  if (guestMemberIds.length) {
-    note('couple links', (await admin.from('users').update({ couple_id: null }).in('couple_id', guestMemberIds)).error)
-    note('couple locks', (await admin.from('couple_focus_locks').delete().in('couple_id', guestMemberIds)).error)
-  }
-  const endedAt = new Date().toISOString()
-  for (const c of guestCpls as Row[]) {
-    const member = c.user_a_id === childId || c.user_b_id === childId
-    note('couple', (await admin.from('couples').update({
-      user_a_id: c.user_a_id === childId ? null : c.user_a_id,
-      user_b_id: c.user_b_id === childId ? null : c.user_b_id,
-      leader_user_id: c.leader_user_id === childId ? null : c.leader_user_id,
-      unpaired_at: member ? (c.unpaired_at ?? endedAt) : c.unpaired_at,
-    }).eq('id', c.id)).error)
-  }
+  // Couples, as erase_user does (docs/DATA_PROTECTION.md §3): the couple ends
+  // like a split — the child's place is blanked and the partner keeps the
+  // lessons they took together and the couple's shared points. A guest
+  // couple's data goes 30 days later (purge_ended_guest_couples).
+  note('couples', (await admin.rpc('end_couples_of_erased_user', { p_user: childId })).error)
 
   // 7. The account; every remaining table cascades from it.
   const { error: delErr } = await admin.auth.admin.deleteUser(childId)

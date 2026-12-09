@@ -2363,9 +2363,11 @@ select pg_temp.ck('purge: the live guest couples are untouched',
   exists (select 1 from couples where id = (pg_temp.v('nina_ana')::jsonb ->> 'couple_id')::uuid and guest_id is not null));
 
 -- ── Erasing: the published rule (docs/DATA_PROTECTION.md) ───────────────────
--- Two accounts: the couple goes with the person (the partner hears it).
+-- Two accounts: since 20261210a the couple ENDS and the partner keeps it
+-- (supabase/tests/erase_keeps_partner_test.sql has the full check).
 select erase_user('87362ec7-5100-432d-a6d4-993363d07bbd', false, 'test');
-select pg_temp.ck('erase: a two-account couple is deleted', not exists (select 1 from couples where id = '0dc68ee9-da1b-4dea-b455-2389aa36765f'));
+select pg_temp.ck('erase: a two-account couple ends, the partner keeps it',
+  exists (select 1 from couples where id = '0dc68ee9-da1b-4dea-b455-2389aa36765f' and unpaired_at is not null and user_b_id is null));
 select pg_temp.ck('erase: the partner is unlinked and told',
   (select couple_id from users where id = '39874feb-1e3d-4a01-9134-7d8efbe11bcb') is null
   and exists (select 1 from notifications where user_id = '39874feb-1e3d-4a01-9134-7d8efbe11bcb' and type = 'couple_unpaired' and created_at >= pg_temp.v('t0')::timestamptz));
