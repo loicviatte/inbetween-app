@@ -3,10 +3,10 @@
     "name": "InBetween",
     "slug": "inbetween-app",
     "scheme": "inbetween",
-    "version": "1.8.3",
+    "version": "1.9.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
@@ -53,15 +53,125 @@
             "./node_modules/@expo-google-fonts/syne/500Medium/Syne_500Medium.ttf",
             "./node_modules/@expo-google-fonts/syne/600SemiBold/Syne_600SemiBold.ttf",
             "./node_modules/@expo-google-fonts/syne/700Bold/Syne_700Bold.ttf",
-            "./node_modules/@expo-google-fonts/syne/800ExtraBold/Syne_800ExtraBold.ttf"
+            "./node_modules/@expo-google-fonts/syne/800ExtraBold/Syne_800ExtraBold.ttf",
+            "./node_modules/@expo-google-fonts/outfit/300Light/Outfit_300Light.ttf",
+            "./node_modules/@expo-google-fonts/outfit/400Regular/Outfit_400Regular.ttf",
+            "./node_modules/@expo-google-fonts/outfit/500Medium/Outfit_500Medium.ttf",
+            "./node_modules/@expo-google-fonts/outfit/600SemiBold/Outfit_600SemiBold.ttf",
+            "./node_modules/@expo-google-fonts/outfit/700Bold/Outfit_700Bold.ttf",
+            "./node_modules/@expo-google-fonts/outfit/800ExtraBold/Outfit_800ExtraBold.ttf",
+            "./node_modules/@expo-google-fonts/michroma/400Regular/Michroma_400Regular.ttf"
           ],
           "android": {
             "fonts": [
-              { "fontFamily": "Syne-Regular", "fontDefinitions": [{ "path": "./node_modules/@expo-google-fonts/syne/400Regular/Syne_400Regular.ttf", "weight": 400 }] },
-              { "fontFamily": "Syne-Medium", "fontDefinitions": [{ "path": "./node_modules/@expo-google-fonts/syne/500Medium/Syne_500Medium.ttf", "weight": 500 }] },
-              { "fontFamily": "Syne-SemiBold", "fontDefinitions": [{ "path": "./node_modules/@expo-google-fonts/syne/600SemiBold/Syne_600SemiBold.ttf", "weight": 600 }] },
-              { "fontFamily": "Syne-Bold", "fontDefinitions": [{ "path": "./node_modules/@expo-google-fonts/syne/700Bold/Syne_700Bold.ttf", "weight": 700 }] },
-              { "fontFamily": "Syne-ExtraBold", "fontDefinitions": [{ "path": "./node_modules/@expo-google-fonts/syne/800ExtraBold/Syne_800ExtraBold.ttf", "weight": 800 }] }
+              {
+                "fontFamily": "Syne-Regular",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/syne/400Regular/Syne_400Regular.ttf",
+                    "weight": 400
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Syne-Medium",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/syne/500Medium/Syne_500Medium.ttf",
+                    "weight": 500
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Syne-SemiBold",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/syne/600SemiBold/Syne_600SemiBold.ttf",
+                    "weight": 600
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Syne-Bold",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/syne/700Bold/Syne_700Bold.ttf",
+                    "weight": 700
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Syne-ExtraBold",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/syne/800ExtraBold/Syne_800ExtraBold.ttf",
+                    "weight": 800
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Outfit-Light",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/outfit/300Light/Outfit_300Light.ttf",
+                    "weight": 300
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Outfit-Regular",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/outfit/400Regular/Outfit_400Regular.ttf",
+                    "weight": 400
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Outfit-Medium",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/outfit/500Medium/Outfit_500Medium.ttf",
+                    "weight": 500
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Outfit-SemiBold",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/outfit/600SemiBold/Outfit_600SemiBold.ttf",
+                    "weight": 600
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Outfit-Bold",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/outfit/700Bold/Outfit_700Bold.ttf",
+                    "weight": 700
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Outfit-ExtraBold",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/outfit/800ExtraBold/Outfit_800ExtraBold.ttf",
+                    "weight": 800
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Michroma-Regular",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/michroma/400Regular/Michroma_400Regular.ttf",
+                    "weight": 400
+                  }
+                ]
+              }
             ]
           }
         }

@@ -1,23 +1,10 @@
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  KeyboardAvoidingView,
-  Platform,
-  StyleSheet,
-} from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import BottomSheet from '../BottomSheet';
 import { Fonts } from '../../theme';
-
-const C = {
-  dark: '#141414',
-  text: '#0E0E0E',
-  gray: '#999',
-  red: '#A8412F',
-  lightGray: '#E5E5E5',
-};
+import { Dome } from '../../theme/dome';
+import { GhostButton } from '../dome';
+import { SheetSurface, sheetFrame, SHEET_OVERLAY, field } from '../FocusPointEditSheet';
 
 export default function RejectFocusSheet({ visible, fp, onConfirm, onClose }) {
   const [reason, setReason] = useState('');
@@ -33,37 +20,41 @@ export default function RejectFocusSheet({ visible, fp, onConfirm, onClose }) {
   }
 
   return (
-    <BottomSheet visible={visible} onClose={onClose} avoidKeyboard overlayColor="rgba(10,10,10,0.45)" sheetStyle={s.sheet}>
+    <BottomSheet visible={visible} onClose={onClose} avoidKeyboard overlayColor={SHEET_OVERLAY} sheetStyle={sheetFrame}>
       <>
+        <SheetSurface />
         <View style={s.handle} />
         <Text style={s.title}>Decline focus point</Text>
         <Text style={s.subtitle} numberOfLines={2}>
-          "{fp?.name}" will be removed and your student will be notified.
+          “{fp?.name}” will be removed and your student will be notified.
         </Text>
 
-        <Text style={s.label}>Reason (sent to the student)</Text>
-        <TextInput
-          style={s.input}
-          value={reason}
-          onChangeText={setReason}
-          placeholder="e.g. Not a priority right now — let's focus on your frame first."
-          placeholderTextColor="#BDBDBD"
-          multiline
-          textAlignVertical="top"
-          autoFocus
-          maxLength={400}
-        />
+        <View style={field.wrap}>
+          <Text style={field.label}>Reason (sent to the student)</Text>
+          <TextInput
+            style={[field.input, { minHeight: 100 }]}
+            value={reason}
+            onChangeText={setReason}
+            placeholder="e.g. Not a priority right now — let's focus on your frame first."
+            placeholderTextColor={Dome.muted}
+            multiline
+            textAlignVertical="top"
+            autoFocus
+            maxLength={400}
+            keyboardAppearance="dark"
+            selectionColor={Dome.gold}
+          />
+        </View>
         <Text style={s.hint}>{reason.length}/400 — optional but helpful</Text>
 
         <View style={s.actions}>
-          <TouchableOpacity style={s.cancelBtn} onPress={onClose} activeOpacity={0.7}>
-            <Text style={s.cancelText}>Cancel</Text>
-          </TouchableOpacity>
+          <GhostButton label="Cancel" onPress={onClose} style={s.btn} />
           <TouchableOpacity
             style={[s.confirmBtn, submitting && { opacity: 0.5 }]}
             onPress={handleConfirm}
             disabled={submitting}
             activeOpacity={0.85}
+            accessibilityRole="button"
           >
             <Text style={s.confirmText}>{submitting ? 'Declining…' : 'Decline'}</Text>
           </TouchableOpacity>
@@ -74,100 +65,16 @@ export default function RejectFocusSheet({ visible, fp, onConfirm, onClose }) {
 }
 
 const s = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-  },
-  sheet: {
-    backgroundColor: '#fff',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingTop: 12,
-    paddingHorizontal: 22,
-    paddingBottom: 28,
-  },
-  handle: {
-    alignSelf: 'center',
-    width: 44,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#E5E5E5',
-    marginBottom: 14,
-  },
-  title: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 19,
-    color: C.text,
-    letterSpacing: -0.3,
-    marginBottom: 6,
-  },
+  handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)' },
+  title: { marginTop: 18, fontFamily: Fonts.medium, fontSize: 18, lineHeight: 22, color: Dome.fg1, textAlign: 'center' },
   subtitle: {
-    fontFamily: Fonts.regular,
-    fontSize: 13.5,
-    color: '#5C6370',
-    lineHeight: 20,
-    marginBottom: 20,
+    marginTop: 8, marginBottom: 18, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, textAlign: 'center',
   },
-  label: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 10,
-    color: C.gray,
-    letterSpacing: 1.2,
-    textTransform: 'uppercase',
-    marginBottom: 8,
-  },
-  input: {
-    fontFamily: Fonts.regular,
-    fontSize: 14,
-    color: C.text,
-    lineHeight: 20,
-    backgroundColor: '#F7F7F7',
-    borderRadius: 12,
-    padding: 14,
-    minHeight: 100,
-    marginBottom: 6,
-  },
-  hint: {
-    fontFamily: Fonts.medium,
-    fontSize: 11,
-    color: '#B5B5B5',
-    marginBottom: 22,
-  },
-  actions: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  cancelBtn: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 13,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: C.lightGray,
-  },
-  cancelText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: C.text,
-    letterSpacing: 0.2,
-  },
+  hint: { marginTop: 8, paddingLeft: 4, fontFamily: Fonts.regular, fontSize: 13, lineHeight: 17, color: Dome.muted },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 22 },
+  btn: { flex: 1, justifyContent: 'center', paddingLeft: 0, paddingRight: 0 },
   confirmBtn: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 13,
-    borderRadius: 999,
-    backgroundColor: C.red,
+    flex: 1, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: Dome.danger,
   },
-  confirmText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: '#fff',
-    letterSpacing: 0.2,
-  },
+  confirmText: { fontFamily: Fonts.semiBold, fontSize: 16, letterSpacing: 0.1, color: '#FFFFFF' },
 });

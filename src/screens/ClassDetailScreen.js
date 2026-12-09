@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import { AssistantButton, AssistantSheet } from '../components/dome/AssistantSheet';
 import {
   View,
   Text,
@@ -7,45 +9,34 @@ import {
   TouchableOpacity,
   Modal,
   FlatList,
+  Animated,
+  Easing,
+  AccessibilityInfo,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import HeroCardGradient from '../components/HeroCardGradient';
+import Svg, { Path } from 'react-native-svg';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Colors, Fonts, Spacing } from '../theme';
-import { getClassInputs, getNotesLinkedToClass, getNotes, saveNote } from '../storage/storage';
+import { Fonts } from '../theme';
+import { Dome, DomeText } from '../theme/dome';
+import { DomeScreen, DomeCard, Glass, BackPill, GhostButton, Initials, CoupleTone } from '../components/dome';
+import { ArrowUpRight } from '../components/dome/icons';
+import { getClassInputs, getNotesLinkedToClass, getNotes, saveNote, invalidateCache } from '../storage/storage';
 import { getQuestionsCoveredInClass } from '../storage/coachStorage';
 import { SkeletonBox } from '../components/Skeleton';
-import { longDate } from '../utils/dates';
+import { longDate, dayLabel } from '../utils/dates';
+import LessonSummary from '../components/lessons/LessonSummary';
+import { summaryFrom, isSummaryEmpty } from '../components/lessons/lessonSummaryData';
+import { backLabelFor } from '../utils/backLabel';
+import NotReadySheet from '../components/lessons/NotReadySheet';
+import { lessonPrep } from '../components/lessons/lessonReadiness';
+import { ownLessonFocusPoints, isCoupleLessonItem, getCoupleLessonFocusPoints } from '../components/lessons/lessonFocusPoints';
 
+// Skeleton bones on the dark ground.
+const BONE = 'rgba(255,255,255,0.08)';
 
-// Editorial palette — same constants used across the redesigned screens.
-const GOLD_500 = '#E8B530';
-const GOLD_300 = '#F6D27A';
-const INK_950 = '#0A0A0A';
-const FG_2 = 'rgba(10,10,10,0.72)';
-const FG_3 = 'rgba(10,10,10,0.45)';
-const LINE = 'rgba(10,10,10,0.09)';
-const LINE_2 = 'rgba(10,10,10,0.05)';
-const TILE_BG = 'rgba(255,255,255,0.65)';
-const SOFT_INK_BG = 'rgba(10,10,10,0.04)';
-
-const PAGE_GRADIENT_COLORS = ['#F2F2EF', '#F8F2E2', '#F4EAD0', '#FFFFFF', '#FFFFFF'];
-const PAGE_GRADIENT_LOCATIONS = [0, 0.4, 0.7, 0.85, 1];
-
-// The detail page's own heading carries the date in full.
-const formatDate = (isoOrTs) => longDate(isoOrTs);
-
-function getInitials(name) {
-  if (!name) return '';
-  return name
-    .split(' ')
-    .filter(Boolean)
-    .map((p) => p[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-}
+// The heading's date reads like the rest of the app ("Tue 17 Nov").
+const formatDate = (isoOrTs) => dayLabel(isoOrTs) || longDate(isoOrTs);
 
 function isPrivateLesson(lessonType) {
   return lessonType !== 'group' && lessonType !== 'public';
@@ -59,14 +50,20 @@ function sortFocusPoints(fps) {
 }
 
 function NotePicker({ visible, allNotes, linkedIds, onToggle, onDone }) {
+  const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onDone}>
       <View style={s.pickerOverlay}>
-        <View style={s.pickerSheet}>
+        <View style={[s.pickerSheet, { paddingBottom: Math.max(insets.bottom, 16) + 16 }]}>
           <View style={s.pickerHandle} />
           <View style={s.pickerHeader}>
             <Text style={s.pickerTitle}>Link a note</Text>
-            <TouchableOpacity onPress={onDone} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <TouchableOpacity
+              onPress={onDone}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              style={s.pickerDoneBtn}
+            >
               <Text style={s.pickerDone}>Done</Text>
             </TouchableOpacity>
           </View>
@@ -76,17 +73,19 @@ function NotePicker({ visible, allNotes, linkedIds, onToggle, onDone }) {
             <FlatList
               data={allNotes}
               keyExtractor={(n) => n.id}
-              contentContainerStyle={{ paddingHorizontal: Spacing.side, paddingBottom: 32 }}
+              contentContainerStyle={{ paddingHorizontal: Dome.textSide, paddingBottom: 16 }}
               renderItem={({ item }) => {
                 const isLinked = linkedIds.includes(item.id);
                 return (
                   <TouchableOpacity
-                    style={[s.pickerItem, isLinked && s.pickerItemActive]}
+                    style={s.pickerItem}
                     onPress={() => onToggle(item)}
                     activeOpacity={0.75}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: isLinked }}
                   >
                     <View style={{ flex: 1 }}>
-                      <Text style={[s.pickerItemTitle, isLinked && s.pickerItemTitleActive]}>
+                      <Text style={s.pickerItemTitle} numberOfLines={1}>
                         {item.title || 'Untitled'}
                       </Text>
                       {item.content ? (
@@ -94,7 +93,7 @@ function NotePicker({ visible, allNotes, linkedIds, onToggle, onDone }) {
                       ) : null}
                     </View>
                     <View style={[s.pickerCheck, isLinked && s.pickerCheckActive]}>
-                      {isLinked && <Ionicons name="checkmark" size={13} color={Colors.white} />}
+                      {isLinked && <Ionicons name="checkmark" size={14} color={Dome.onGold} />}
                     </View>
                   </TouchableOpacity>
                 );
@@ -109,116 +108,257 @@ function NotePicker({ visible, allNotes, linkedIds, onToggle, onDone }) {
 
 // ─── Sub-components ───────────────────────────────────────────────────
 
-function Pill({ children, variant = 'default', avatar, shrink = false }) {
-  const wrap = [
-    s.pill,
-    variant === 'gold' && s.pillGold,
-    variant === 'rec' && s.pillRec,
-    shrink && { flexShrink: 1, minWidth: 0 },
-  ];
-  const text = [
-    s.pillText,
-    variant === 'gold' && s.pillTextGold,
-    variant === 'rec' && s.pillTextRec,
-  ];
+// Icons drawn in the designs.
+function ChevronDown({ size = 13, up = false }) {
   return (
-    <View style={wrap}>
-      {variant === 'rec' && <View style={s.pillRecDot} />}
-      {!!avatar && (
-        <View style={s.pillAvatar}>
-          <Text style={s.pillAvatarText}>{avatar}</Text>
-        </View>
-      )}
-      <Text style={text} numberOfLines={1} ellipsizeMode="tail">{children}</Text>
-    </View>
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={Dome.link} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <Path d={up ? 'M5 15l7-7 7 7' : 'M5 9l7 7 7-7'} />
+    </Svg>
+  );
+}
+function PlusIcon() {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={Dome.fg1} strokeWidth={2.2} strokeLinecap="round">
+      <Path d="M12 5v14M5 12h14" />
+    </Svg>
   );
 }
 
-function TabBtn({ label, active, onPress, badge }) {
+// A question the coach covered: tap to read the reply, when there is one.
+function QuestionRow({ q }) {
+  const [open, setOpen] = useState(false);
+  const reply = (q.reply || '').trim();
   return (
-    <TouchableOpacity style={s.tab} onPress={onPress} activeOpacity={0.75}>
-      <Text
-        style={[s.tabText, active && s.tabTextActive]}
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.85}
-      >
-        {label}
-      </Text>
-      {badge != null ? (
-        <Text style={s.tabBadge}>{badge}</Text>
-      ) : (
-        <View style={{ height: 6 }} />
-      )}
-      {active ? <View style={s.tabUnderline} /> : <View style={{ height: 2 }} />}
+    <TouchableOpacity
+      style={s.questionRow}
+      onPress={() => setOpen((v) => !v)}
+      disabled={!reply}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: open, disabled: !reply }}
+    >
+      <View style={s.questionHead}>
+        <Text style={s.questionText}>{q.message}</Text>
+        {reply ? <ChevronDown size={14} up={open} /> : null}
+      </View>
+      {open && reply ? <Text style={s.questionReply}>{reply}</Text> : null}
     </TouchableOpacity>
   );
 }
 
-function SectionEyebrow({ label }) {
+// Summary / Focus points / Notes — the glass pill of DL-ClassDetail, with the
+// design's widths (the middle tab carries the longest label).
+// DL-Motion-Tabs: the white pill slides (left + width, 320 ms,
+// cubic-bezier(.3,.8,.2,1)) to the tapped tab; it carries a black copy of the
+// labels that counter-slides, so the label under it reads black at every
+// frame. Until every tab is measured the selected tab draws its own pill.
+const TAB_FLEX = { summary: 1, focus: 1.35, notes: 0.9 };
+const PILL_EASE = Easing.bezier(0.3, 0.8, 0.2, 1);
+function TabLabel({ o, on }) {
   return (
-    <View style={s.sectionEyebrow}>
-      <Text style={s.sectionEyebrowText}>{label}</Text>
-      <View style={s.sectionEyebrowRule} />
-    </View>
+    <Text style={[s.tabText, on && s.tabTextOn]} numberOfLines={1}>
+      {o.label}
+      {o.badge != null ? (
+        <Text style={[s.tabBadge, on && { color: '#000000' }]}>{` ${o.badge}`}</Text>
+      ) : null}
+    </Text>
+  );
+}
+function LessonTabs({ options, value, onChange, reduceMotion }) {
+  const [frames, setFrames] = useState({});
+  const index = Math.max(0, options.findIndex((o) => o.key === value));
+  const pos = useRef(new Animated.Value(index)).current;
+  const shownRef = useRef(index);
+  const measured = options.every((o) => frames[o.key]);
+  useEffect(() => {
+    if (shownRef.current === index) return undefined;
+    shownRef.current = index;
+    if (reduceMotion || !measured) { pos.setValue(index); return undefined; }
+    const a = Animated.timing(pos, { toValue: index, duration: 320, easing: PILL_EASE, useNativeDriver: false });
+    a.start();
+    return () => a.stop();
+  }, [index]);
+  const onTabLayout = (key) => (e) => {
+    const { x, y, width, height } = e.nativeEvent.layout;
+    setFrames((f) => {
+      const o = f[key];
+      if (o && o.x === x && o.y === y && o.w === width && o.h === height) return f;
+      return { ...f, [key]: { x, y, w: width, h: height } };
+    });
+  };
+  let pill = null;
+  if (measured) {
+    const range = options.map((_, i) => i);
+    const xs = options.map((o) => frames[o.key].x);
+    const ws = options.map((o) => frames[o.key].w);
+    const single = options.length < 2;
+    const left = single ? xs[0] : pos.interpolate({ inputRange: range, outputRange: xs, extrapolate: 'clamp' });
+    const width = single ? ws[0] : pos.interpolate({ inputRange: range, outputRange: ws, extrapolate: 'clamp' });
+    const innerLeft = single ? -xs[0] : pos.interpolate({ inputRange: range, outputRange: xs.map((x) => -x), extrapolate: 'clamp' });
+    const f0 = frames[options[0].key];
+    pill = (
+      <Animated.View pointerEvents="none" style={[s.tabPill, { top: f0.y, height: f0.h, left, width }]}>
+        <Animated.View style={{ position: 'absolute', top: 0, left: innerLeft }}>
+          {options.map((o) => {
+            const f = frames[o.key];
+            return (
+              <View key={o.key} style={[s.tab, { position: 'absolute', top: 0, left: f.x, width: f.w, height: f.h }]}>
+                <TabLabel o={o} on />
+              </View>
+            );
+          })}
+        </Animated.View>
+      </Animated.View>
+    );
+  }
+  return (
+    <Glass radius={24} style={s.tabs} accessibilityRole="tablist" accessibilityLabel="Lesson sections">
+      {options.map((o) => {
+        const on = o.key === value;
+        return (
+          <TouchableOpacity
+            key={o.key}
+            onPress={() => onChange(o.key)}
+            onLayout={onTabLayout(o.key)}
+            activeOpacity={0.75}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            style={[s.tab, { flex: TAB_FLEX[o.key] || 1 }, on && !measured && s.tabOn]}
+          >
+            <TabLabel o={o} on={on && !measured} />
+          </TouchableOpacity>
+        );
+      })}
+      {pill}
+    </Glass>
   );
 }
 
-function FocusCard({ index, focus }) {
+function FocusCard({ index, total, focus, label }) {
+  const head = label ? `${label} · focus ${index + 1}` : `Focus ${index + 1}`;
   return (
-    <View style={s.focusCard}>
-      <Text style={s.focusMeta}>Focus {index + 1}</Text>
+    <DomeCard
+      tone={!label && index === 0 ? 'warm' : 'cool'}
+      style={s.cardGutter}
+      contentStyle={s.focusCardInner}
+      accessibilityLabel={`${label ? `${label}, focus` : 'Focus'} ${index + 1} of ${total}: ${focus.name}${focus.subtitle ? `. ${focus.subtitle}` : ''}`}
+    >
+      <Text style={DomeText.meta}>{head}</Text>
       <Text style={s.focusTitle} numberOfLines={2}>{focus.name}</Text>
       {!!focus.subtitle && (
-        <Text style={s.focusBody} numberOfLines={3}>{focus.subtitle}</Text>
+        <Text style={s.focusBody} numberOfLines={2}>{focus.subtitle}</Text>
       )}
-    </View>
+    </DomeCard>
   );
 }
 
 function LinkedNoteCard({ note, onPress }) {
   return (
-    <TouchableOpacity style={s.linkedNoteCard} onPress={onPress} activeOpacity={0.78}>
-      <View style={s.linkedNoteIcon}>
-        <Ionicons name="document-text-outline" size={16} color={FG_3} />
-      </View>
+    <DomeCard
+      tone="cool"
+      style={s.cardGutter}
+      contentStyle={s.noteCardInner}
+      onPress={onPress}
+      accessibilityLabel={`Your note: ${note.title || 'Untitled'}`}
+    >
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={s.linkedNoteTitle} numberOfLines={1}>{note.title || 'Untitled'}</Text>
-        {!!note.content && (
-          <Text style={s.linkedNoteBody} numberOfLines={2}>{note.content}</Text>
-        )}
+        {note.title && note.content ? (
+          <Text style={s.noteHead} numberOfLines={1}>{note.title}</Text>
+        ) : null}
+        <Text style={s.noteBody} numberOfLines={4}>{note.content || note.title || 'Untitled'}</Text>
+        <Text style={s.noteMeta} numberOfLines={1}>
+          {['Your note', dayLabel(note.updated_at || note.created_at)].filter(Boolean).join(' · ')}
+        </Text>
       </View>
-      <Ionicons name="chevron-forward" size={14} color={FG_3} />
-    </TouchableOpacity>
+      <View style={s.noteArrow}>
+        <ArrowUpRight size={12} color={Dome.fg1} />
+      </View>
+    </DomeCard>
   );
 }
 
 // ─── Main screen ──────────────────────────────────────────────────────
 
 export default function ClassDetailScreen({ route, navigation }) {
-  const { inputId } = route.params;
+  // `preview` (DEV only, src/dev/DevCoupleHome): { item, pair, questions, notes }
+  // handed in whole — nothing is fetched.
+  // Ignored in release builds.
+  const { inputId } = route.params || {};
+  const preview = __DEV__ ? (route.params?.preview || null) : null;
+  const insets = useSafeAreaInsets();
   const [item, setItem] = useState(null);
   const [linkedNotes, setLinkedNotes] = useState([]);
   const [allNotes, setAllNotes] = useState([]);
   const [activeTab, setActiveTab] = useState('summary');
   const [pickerVisible, setPickerVisible] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [coveredQuestions, setCoveredQuestions] = useState([]);
+  // A couple lesson's shared points ("Together").
+  const [sharedPoints, setSharedPoints] = useState([]);
+  // The lesson isn't in the list (deleted, or not visible to this dancer).
+  const [notFound, setNotFound] = useState(false);
+  // Its focus points aren't ready yet: the "Not ready yet" sheet, then back.
+  const [notReady, setNotReady] = useState(false);
 
-  async function load() {
-    const [inputs, notes, linked, covered] = await Promise.all([
-      getClassInputs(), getNotes(), getNotesLinkedToClass(inputId),
-      getQuestionsCoveredInClass(inputId).catch(() => []),
-    ]);
-    const found = inputs.find((i) => i.id === inputId);
-    setItem(found || null);
-    setLinkedNotes(linked);
-    setAllNotes(notes);
-    setCoveredQuestions(covered || []);
+  // DL-Motion-Tabs: the new tab's content fades in (220 ms ease-out) as the
+  // pill slides; Reduce Motion switches at once.
+  const [reduceMotion, setReduceMotion] = useState(false);
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion).catch(() => {});
+  }, []);
+  const tabFade = useRef(new Animated.Value(1)).current;
+  function changeTab(key) {
+    if (key === activeTab) return;
+    setActiveTab(key);
+    if (reduceMotion) { tabFade.setValue(1); return; }
+    tabFade.setValue(0);
+    Animated.timing(tabFade, { toValue: 1, duration: 220, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
   }
 
-  useEffect(() => { load(); }, [inputId]);
+  async function load() {
+    if (preview) {
+      setItem(preview.item || null);
+      setLinkedNotes(preview.notes || []);
+      setAllNotes(preview.notes || []);
+      setCoveredQuestions(preview.questions || []);
+      setSharedPoints(preview.shared || []);
+      return;
+    }
+    try {
+      const [inputs, notes, linked, covered] = await Promise.all([
+        getClassInputs(), getNotes(), getNotesLinkedToClass(inputId),
+        getQuestionsCoveredInClass(inputId).catch(() => []),
+      ]);
+      let found = (inputs || []).find((i) => i.id === inputId);
+      // Opened from a notification for a lesson newer than the 60 s list
+      // cache: fetch the list again once before giving up.
+      if (!found) {
+        invalidateCache('classInputs');
+        const fresh = await getClassInputs().catch(() => []);
+        found = (fresh || []).find((i) => i.id === inputId);
+      }
+      setLinkedNotes(linked || []);
+      setAllNotes(notes || []);
+      setCoveredQuestions(covered || []);
+      if (!found) { setNotFound(true); return; }
+      setNotFound(false);
+      setItem(found);
+      if (lessonPrep(found)) setNotReady(true);
+      if (isCoupleLessonItem(found)) {
+        getCoupleLessonFocusPoints(found.id).then(setSharedPoints).catch(() => {});
+      }
+    } catch {
+      if (!itemRef.current) setNotFound(true);
+    }
+  }
+  const itemRef = useRef(null);
+  itemRef.current = item;
+
+  // On every focus: a note added from here (NoteDetail) shows at once.
+  useFocusEffect(useCallback(() => { load(); }, [inputId])); // eslint-disable-line react-hooks/exhaustive-deps
 
   function handleToggleNote(note) {
+    if (preview) return;
     const isLinked = note.linked_class_input_id === inputId;
     const updated = { ...note, linked_class_input_id: isLinked ? null : inputId };
     if (isLinked) {
@@ -230,70 +370,50 @@ export default function ClassDetailScreen({ route, navigation }) {
     saveNote(updated);
   }
 
+  const backLabel = backLabelFor(navigation, route);
+  // The note button floats at the foot, where the tab bar sits on the tabs.
+  const footBottom = Math.max(insets.bottom - 8, 14);
+  const bottomPad = footBottom + 60 + 38;
+
+  if (!item && notFound) {
+    return (
+      <DomeScreen>
+        <View style={s.topBar}>
+          <BackPill label={backLabel} onPress={() => navigation.goBack()} />
+        </View>
+        <Text style={s.placeholder}>This lesson isn't available any more.</Text>
+      </DomeScreen>
+    );
+  }
+
   if (!item) {
     return (
-      <View style={{ flex: 1 }}>
-        <LinearGradient
-          colors={PAGE_GRADIENT_COLORS}
-          locations={PAGE_GRADIENT_LOCATIONS}
-          style={StyleSheet.absoluteFillObject}
-        />
-        <SafeAreaView style={s.safe} edges={['top']}>
-          {/* Top bar (back button placeholder) */}
-          <View style={s.topBar}>
-            <TouchableOpacity
-              style={s.iconBtn}
-              onPress={() => navigation.goBack()}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="chevron-back" size={20} color={INK_950} />
-            </TouchableOpacity>
-            <View style={{ width: 40, height: 40 }} />
+      <DomeScreen>
+        <View style={s.topBar}>
+          <BackPill label={backLabel} onPress={() => navigation.goBack()} />
+        </View>
+
+        <View style={s.header}>
+          <SkeletonBox width={170} height={13} borderRadius={4} style={{ backgroundColor: BONE }} />
+          <SkeletonBox width="82%" height={28} borderRadius={6} style={{ backgroundColor: BONE, marginTop: 10 }} />
+          <SkeletonBox width="55%" height={28} borderRadius={6} style={{ backgroundColor: BONE, marginTop: 6 }} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 14 }}>
+            <SkeletonBox width={28} height={28} borderRadius={14} style={{ backgroundColor: BONE }} />
+            <SkeletonBox width={130} height={13} borderRadius={4} style={{ backgroundColor: BONE }} />
           </View>
+        </View>
 
-          <View style={s.scroll}>
-            {/* Hero card skeleton — dark to mimic real heroCard */}
-            <View style={[s.heroCard, { paddingVertical: 22, gap: 14 }]}>
-              <HeroCardGradient />
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                <SkeletonBox width={90} height={12} borderRadius={4} style={{ backgroundColor: 'rgba(255,255,255,0.18)' }} />
-                <SkeletonBox width={70} height={12} borderRadius={4} style={{ backgroundColor: 'rgba(255,255,255,0.18)' }} />
-              </View>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <SkeletonBox width={64} height={22} borderRadius={11} style={{ backgroundColor: 'rgba(255,255,255,0.18)' }} />
-                <SkeletonBox width={80} height={22} borderRadius={11} style={{ backgroundColor: 'rgba(255,255,255,0.18)' }} />
-              </View>
-              <SkeletonBox width="78%" height={26} borderRadius={6} style={{ backgroundColor: 'rgba(255,255,255,0.22)', marginTop: 4 }} />
-              <SkeletonBox width="55%" height={20} borderRadius={5} style={{ backgroundColor: 'rgba(255,255,255,0.18)' }} />
-              <View style={{ flexDirection: 'row', gap: 24, marginTop: 8 }}>
-                <View style={{ gap: 6 }}>
-                  <SkeletonBox width={24} height={20} borderRadius={4} style={{ backgroundColor: 'rgba(255,255,255,0.22)' }} />
-                  <SkeletonBox width={36} height={10} borderRadius={3} style={{ backgroundColor: 'rgba(255,255,255,0.16)' }} />
-                </View>
-                <View style={{ gap: 6 }}>
-                  <SkeletonBox width={24} height={20} borderRadius={4} style={{ backgroundColor: 'rgba(255,255,255,0.22)' }} />
-                  <SkeletonBox width={36} height={10} borderRadius={3} style={{ backgroundColor: 'rgba(255,255,255,0.16)' }} />
-                </View>
-              </View>
-            </View>
+        <View style={s.tabsWrap}>
+          <SkeletonBox width="100%" height={48} borderRadius={24} style={{ backgroundColor: BONE }} />
+        </View>
 
-            {/* Tabs bar */}
-            <View style={[s.tabsBar, { gap: 24 }]}>
-              <SkeletonBox width={70} height={14} borderRadius={4} />
-              <SkeletonBox width={90} height={14} borderRadius={4} />
-              <SkeletonBox width={50} height={14} borderRadius={4} />
-            </View>
-
-            {/* Content card */}
-            <View style={[s.summaryCard, { gap: 10 }]}>
-              <SkeletonBox width="100%" height={12} borderRadius={4} />
-              <SkeletonBox width="95%" height={12} borderRadius={4} />
-              <SkeletonBox width="88%" height={12} borderRadius={4} />
-              <SkeletonBox width="70%" height={12} borderRadius={4} />
-            </View>
-          </View>
-        </SafeAreaView>
-      </View>
+        <DomeCard tone="cool" style={[s.cardGutter, { marginTop: 16 }]} contentStyle={[s.summaryInner, { gap: 10, paddingBottom: 22 }]}>
+          <SkeletonBox width="100%" height={13} borderRadius={4} style={{ backgroundColor: BONE }} />
+          <SkeletonBox width="95%" height={13} borderRadius={4} style={{ backgroundColor: BONE }} />
+          <SkeletonBox width="88%" height={13} borderRadius={4} style={{ backgroundColor: BONE }} />
+          <SkeletonBox width="70%" height={13} borderRadius={4} style={{ backgroundColor: BONE }} />
+        </DomeCard>
+      </DomeScreen>
     );
   }
 
@@ -301,696 +421,473 @@ export default function ClassDetailScreen({ route, navigation }) {
   const title = item.title || item.ai_primary_focus || 'Lesson';
   const isRecorded = !!item.transcript;
   const teacherDisplay = item.teacher_name || item._teacher_fallback || null;
-  const teacherInitials = getInitials(teacherDisplay);
-  const focusPoints = item.focus_points
-    ? sortFocusPoints(
-        item.focus_points.filter(
-          (fp) => fp.status !== 'pending_coach' && !fp.is_deleted && !fp.is_other,
-        ),
-      )
-    : [];
+  // Same filter as the Lessons list and Train (lessonFocusPoints.js), so the
+  // count on the tab matches theirs: own points + the pair's shared ones.
+  const focusPoints = sortFocusPoints(ownLessonFocusPoints(item));
+  const together = sortFocusPoints(sharedPoints);
+  const focusTotal = focusPoints.length + together.length;
+  const isCoupleLesson = isCoupleLessonItem(item);
   const lessonTypeLabel = item.lesson_type
-    ? (isPrivateLesson(item.lesson_type)
-        ? 'Private'
-        : item.lesson_type === 'couple' ? 'Couple' : 'Group')
+    ? (isCoupleLesson
+        ? 'Private couple lesson'
+        : isPrivateLesson(item.lesson_type) ? 'Private' : 'Group')
     : null;
+  // Board DL-ClassDetail: a couple lesson reads "Tue 17 Nov · Private couple lesson".
+  const metaLine = [
+    formatDate(item.created_at),
+    lessonTypeLabel,
+    isCoupleLesson ? null : (isRecorded ? 'Recorded' : 'Manual input'),
+  ].filter(Boolean).join(' · ');
+  const lessonSummary = summaryFrom(item);
 
   return (
-    <View style={{ flex: 1 }}>
-      <LinearGradient
-        colors={PAGE_GRADIENT_COLORS}
-        locations={PAGE_GRADIENT_LOCATIONS}
-        style={StyleSheet.absoluteFillObject}
-      />
-      <SafeAreaView style={s.safe} edges={['top']}>
-
-        {/* ── Top bar ── */}
+    <CoupleTone on={isCoupleLesson}>
+    <DomeScreen>
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: bottomPad }}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* ── Back ── */}
         <View style={s.topBar}>
-          <TouchableOpacity
-            style={s.iconBtn}
-            onPress={() => navigation.goBack()}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="chevron-back" size={20} color={INK_950} />
-          </TouchableOpacity>
-          <View style={{ width: 40, height: 40 }} />
+          <BackPill label={backLabel} onPress={() => navigation.goBack()} />
         </View>
 
-        <ScrollView
-          contentContainerStyle={s.scroll}
-          showsVerticalScrollIndicator={false}
-        >
-          {/* ── Hero card (dark) ── */}
-          <View style={s.heroCard}>
-            <HeroCardGradient />
-            <View style={s.heroTopRow}>
-              <Text style={s.heroDate}>{formatDate(item.created_at)}</Text>
-              {!!teacherDisplay && (
-                <Text style={s.heroTeacher} numberOfLines={1} ellipsizeMode="tail">
-                  {teacherDisplay}
-                </Text>
-              )}
+        {/* ── Heading: date · type · source, title, coach ── */}
+        <View style={s.header}>
+          <Text style={DomeText.meta}>{metaLine}</Text>
+          <Text style={[DomeText.h1, { marginTop: 6 }]} numberOfLines={3}>{title}</Text>
+          {!!teacherDisplay && (
+            <View style={s.teacherRow}>
+              <Initials name={teacherDisplay} size={28} />
+              <Text style={s.teacherText} numberOfLines={1} ellipsizeMode="tail">
+                with {teacherDisplay}
+              </Text>
             </View>
-            <View style={s.heroPills}>
-              {!!lessonTypeLabel && <Pill>{lessonTypeLabel}</Pill>}
-              {isRecorded ? (
-                <Pill variant="rec">Recorded</Pill>
-              ) : (
-                <Pill>Manual input</Pill>
-              )}
-            </View>
-            <Text style={s.heroTitle} numberOfLines={3}>{title}</Text>
-            <View style={s.heroStatsRow}>
-              <View style={[s.heroStat, s.heroStatDivider]}>
-                <Text style={s.heroStatN}>{focusPoints.length}</Text>
-                <Text style={s.heroStatL}>Focus</Text>
-              </View>
-              <View style={s.heroStat}>
-                <Text style={s.heroStatN}>{linkedNotes.length}</Text>
-                <Text style={s.heroStatL}>Notes</Text>
-              </View>
-            </View>
-          </View>
+          )}
+        </View>
 
-          {/* ── Tabs bar (Summary / Focus points / Notes) ── */}
-          <View style={s.tabsBar}>
-            <TabBtn
-              label="Summary"
-              active={activeTab === 'summary'}
-              onPress={() => setActiveTab('summary')}
-            />
-            <TabBtn
-              label="Focus points"
-              active={activeTab === 'focus'}
-              badge={focusPoints.length > 0 ? focusPoints.length : null}
-              onPress={() => setActiveTab('focus')}
-            />
-            <TabBtn
-              label="Notes"
-              active={activeTab === 'notes'}
-              badge={linkedNotes.length > 0 ? linkedNotes.length : null}
-              onPress={() => setActiveTab('notes')}
-            />
-          </View>
+        {/* ── Tabs (Summary / Focus points / Notes) ── */}
+        <View style={s.tabsWrap}>
+          <LessonTabs
+            value={activeTab}
+            onChange={changeTab}
+            reduceMotion={reduceMotion}
+            options={[
+              { key: 'summary', label: 'Summary' },
+              { key: 'focus', label: 'Focus points', badge: focusTotal > 0 ? focusTotal : null },
+              { key: 'notes', label: 'Notes', badge: linkedNotes.length > 0 ? linkedNotes.length : null },
+            ]}
+          />
+        </View>
 
-          {/* ── Summary tab ── */}
-          {activeTab === 'summary' && (
-            <>
-              {!!item.class_summary ? (
-                <View style={s.summaryCard}>
-                  <Text style={s.summaryText}>{item.class_summary}</Text>
-                </View>
-              ) : (
-                <Text style={s.placeholder}>No summary yet for this lesson.</Text>
-              )}
-              {coveredQuestions.length > 0 && (
-                <View style={s.coveredBlock}>
-                  <Text style={s.coveredEyebrow}>
-                    QUESTIONS COVERED · {coveredQuestions.length}
-                  </Text>
-                  {coveredQuestions.map((q) => (
-                    <View key={q.id} style={s.coveredRow}>
-                      <Ionicons name="chatbubble-ellipses" size={13} color={GOLD_500} style={s.coveredIcon} />
-                      <Text style={s.coveredText}>{q.message}</Text>
+        <Animated.View style={{ opacity: tabFade }}>
+        {/* ── Summary tab ── */}
+        {activeTab === 'summary' && (
+          <>
+            {isSummaryEmpty(lessonSummary) && coveredQuestions.length === 0 ? (
+              <Text style={s.placeholder}>No summary yet for this lesson.</Text>
+            ) : (
+              <LessonSummary
+                summary={lessonSummary}
+                questions={coveredQuestions.length > 0 ? (
+                  <>
+                    <View style={s.sectionHead}>
+                      <Text style={DomeText.h2}>Questions covered</Text>
+                      <Text style={DomeText.meta}>{coveredQuestions.length}</Text>
                     </View>
+                    <DomeCard tone="cool" style={s.cardGutter} contentStyle={{ paddingVertical: 5 }}>
+                      {coveredQuestions.map((q, i) => (
+                        <View key={q.id}>
+                          {i > 0 && <View style={s.rowLine} />}
+                          <QuestionRow q={q} />
+                        </View>
+                      ))}
+                    </DomeCard>
+                  </>
+                ) : null}
+              />
+            )}
+          </>
+        )}
+
+        {/* ── Focus points tab ── */}
+        {activeTab === 'focus' && (
+          <>
+            {focusPoints.length > 0 ? (
+              <View style={s.list}>
+                {focusPoints.map((fp, idx) => (
+                  <FocusCard key={fp.id || idx} index={idx} total={focusPoints.length} focus={fp} />
+                ))}
+              </View>
+            ) : together.length === 0 ? (
+              <Text style={s.placeholder}>No focus points extracted from this lesson.</Text>
+            ) : null}
+            {together.length > 0 ? (
+              <>
+                <View style={[s.sectionHead, focusPoints.length === 0 && { paddingTop: 16 }]}>
+                  <Text style={DomeText.h2}>Together</Text>
+                  <Text style={DomeText.meta}>{together.length}</Text>
+                </View>
+                <View style={{ gap: 10 }}>
+                  {together.map((fp, idx) => (
+                    <FocusCard key={fp.id || idx} index={idx} total={together.length} focus={fp} label="Together" />
                   ))}
                 </View>
-              )}
-            </>
-          )}
+              </>
+            ) : null}
+          </>
+        )}
 
-          {/* ── Focus points tab ── */}
-          {activeTab === 'focus' && (
-            <>
-              {focusPoints.length > 0 ? (
-                <View style={s.focusList}>
-                  {focusPoints.map((fp, idx) => (
-                    <FocusCard key={fp.id || idx} index={idx} focus={fp} />
-                  ))}
-                </View>
-              ) : (
-                <Text style={s.placeholder}>No focus points extracted from this lesson.</Text>
-              )}
-            </>
-          )}
+        {/* ── Notes tab ── */}
+        {activeTab === 'notes' && (
+          <>
+            {linkedNotes.length === 0 ? (
+              <DomeCard tone="cool" style={[s.cardGutter, { marginTop: 16 }]} contentStyle={s.emptyNotesInner}>
+                <Text style={s.noteTitle}>No notes linked</Text>
+                <Text style={[DomeText.bodySecondary, { marginTop: 4 }]}>Tie a saved note to this lesson.</Text>
+                <GhostButton
+                  label="Link a note"
+                  icon="add"
+                  onPress={() => setPickerVisible(true)}
+                  style={{ alignSelf: 'flex-start', marginTop: 16 }}
+                />
+              </DomeCard>
+            ) : (
+              <View style={s.list}>
+                {linkedNotes.map((note) => (
+                  <LinkedNoteCard
+                    key={note.id}
+                    note={note}
+                    onPress={() => navigation.navigate('NoteDetail', { noteId: note.id, backLabel: title })}
+                  />
+                ))}
+                <GhostButton
+                  label="Link another note"
+                  icon="add"
+                  onPress={() => setPickerVisible(true)}
+                  style={{ alignSelf: 'flex-start', marginLeft: Dome.side, marginTop: 6 }}
+                />
+              </View>
+            )}
+          </>
+        )}
+        </Animated.View>
+      </ScrollView>
 
-          {/* ── Notes tab ── */}
-          {activeTab === 'notes' && (
-            <>
-              {linkedNotes.length === 0 ? (
-                <View style={s.linkA}>
-                  <View style={s.linkAIcon}>
-                    <Ionicons name="link-outline" size={14} color={FG_3} />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={s.linkATitle}>No notes linked</Text>
-                    <Text style={s.linkASubtitle}>Tie a saved note to this lesson.</Text>
-                  </View>
-                  <TouchableOpacity
-                    style={s.linkABtn}
-                    onPress={() => setPickerVisible(true)}
-                    activeOpacity={0.78}
-                  >
-                    <Ionicons name="add" size={11} color={INK_950} />
-                    <Text style={s.linkABtnText}>Link</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <View style={{ gap: 9 }}>
-                  {linkedNotes.map((note) => (
-                    <LinkedNoteCard
-                      key={note.id}
-                      note={note}
-                      onPress={() => navigation.navigate('NoteDetail', { noteId: note.id, backLabel: title })}
-                    />
-                  ))}
-                  <TouchableOpacity
-                    style={s.linkMoreBtn}
-                    onPress={() => setPickerVisible(true)}
-                    activeOpacity={0.78}
-                  >
-                    <Ionicons name="add" size={11} color={FG_2} />
-                    <Text style={s.linkMoreBtnText}>Link another note</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </>
-          )}
-        </ScrollView>
+      {/* The page fades out under the foot's note button. */}
+      <LinearGradient
+        colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.9)', Dome.bg]}
+        locations={[0, 0.7, 1]}
+        style={s.fade}
+        pointerEvents="none"
+      />
+      <TouchableOpacity
+        style={[s.noteBtn, { bottom: footBottom }]}
+        onPress={() => navigation.navigate('NoteDetail', { linked_class_input_id: inputId, backLabel: title })}
+        activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityLabel="Add a note to this lesson"
+      >
+        <Glass radius={30} style={s.noteBtnIn}>
+          <PlusIcon />
+          <Text style={s.noteBtnTxt}>Note</Text>
+        </Glass>
+      </TouchableOpacity>
+      {/* The assistant, bottom right (board DL-ClassDetail). */}
+      <AssistantButton style={[s.ai, { bottom: footBottom }]} onPress={() => setAsking(true)} />
+      <AssistantSheet visible={asking} role="student" navigation={navigation} onClose={() => setAsking(false)} />
 
-        <NotePicker
-          visible={pickerVisible}
-          allNotes={allNotes}
-          linkedIds={linkedIds}
-          onToggle={handleToggleNote}
-          onDone={() => setPickerVisible(false)}
-        />
-      </SafeAreaView>
-    </View>
+      <NotReadySheet
+        visible={notReady}
+        lessonTitle={title}
+        onClose={() => { setNotReady(false); navigation.goBack(); }}
+      />
+
+      <NotePicker
+        visible={pickerVisible}
+        allNotes={allNotes}
+        linkedIds={linkedIds}
+        onToggle={handleToggleNote}
+        onDone={() => setPickerVisible(false)}
+      />
+    </DomeScreen>
+    </CoupleTone>
   );
 }
 
 const s = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: 'transparent' },
-
-  // ── Top bar ──────────────────────────────────────────────
+  // ── Top bar / heading ───────────────────────────────────
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 14,
+    paddingHorizontal: Dome.side,
+    height: 44,
   },
-  iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.55)',
-    borderWidth: 1,
-    borderColor: LINE,
-    alignItems: 'center',
-    justifyContent: 'center',
+  header: {
+    paddingHorizontal: Dome.textSide,
+    paddingTop: 26,
   },
-
-  // ── Scroll content ───────────────────────────────────────
-  scroll: {
-    paddingHorizontal: 18,
-    paddingBottom: 40,
-  },
-
-  // ── Hero card (dark) ─────────────────────────────────────
-  heroCard: {
-    borderRadius: 18,
-    paddingHorizontal: 18,
-    paddingTop: 14,
-    paddingBottom: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(240,194,74,0.28)',
-    overflow: 'hidden',
-    marginBottom: 4,
-  },
-  heroTopRow: {
+  teacherRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    marginBottom: 6,
-  },
-  heroDate: {
-    fontFamily: Fonts.medium,
-    fontSize: 11,
-    color: 'rgba(255,255,255,0.55)',
-    letterSpacing: 0.2,
-  },
-  heroTeacher: {
-    flexShrink: 1,
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,
-    color: GOLD_300,
-    letterSpacing: 0.2,
-    textAlign: 'right',
-  },
-  heroPills: {
-    flexDirection: 'row',
-    gap: 4,
-    marginBottom: 10,
-  },
-  heroTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 24,
-    color: '#FFFFFF',
-    letterSpacing: -0.6,
-    lineHeight: 28,
-    marginBottom: 14,
-  },
-  heroStatsRow: {
-    flexDirection: 'row',
-    paddingTop: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(255,255,255,0.10)',
-  },
-  heroStat: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 3,
-  },
-  heroStatDivider: {
-    borderRightWidth: StyleSheet.hairlineWidth,
-    borderRightColor: 'rgba(255,255,255,0.10)',
-  },
-  heroStatN: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 18,
-    color: '#FFFFFF',
-    letterSpacing: -0.36,
-    lineHeight: 20,
-  },
-  heroStatL: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 8.5,
-    color: 'rgba(255,255,255,0.55)',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-  },
-
-  // ── Pills (inside hero) ──────────────────────────────────
-  pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.14)',
-  },
-  pillGold: {
-    backgroundColor: 'rgba(232,181,48,0.16)',
-    borderColor: 'rgba(232,181,48,0.34)',
-  },
-  pillRec: {
-    backgroundColor: 'rgba(212,69,69,0.14)',
-    borderColor: 'rgba(212,69,69,0.34)',
-  },
-  pillRecDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#FF6B6B',
-  },
-  pillAvatar: {
-    width: 11,
-    height: 11,
-    borderRadius: 5.5,
-    backgroundColor: GOLD_500,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: -2,
-  },
-  pillAvatarText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 6,
-    color: INK_950,
-    letterSpacing: 0,
-  },
-  pillText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 8.5,
-    color: 'rgba(255,255,255,0.72)',
-    letterSpacing: 0.3,
-  },
-  pillTextGold: {
-    color: GOLD_300,
-  },
-  pillTextRec: {
-    color: '#FF8C8C',
-  },
-
-  // ── Section eyebrow ──────────────────────────────────────
-  sectionEyebrow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingTop: 18,
-    paddingBottom: 8,
-    paddingHorizontal: 4,
-  },
-  sectionEyebrowText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 10.5,
-    color: GOLD_500,
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-  },
-  sectionEyebrowRule: {
-    flex: 1,
-    height: 1,
-    backgroundColor: LINE_2,
-  },
-
-  // ── Class summary card ──────────────────────────────────
-  summaryCard: {
-    backgroundColor: TILE_BG,
-    borderWidth: 1,
-    borderColor: LINE,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-  },
-  summaryText: {
-    fontFamily: Fonts.regular,
-    fontSize: 13.5,
-    color: INK_950,
-    lineHeight: 20,
-  },
-  coveredBlock: {
-    marginTop: 14,
-    paddingTop: 14,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: LINE,
-    gap: 8,
-  },
-  coveredEyebrow: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 9.5,
-    color: GOLD_500,
-    letterSpacing: 0.8,
-    marginBottom: 4,
-  },
-  coveredRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  coveredIcon: {
-    marginTop: 2,
-  },
-  coveredText: {
-    flex: 1,
-    fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: INK_950,
-    lineHeight: 18,
-  },
-
-  // ── Focus point cards ───────────────────────────────────
-  focusList: {
     gap: 9,
+    marginTop: 12,
   },
-  focusCard: {
-    backgroundColor: TILE_BG,
-    borderWidth: 1,
-    borderColor: LINE,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
+  teacherText: {
+    flexShrink: 1,
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    color: Dome.link,
   },
-  focusMeta: {
+
+  // ── Tabs ────────────────────────────────────────────────
+  tabsWrap: {
+    paddingHorizontal: Dome.side,
+    paddingTop: 26,
+  },
+  tabs: {
+    height: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 5,
+    gap: 2,
+  },
+  tab: {
+    height: 38,
+    borderRadius: 19,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 0,
+  },
+  tabOn: { backgroundColor: '#FFFFFF' },
+  tabPill: { position: 'absolute', borderRadius: 19, backgroundColor: '#FFFFFF', overflow: 'hidden' },
+  tabText: {
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    color: Dome.link,
+  },
+  tabTextOn: {
     fontFamily: Fonts.semiBold,
-    fontSize: 9.5,
-    color: '#7A5A10',
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-    marginBottom: 4,
+    color: '#000000',
+  },
+  tabBadge: {
+    fontFamily: Fonts.medium,
+    fontSize: 15,
+    color: Dome.fg1,
+  },
+
+  // ── Cards ───────────────────────────────────────────────
+  cardGutter: { marginHorizontal: Dome.side },
+  list: { gap: 10, marginTop: 16 },
+  summaryInner: {
+    paddingTop: 20,
+    paddingHorizontal: 22,
+    paddingBottom: 8,
+  },
+  sectionHead: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    paddingHorizontal: Dome.textSide,
+    paddingTop: 30,
+    paddingBottom: 10,
+  },
+  questionRow: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingVertical: 15,
+    paddingLeft: 22,
+    paddingRight: 20,
+  },
+  questionHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  questionReply: {
+    ...DomeText.bodySecondary,
+    marginTop: 8,
+  },
+  questionText: {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: Fonts.regular,
+    fontSize: 16,
+    lineHeight: 21,
+    color: Dome.fg1,
+  },
+  rowLine: {
+    height: 1,
+    marginLeft: 22,
+    backgroundColor: Dome.hairline,
+  },
+
+  // ── Focus point cards ──────────────────────────────────
+  focusCardInner: {
+    paddingTop: 20,
+    paddingBottom: 18,
+    paddingLeft: 22,
+    paddingRight: 18,
   },
   focusTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14.5,
-    color: INK_950,
-    letterSpacing: -0.16,
-    lineHeight: 17.4,
-    marginBottom: 3,
+    ...DomeText.cardTitle,
+    marginTop: 4,
   },
   focusBody: {
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: FG_3,
-    lineHeight: 17,
+    ...DomeText.bodySecondary,
+    marginTop: 6,
+    paddingRight: 6,
   },
 
-  // ── Linked notes — Variation A (Ghost button) ───────────
-  linkA: {
+  // ── Linked notes ────────────────────────────────────────
+  noteCardInner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 11,
-    backgroundColor: 'rgba(255,255,255,0.55)',
-    borderWidth: 1,
-    borderColor: LINE,
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    gap: 14,
+    paddingTop: 20,
+    paddingBottom: 18,
+    paddingLeft: 22,
+    paddingRight: 16,
   },
-  linkAIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: SOFT_INK_BG,
+  noteTitle: {
+    fontFamily: Fonts.medium,
+    fontSize: 17,
+    lineHeight: 22,
+    color: Dome.fg1,
+  },
+  noteHead: {
+    fontFamily: Fonts.medium,
+    fontSize: 16,
+    lineHeight: 23,
+    color: Dome.fg1,
+  },
+  noteBody: {
+    ...DomeText.body,
+  },
+  noteMeta: {
+    ...DomeText.meta,
+    marginTop: 8,
+  },
+  fade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 120 },
+  noteBtn: { position: 'absolute', left: Dome.side, height: 60 },
+  ai: { position: 'absolute', right: 16 },
+  noteBtnIn: {
+    height: 60,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingLeft: 20,
+    paddingRight: 24,
+    shadowOpacity: 0.55,
+    shadowRadius: 17,
+    shadowOffset: { width: 0, height: 14 },
+  },
+  noteBtnTxt: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
+  noteArrow: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255,255,255,0.10)',
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
-  linkATitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: INK_950,
-    letterSpacing: -0.06,
-    marginBottom: 1,
-  },
-  linkASubtitle: {
-    fontFamily: Fonts.regular,
-    fontSize: 11,
-    color: FG_3,
-    lineHeight: 15,
-  },
-  linkABtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: LINE,
-    backgroundColor: 'transparent',
-    flexShrink: 0,
-  },
-  linkABtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 10,
-    color: INK_950,
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
+  emptyNotesInner: {
+    paddingTop: 20,
+    paddingBottom: 20,
+    paddingHorizontal: 22,
   },
 
-  // ── Linked notes (when notes exist) ─────────────────────
-  linkedNoteCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: TILE_BG,
-    borderWidth: 1,
-    borderColor: LINE,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-  },
-  linkedNoteIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: SOFT_INK_BG,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  linkedNoteTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13.5,
-    color: INK_950,
-    letterSpacing: -0.1,
-    marginBottom: 2,
-  },
-  linkedNoteBody: {
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: FG_3,
-    lineHeight: 17,
-  },
-  linkMoreBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    marginTop: 4,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: LINE,
-    backgroundColor: 'transparent',
-  },
-  linkMoreBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,
-    color: FG_2,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-  },
-
-  // ── Note picker modal (kept) ─────────────────────────────
+  // ── Note picker sheet (dark) ────────────────────────────
   pickerOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: 'rgba(0,0,0,0.6)',
     justifyContent: 'flex-end',
   },
   pickerSheet: {
-    backgroundColor: Colors.white,
+    backgroundColor: Dome.glassBottom,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: Dome.border,
     maxHeight: '75%',
-    paddingBottom: 32,
   },
   pickerHandle: {
     width: 36,
     height: 4,
-    backgroundColor: 'rgba(17,12,17,0.12)',
+    backgroundColor: 'rgba(255,255,255,0.22)',
     borderRadius: 2,
     alignSelf: 'center',
-    marginTop: 12,
-    marginBottom: 16,
+    marginTop: 10,
+    marginBottom: 10,
   },
   pickerHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.side,
-    paddingBottom: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#EFEFEF',
-    marginBottom: 8,
+    paddingLeft: Dome.textSide,
+    paddingRight: 12,
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: Dome.rowLine,
   },
   pickerTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 17,
-    color: Colors.black,
+    ...DomeText.h2,
+  },
+  pickerDoneBtn: {
+    minHeight: 44,
+    paddingHorizontal: 10,
+    justifyContent: 'center',
   },
   pickerDone: {
     fontFamily: Fonts.semiBold,
-    fontSize: 15,
-    color: Colors.activeFocus,
+    fontSize: 16,
+    color: Dome.gold,
   },
   pickerEmpty: {
-    fontFamily: Fonts.regular,
-    fontSize: 14,
-    color: Colors.secondary,
+    ...DomeText.bodySecondary,
     textAlign: 'center',
     paddingTop: 32,
+    paddingHorizontal: Dome.textSide,
   },
   pickerItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: Spacing.side,
+    minHeight: 60,
     paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F5F5F5',
+    borderBottomWidth: 1,
+    borderBottomColor: Dome.rowLine,
     gap: 12,
   },
-  pickerItemActive: {},
   pickerItemTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: Colors.black,
+    fontFamily: Fonts.medium,
+    fontSize: 16,
+    color: Dome.fg1,
     marginBottom: 2,
   },
-  pickerItemTitleActive: { color: Colors.activeFocus },
   pickerItemPreview: {
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: Colors.secondary,
+    ...DomeText.small,
   },
   pickerCheck: {
     width: 24,
     height: 24,
     borderRadius: 12,
     borderWidth: 1.5,
-    borderColor: '#DEDEDE',
+    borderColor: 'rgba(255,255,255,0.32)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   pickerCheckActive: {
-    backgroundColor: Colors.activeFocus,
-    borderColor: Colors.activeFocus,
-  },
-
-  // ── Tabs bar (Summary / Focus points / Notes) ──
-  tabsBar: {
-    flexDirection: 'row',
-    paddingHorizontal: 4,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(13,13,18,0.10)',
-    marginTop: 18,
-    marginBottom: 18,
-  },
-  tab: {
-    flex: 1,
-    alignItems: 'center',
-    paddingTop: 8,
-    paddingBottom: 0,
-    gap: 0,
-  },
-  tabText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 15,
-    color: 'rgba(13,13,18,0.45)',
-    letterSpacing: -0.2,
-  },
-  tabTextActive: {
-    fontFamily: Fonts.semiBold,
-    color: INK_950,
-  },
-  tabBadge: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,
-    color: '#C8732B',
-    letterSpacing: 0.2,
-    marginTop: 0,
-  },
-  tabUnderline: {
-    marginTop: 2,
-    height: 2,
-    width: 60,
-    borderRadius: 2,
-    backgroundColor: INK_950,
+    backgroundColor: Dome.gold,
+    borderColor: Dome.gold,
   },
 
   placeholder: {
-    fontFamily: Fonts.regular,
-    fontSize: 13.5,
-    color: 'rgba(13,13,18,0.45)',
+    ...DomeText.bodySecondary,
     textAlign: 'center',
     paddingVertical: 32,
-    paddingHorizontal: 16,
-    lineHeight: 20,
+    paddingHorizontal: Dome.textSide,
   },
 });

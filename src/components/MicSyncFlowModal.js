@@ -1,5 +1,6 @@
 // ───────────────────────────────────────────────────────────────────────
-// MicSyncFlowModal — the v2 full-screen DJI mic sync experience.
+// MicSyncFlowModal — the v2 full-screen DJI mic sync experience, in the Dome
+// design (the same frame as the one-time setup, artboards DK-Clip*).
 //
 // Purely presentational: every bit of state comes from DjiSyncContext. The
 // phase drives which screen shows:
@@ -19,22 +20,21 @@ import {
   ScrollView,
   Animated,
   Easing,
+  ActivityIndicator,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import Svg, { Circle } from 'react-native-svg';
+import Svg, { Circle, Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
 import { Fonts } from '../theme';
+import { Dome, DomeType } from '../theme/dome';
+import { DomeBackground, DomeCard, Glass, GoldButton, GhostButton, DOME_TOP } from './dome';
 import { useDjiSync } from '../context/DjiSyncContext';
 import { BrowseTabChip, NoNameChip } from './DjiFilesChips';
 
 const MIC_IMG = require('../../assets/dji-setup/dji-mic2.webp');
 
-const GOLD_500 = '#E8B530';
-const GOLD_300 = '#F6D27A';
-const RED = '#D44545';
-const RED_SOFT = '#FF8C8C';
-const GREEN = '#2FBF71'; // success accent for the "Synced" screen
+const RED_SOFT = '#E89A8C';
 const RING_C = 2 * Math.PI * 48; // circumference for the r=48 orbital ring
 
 // ─── Formatters ─────────────────────────────────────────────────────────
@@ -121,6 +121,29 @@ export default function MicSyncFlowModal() {
     pickFolderFromInstructions,
   } = sync;
 
+  return (
+    <FlowBody
+      {...{
+        insets, flowOpen, phase, progressPct, fileIdx, fileTotal, fileSizeBytes, etaSec, stageLabel, imported,
+        unmatched, pendingReview, awaitingAudioCount, unplaceable, cutShort, micSpace, lowMicSpace, summary,
+        errorInfo, runInBackground, cancelFlow, retry, acknowledgeDone, micConnectedCheck, openGrantInstructions,
+        pickFolderFromInstructions,
+      }}
+    />
+  );
+}
+
+// The four phases on one Dome page: a 48pt top bar (close · step dots), the
+// hero and its copy, then the gold action with a 44pt line under it — the
+// same frame as the one-time setup, so the two read as one flow.
+const PHASE_DOT = { waiting: 1, granting: 1, syncing: 2, done: 3 };
+
+function FlowBody({
+  insets, flowOpen, phase, progressPct, fileIdx, fileTotal, fileSizeBytes, etaSec, stageLabel, imported, unmatched,
+  pendingReview, awaitingAudioCount, unplaceable, cutShort, micSpace, lowMicSpace, summary, errorInfo,
+  runInBackground, cancelFlow, retry, acknowledgeDone, micConnectedCheck, openGrantInstructions,
+  pickFolderFromInstructions,
+}) {
   // After a bit on the Connect screen with no auto-detection, surface a subtle
   // "Nothing happening?" link. Tapping it reveals "Is your mic connected?" +
   // the confirm button — so a coach who's slow to plug in isn't rushed into
@@ -137,6 +160,9 @@ export default function MicSyncFlowModal() {
     return () => clearTimeout(t);
   }, [phase]);
 
+  const dot = PHASE_DOT[phase] || 0;
+  const isErr = phase === 'error';
+
   return (
     <Modal
       visible={flowOpen}
@@ -145,164 +171,209 @@ export default function MicSyncFlowModal() {
       onRequestClose={cancelFlow}
       statusBarTranslucent
     >
-      <View style={[s.stage, phase === 'error' && s.stageErr]}>
-        <View style={[s.safe, { paddingTop: Math.max(insets.top, 8), paddingBottom: Math.max(insets.bottom, 8) }]}>
-          {/* Top row: close + context label */}
+      <View style={s.stage}>
+        <DomeBackground />
+        <View
+          style={[
+            s.safe,
+            {
+              paddingTop: Math.max(insets.top, DOME_TOP) - 4,
+              paddingBottom: Math.max(insets.bottom, 34) + 6,
+            },
+          ]}
+        >
+          {/* Top bar: close · step dots */}
           <View style={s.topRow}>
-            <TouchableOpacity
-              style={[s.closeBtn, phase === 'syncing' && { opacity: 0.35 }]}
-              onPress={phase === 'syncing' ? runInBackground : cancelFlow}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="close" size={16} color="rgba(255,255,255,0.75)" />
-            </TouchableOpacity>
-            <Text style={[s.ctx, phase === 'error' && s.ctxErr]}>
-              {phase === 'waiting'
-                ? '01 · CONNECT'
-                : phase === 'granting'
-                ? '01 · GRANT ACCESS'
-                : phase === 'syncing'
-                ? '02 · UPLOADING'
-                : phase === 'done'
-                ? '03 · COMPLETE'
-                : '— · ERROR'}
-            </Text>
-            <View style={{ width: 32 }} />
+            <View style={s.topSide}>
+              <TouchableOpacity
+                onPress={phase === 'syncing' ? runInBackground : cancelFlow}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel={phase === 'syncing' ? 'Run in background' : 'Close'}
+              >
+                <Glass radius={22} style={s.closeBtn}>
+                  <Ionicons name={phase === 'syncing' ? 'chevron-down' : 'close'} size={19} color={Dome.fg1} />
+                </Glass>
+              </TouchableOpacity>
+            </View>
+            {dot > 0 ? (
+              <View style={s.dots} accessibilityRole="image" accessibilityLabel={`Step ${dot} of 3`}>
+                {[1, 2, 3].map((i) => <View key={i} style={[s.dot, i === dot && s.dotOn]} />)}
+              </View>
+            ) : <View />}
+            <View style={s.topSide} />
           </View>
 
-          {/* Hero */}
-          <View style={s.hero}>
-            {phase === 'waiting' && <ConnectScreen />}
-            {phase === 'granting' && <GrantInstructionsScreen />}
-            {phase === 'syncing' && (
-              <ImportingScreen
-                progressPct={progressPct}
+          {isErr ? (
+            <View style={{ flex: 1 }}>
+              <ErrorScreen
+                errorInfo={errorInfo}
                 fileIdx={fileIdx}
                 fileTotal={fileTotal}
-                fileSizeBytes={fileSizeBytes}
-                etaSec={etaSec}
-                stageLabel={stageLabel}
+                onPrimary={errorInfo?.kind === 'no-access' ? openGrantInstructions : retry}
+                onCancel={cancelFlow}
               />
-            )}
-            {phase === 'done' && (
-              // Complete is the one screen whose height varies: a summary grid,
-              // and a maintenance notice when the mic needs something. Centred
-              // while it fits, scrollable on a small phone when it doesn't.
-              <ScrollView
-                style={s.doneScroll}
-                contentContainerStyle={s.doneScrollInner}
-                showsVerticalScrollIndicator={false}
-              >
-                <CompleteScreen
-                  summary={summary}
-                  imported={imported}
-                  unmatched={unmatched}
-                  pendingReview={pendingReview}
-                  awaitingAudio={awaitingAudioCount}
-                  unplaceable={unplaceable}
-                  cutShort={cutShort}
-                  micSpace={micSpace}
-                  lowMicSpace={lowMicSpace}
-                />
-              </ScrollView>
-            )}
-            {phase === 'error' && (
-              <ErrorScreen errorInfo={errorInfo} fileIdx={fileIdx} fileTotal={fileTotal} />
-            )}
-          </View>
+            </View>
+          ) : (
+            <>
+              <View style={{ flex: 1 }}>
+                {phase === 'waiting' && <ConnectScreen />}
+                {phase === 'granting' && <GrantInstructionsScreen />}
+                {phase === 'syncing' && (
+                  <ImportingScreen
+                    progressPct={progressPct}
+                    fileIdx={fileIdx}
+                    fileTotal={fileTotal}
+                    fileSizeBytes={fileSizeBytes}
+                    etaSec={etaSec}
+                    stageLabel={stageLabel}
+                  />
+                )}
+                {phase === 'done' && (
+                  // Complete is the one screen whose height varies: a summary row,
+                  // and a maintenance notice when the mic needs something.
+                  // Scrollable on a small phone when it doesn't fit.
+                  <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }} showsVerticalScrollIndicator={false}>
+                    <CompleteScreen
+                      summary={summary}
+                      imported={imported}
+                      unmatched={unmatched}
+                      pendingReview={pendingReview}
+                      awaitingAudio={awaitingAudioCount}
+                      unplaceable={unplaceable}
+                      cutShort={cutShort}
+                      micSpace={micSpace}
+                      lowMicSpace={lowMicSpace}
+                    />
+                  </ScrollView>
+                )}
+              </View>
 
-          {/* Bottom actions */}
-          <View style={s.bottom}>
-            {phase === 'waiting' && (
-              <>
-                {micQuestionOpen ? (
+              {/* Bottom actions: the 58pt action, then a 44pt line */}
+              <View style={s.bottom}>
+                {phase === 'waiting' && (
                   <>
-                    <Text style={s.micQuestion}>Is your mic connected?</Text>
-                    <TouchableOpacity style={s.retryBtn} onPress={micConnectedCheck} activeOpacity={0.88}>
-                      <Ionicons name="hardware-chip" size={15} color="#0A0A0A" />
-                      <Text style={s.retryBtnText}>MIC IS CONNECTED</Text>
+                    {micQuestionOpen ? (
+                      <GoldButton
+                        label="My mic is connected"
+                        icon={<Ionicons name="hardware-chip-outline" size={18} color={Dome.onGold} />}
+                        onPress={micConnectedCheck}
+                        full
+                        height={58}
+                        style={s.cta}
+                        textStyle={s.ctaT}
+                      />
+                    ) : (
+                      <View style={s.status} accessibilityRole="progressbar">
+                        <ActivityIndicator size="small" color={Dome.info} />
+                        <Text style={s.statusT}>Waiting for your mic…</Text>
+                      </View>
+                    )}
+                    {helperVisible && !micQuestionOpen ? (
+                      <TouchableOpacity style={s.link} onPress={() => setMicQuestionOpen(true)} activeOpacity={0.6} accessibilityRole="button">
+                        <Text style={s.linkT}>Nothing happening?</Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <TouchableOpacity style={s.link} onPress={cancelFlow} activeOpacity={0.6} accessibilityRole="button">
+                        <Text style={s.linkT}>Cancel</Text>
+                      </TouchableOpacity>
+                    )}
+                  </>
+                )}
+                {phase === 'granting' && (
+                  <>
+                    <GoldButton
+                      label="Open Files"
+                      icon={<Ionicons name="folder-open" size={17} color={Dome.onGold} />}
+                      onPress={pickFolderFromInstructions}
+                      full
+                      height={58}
+                      style={s.cta}
+                      textStyle={s.ctaT}
+                    />
+                    <TouchableOpacity style={s.link} onPress={cancelFlow} activeOpacity={0.6} accessibilityRole="button">
+                      <Text style={s.linkT}>Cancel</Text>
                     </TouchableOpacity>
                   </>
-                ) : (
-                  helperVisible && (
-                    <TouchableOpacity onPress={() => setMicQuestionOpen(true)} activeOpacity={0.7}>
-                      <Text style={s.helperLink}>Nothing happening?</Text>
-                    </TouchableOpacity>
-                  )
                 )}
-                <TouchableOpacity onPress={cancelFlow} activeOpacity={0.7}>
-                  <Text style={s.ghostLink}>CANCEL</Text>
-                </TouchableOpacity>
-              </>
-            )}
-            {phase === 'granting' && (
-              <>
-                <TouchableOpacity style={s.retryBtn} onPress={pickFolderFromInstructions} activeOpacity={0.88}>
-                  <Ionicons name="folder-open" size={15} color="#0A0A0A" />
-                  <Text style={s.retryBtnText}>START</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={cancelFlow} activeOpacity={0.7}>
-                  <Text style={s.ghostLink}>CANCEL</Text>
-                </TouchableOpacity>
-              </>
-            )}
-            {phase === 'syncing' && (
-              <TouchableOpacity onPress={runInBackground} activeOpacity={0.7}>
-                <Text style={s.ghostLink}>RUN IN BACKGROUND</Text>
-              </TouchableOpacity>
-            )}
-            {phase === 'done' && (
-              <TouchableOpacity style={s.doneBtn} onPress={acknowledgeDone} activeOpacity={0.85}>
-                <Text style={s.doneBtnText}>DONE</Text>
-              </TouchableOpacity>
-            )}
-            {phase === 'error' && (
-              <>
-                {errorInfo?.kind === 'no-access' ? (
-                  <TouchableOpacity style={s.retryBtn} onPress={openGrantInstructions} activeOpacity={0.88}>
-                    <Ionicons name="folder-open" size={15} color="#0A0A0A" />
-                    <Text style={s.retryBtnText}>GRANT ACCESS</Text>
-                  </TouchableOpacity>
-                ) : (
-                  <TouchableOpacity style={s.retryBtn} onPress={retry} activeOpacity={0.88}>
-                    <Ionicons name="refresh" size={15} color="#0A0A0A" />
-                    <Text style={s.retryBtnText}>
-                      {errorInfo?.kind === 'disconnect' ? 'RETRY SYNC' : 'TRY AGAIN'}
-                    </Text>
-                  </TouchableOpacity>
+                {phase === 'syncing' && (
+                  <>
+                    <GhostButton label="Run in background" onPress={runInBackground} full height={58} textStyle={s.ghostT} style={s.ghost} />
+                    <View style={s.link} />
+                  </>
                 )}
-                <TouchableOpacity onPress={cancelFlow} activeOpacity={0.7}>
-                  <Text style={s.ghostLink}>CANCEL</Text>
-                </TouchableOpacity>
-              </>
-            )}
-          </View>
+                {phase === 'done' && (
+                  <>
+                    <GoldButton label="Done" onPress={acknowledgeDone} full height={58} style={s.cta} textStyle={s.ctaT} />
+                    <View style={s.link} />
+                  </>
+                )}
+              </View>
+            </>
+          )}
         </View>
       </View>
     </Modal>
   );
 }
 
+// The soft white light behind the hero (a 360pt radial, 7% white fading out
+// by 65%, centred 40% down the 264pt stage).
+function Halo() {
+  return (
+    <Svg pointerEvents="none" width={360} height={360} style={s.halo}>
+      <Defs>
+        <RadialGradient id="msHalo" cx="180" cy="180" r="180" gradientUnits="userSpaceOnUse">
+          <Stop offset="0" stopColor="#ffffff" stopOpacity="0.07" />
+          <Stop offset="0.65" stopColor="#ffffff" stopOpacity="0" />
+        </RadialGradient>
+      </Defs>
+      <Rect x="0" y="0" width="360" height="360" fill="url(#msHalo)" />
+    </Svg>
+  );
+}
+
+// Eyebrow (with a status dot), title and body, left-aligned under the hero.
+function Copy({ eyebrow, tone, title, children }) {
+  const dotColor = tone === 'ok' ? Dome.success : tone === 'err' ? Dome.danger : Dome.gold;
+  return (
+    <View style={s.copy}>
+      {!!eyebrow && (
+        <View style={s.eyebrowRow}>
+          <View style={[s.eyebrowDot, { backgroundColor: dotColor }]} />
+          {typeof eyebrow === 'string' ? <Text style={s.eyebrow}>{eyebrow}</Text> : eyebrow}
+        </View>
+      )}
+      <Text style={s.h1}>{title}</Text>
+      {children ? <Text style={s.p}>{children}</Text> : null}
+    </View>
+  );
+}
+
 // ─── Mic image with an optional badge overlay ────────────────────────────
 // `children` render BEHIND the mic (e.g. the orbital ring); `centerOverlay`
 // renders IN FRONT of it, centered (e.g. the offline / no-access badge).
-function MicArt({ children, dim, badge, badgeErr, badgeOk, centerOverlay }) {
+function MicArt({ children, dim, badge, badgeErr, badgeOk, centerOverlay, blur, compact }) {
   return (
-    <View style={s.micHero}>
-      {children}
-      <Image
-        source={MIC_IMG}
-        style={[s.micImg, dim && { opacity: 0.55 }]}
-        contentFit="contain"
-      />
-      {centerOverlay && (
-        <View style={s.centerOverlay} pointerEvents="none">
-          {centerOverlay}
-        </View>
-      )}
-      {badge && (
-        <View style={[s.badge, badgeErr && s.badgeErr, badgeOk && s.badgeOk]}>{badge}</View>
-      )}
+    <View style={[s.hero, compact && { height: 212 }]}>
+      <Halo />
+      <View style={s.micHero}>
+        {children}
+        <Image
+          source={MIC_IMG}
+          style={[s.micImg, dim && { opacity: 0.55 }]}
+          contentFit="contain"
+          blurRadius={blur ? 6 : 0}
+        />
+        {centerOverlay && (
+          <View style={s.centerOverlay} pointerEvents="none">
+            {centerOverlay}
+          </View>
+        )}
+        {badge && (
+          <View style={[s.badge, badgeErr && s.badgeErr, badgeOk && s.badgeOk]}>{badge}</View>
+        )}
+      </View>
     </View>
   );
 }
@@ -343,17 +414,9 @@ function ConnectScreen() {
         <Animated.View style={[s.pulse, ring(p1)]} pointerEvents="none" />
         <Animated.View style={[s.pulse, ring(p2)]} pointerEvents="none" />
       </MicArt>
-      <View style={s.copy}>
-        <View style={s.eyebrowRow}>
-          <View style={s.eyebrowDot} />
-          <Text style={s.eyebrow}>WAITING FOR MIC</Text>
-        </View>
-        <Text style={s.h2}>Plug in your receiver.</Text>
-        <Text style={s.p}>
-          Connect the USB-C dongle to your phone — we'll pick it up
-          automatically.
-        </Text>
-      </View>
+      <Copy eyebrow="Waiting for your mic" title="Plug in your receiver">
+        Connect the USB-C receiver to your phone. We pick it up on our own.
+      </Copy>
     </>
   );
 }
@@ -361,34 +424,32 @@ function ConnectScreen() {
 // ─── Grant access (guided folder-pick instructions) ─────────────────────
 function GrantInstructionsScreen() {
   return (
-    <View style={s.grantWrap}>
-      <View style={s.eyebrowRow}>
-        <View style={[s.eyebrowDot, { opacity: 1 }]} />
-        <Text style={s.eyebrow}>ONE-TIME SETUP</Text>
-      </View>
-      <Text style={s.grantTitle}>Point us to your mic.</Text>
-      <Text style={s.grantIntro}>Tap Start, then:</Text>
-      <View style={s.grantSteps}>
-        <View style={s.grantStep}>
-          <Text style={s.grantStepText}>
-            <Text style={s.grantStepNum}>1  </Text>Tap <Text style={s.grantStrong}>Browse</Text> at the bottom.
-          </Text>
-          <BrowseTabChip />
+    <>
+      <Copy eyebrow="One-time setup" title="Point us to your mic">Tap Open Files, then:</Copy>
+      <DomeCard tone="cool" style={s.listCard} contentStyle={s.listCardIn}>
+        <View style={s.row}>
+          <Text style={s.rowN}>1</Text>
+          <View style={s.rowBody}>
+            <Text style={s.rowT}>Tap Browse at the bottom</Text>
+            <View style={s.chip}><BrowseTabChip /></View>
+          </View>
         </View>
-        <View style={s.grantStep}>
-          <Text style={s.grantStepText}>
-            <Text style={s.grantStepNum}>2  </Text>Tap <Text style={s.grantStrong}>NO NAME</Text> under Locations.
-          </Text>
-          <NoNameChip />
-          <Text style={s.grantHint}>If NO NAME isn’t there, make sure the mic is turned on.</Text>
+        <View style={[s.row, s.rowLine]}>
+          <Text style={s.rowN}>2</Text>
+          <View style={s.rowBody}>
+            <Text style={s.rowT}>Tap NO NAME under Locations</Text>
+            <View style={s.chip}><NoNameChip /></View>
+            <Text style={s.rowS}>If NO NAME isn’t there, make sure the mic is on.</Text>
+          </View>
         </View>
-        <View style={s.grantStep}>
-          <Text style={s.grantStepText}>
-            <Text style={s.grantStepNum}>3  </Text>Tap <Text style={s.grantStrong}>Open</Text> at the top-right.
-          </Text>
+        <View style={[s.row, s.rowLine]}>
+          <Text style={s.rowN}>3</Text>
+          <View style={s.rowBody}>
+            <Text style={s.rowT}>Tap Open at the top right</Text>
+          </View>
         </View>
-      </View>
-    </View>
+      </DomeCard>
+    </>
   );
 }
 
@@ -401,13 +462,13 @@ function ImportingScreen({ progressPct, fileIdx, fileTotal, fileSizeBytes, etaSe
       <MicArt>
         <View style={s.orbit} pointerEvents="none">
           <Svg viewBox="0 0 100 100" width="100%" height="100%" style={{ transform: [{ rotate: '-90deg' }] }}>
-            <Circle cx="50" cy="50" r="48" stroke="rgba(255,255,255,0.06)" strokeWidth="1" fill="none" />
+            <Circle cx="50" cy="50" r="48" stroke="rgba(255,255,255,0.12)" strokeWidth="0.6" fill="none" />
             <Circle
               cx="50"
               cy="50"
               r="48"
-              stroke={GOLD_500}
-              strokeWidth="1.5"
+              stroke={Dome.gold}
+              strokeWidth="1.2"
               fill="none"
               strokeLinecap="round"
               strokeDasharray={dash}
@@ -415,13 +476,15 @@ function ImportingScreen({ progressPct, fileIdx, fileTotal, fileSizeBytes, etaSe
           </Svg>
         </View>
       </MicArt>
-      <View style={s.progressStack}>
-        <PulseText style={s.progressEyebrow}>{(stageLabel || 'Preparing…').toUpperCase()}</PulseText>
-        <Text style={s.bigNum}>
-          {Math.round(progressPct)}
+      <View style={s.copy}>
+        <View style={s.eyebrowRow}>
+          <View style={[s.eyebrowDot, { backgroundColor: Dome.gold }]} />
+          <PulseText style={s.eyebrow}>{stageLabel || 'Preparing…'}</PulseText>
+        </View>
+        <View style={s.bigRow}>
+          <Text style={s.bigNum} allowFontScaling={false}>{Math.round(progressPct)}</Text>
           <Text style={s.bigNumPct}>%</Text>
-        </Text>
-        <View style={s.thinLine} />
+        </View>
         <View style={s.thinBar}>
           <View style={[s.thinBarFill, { width: `${Math.max(3, progressPct)}%` }]} />
         </View>
@@ -429,7 +492,7 @@ function ImportingScreen({ progressPct, fileIdx, fileTotal, fileSizeBytes, etaSe
           <Text style={s.detailsText}>
             {fileTotal > 0 ? (
               <>
-                <Text style={s.detailsB}>{String(fileIdx).padStart(2, '0')}</Text> of {fileTotal}
+                <Text style={s.detailsB}>{fileIdx}</Text> of {fileTotal}
               </>
             ) : (
               'Preparing…'
@@ -437,14 +500,18 @@ function ImportingScreen({ progressPct, fileIdx, fileTotal, fileSizeBytes, etaSe
           </Text>
           {eta ? <Text style={s.detailsText}>{eta}</Text> : null}
         </View>
-        {fileTotal > 0 && (
-          <View style={s.fileChip}>
-            <Ionicons name="arrow-down" size={11} color={GOLD_500} />
-            <Text style={s.fileChipName}>Recording {fileIdx} of {fileTotal}</Text>
-            <Text style={s.fileChipSize}>{fmtSize(fileSizeBytes)}</Text>
-          </View>
-        )}
       </View>
+      {fileTotal > 0 && (
+        <View style={s.list}>
+          <View style={s.row}>
+            <View style={s.rowIcon}><Ionicons name="arrow-down" size={15} color={Dome.gold} /></View>
+            <View style={s.rowBody}>
+              <Text style={s.rowT}>Recording {fileIdx} of {fileTotal}</Text>
+              <Text style={s.rowS}>{fmtSize(fileSizeBytes)}</Text>
+            </View>
+          </View>
+        </View>
+      )}
     </>
   );
 }
@@ -485,46 +552,42 @@ function CompleteScreen({
   return (
     <>
       <MicArt
+        compact={!!(cutShort || lowMicSpace) && !noneNew}
         badgeOk={!stranded}
         badge={
           stranded ? (
-            <Ionicons name="time" size={16} color="#0A0A0A" />
+            <Ionicons name="time" size={17} color={Dome.onGold} />
           ) : (
-            <Ionicons name="checkmark" size={18} color="#fff" />
+            <Ionicons name="checkmark" size={18} color={Dome.bg} />
           )
         }
       >
         <View style={s.orbit} pointerEvents="none">
           <Svg viewBox="0 0 100 100" width="100%" height="100%" style={{ transform: [{ rotate: '-90deg' }] }}>
-            <Circle cx="50" cy="50" r="48" stroke="rgba(255,255,255,0.06)" strokeWidth="1" fill="none" />
-            <Circle cx="50" cy="50" r="48" stroke={stranded ? GOLD_500 : GREEN} strokeWidth="1.5" fill="none" strokeLinecap="round" />
+            <Circle cx="50" cy="50" r="48" stroke="rgba(255,255,255,0.12)" strokeWidth="0.6" fill="none" />
+            <Circle cx="50" cy="50" r="48" stroke={stranded ? Dome.gold : Dome.success} strokeWidth="1.2" fill="none" strokeLinecap="round" />
           </Svg>
         </View>
       </MicArt>
-      <View style={s.copy}>
-        <View style={s.eyebrowRow}>
-          <View style={[s.eyebrowDot, !stranded && s.eyebrowDotOk, { opacity: 1 }]} />
-          <Text style={[s.eyebrow, !stranded && s.eyebrowOk]}>
-            {stranded ? 'NOTHING NEW' : 'ALL DONE'}
-          </Text>
-        </View>
-        <Text style={s.h2}>{stranded ? 'Still waiting.' : noneNew ? 'Up to date.' : 'Synced.'}</Text>
-        <Text style={s.p}>
-          {stranded
-            ? unplaceable > 0
-              ? `${awaitingAudio} ${one ? 'lesson is' : 'lessons are'} still waiting, and the ${unplaceable === 1 ? 'recording' : `${unplaceable} recordings`} on the mic ${oneOff ? "doesn't" : "don't"} match ${one ? 'its' : 'their'} length. Check the mic is the one you taught with.`
-              : `Nothing new on the mic, and ${awaitingAudio} ${one ? 'lesson is' : 'lessons are'} still waiting for ${one ? 'its' : 'their'} audio. Check the mic is the one you taught with — ${one ? "its file isn't" : "their files aren't"} on it yet.`
-            : noneNew
-              ? "Nothing new on the mic — everything's already imported."
-              : `${files} ${files === 1 ? 'recording' : 'recordings'} landed safely.${tail}`}
-        </Text>
-      </View>
+      <Copy
+        tone={stranded ? 'gold' : 'ok'}
+        eyebrow={stranded ? 'Nothing new' : 'All done'}
+        title={stranded ? 'Still waiting' : noneNew ? 'Up to date' : 'Synced'}
+      >
+        {stranded
+          ? unplaceable > 0
+            ? `${awaitingAudio} ${one ? 'lesson is' : 'lessons are'} still waiting, and the ${unplaceable === 1 ? 'recording' : `${unplaceable} recordings`} on the mic ${oneOff ? "doesn't" : "don't"} match ${one ? 'its' : 'their'} length. Check the mic is the one you taught with.`
+            : `Nothing new on the mic, and ${awaitingAudio} ${one ? 'lesson is' : 'lessons are'} still waiting for ${one ? 'its' : 'their'} audio. Check the mic is the one you taught with — ${one ? "its file isn't" : "their files aren't"} on it yet.`
+          : noneNew
+            ? "Nothing new on the mic — everything's already imported."
+            : `${files} ${files === 1 ? 'recording' : 'recordings'} landed safely.${tail}`}
+      </Copy>
       {(cutShort || lowMicSpace) && (
-        <View style={s.notice}>
+        <DomeCard tone="warm" style={s.noticeCard} contentStyle={s.notice}>
           <Ionicons
-            name={cutShort ? 'battery-dead' : 'save-outline'}
-            size={15}
-            color={GOLD_500}
+            name={cutShort ? 'battery-dead-outline' : 'save-outline'}
+            size={18}
+            color={Dome.gold}
             style={s.noticeIc}
           />
           <Text style={s.noticeTxt}>
@@ -549,49 +612,50 @@ function CompleteScreen({
               </>
             )}
           </Text>
-        </View>
+        </DomeCard>
       )}
       {!noneNew && summary && (
-        <View style={s.summaryGrid}>
-          <View style={s.summaryCell}>
-            <Text style={s.summaryN}>{summary.files}</Text>
-            <Text style={s.summaryL}>FILES</Text>
-          </View>
-          <View style={[s.summaryCell, s.summaryDivider]}>
-            <Text style={s.summaryN}>{fmtRuntime(summary.runtimeSec)}</Text>
-            <Text style={s.summaryL}>RUNTIME</Text>
-          </View>
-          <View style={s.summaryCell}>
-            <Text style={s.summaryN}>{fmtSize(summary.sizeBytes)}</Text>
-            <Text style={s.summaryL}>SIZE</Text>
-          </View>
+        <View style={s.summaryRow}>
+          {[
+            [summary.files, summary.files === 1 ? 'file' : 'files'],
+            [fmtRuntime(summary.runtimeSec), 'runtime'],
+            [fmtSize(summary.sizeBytes), 'size'],
+          ].map(([n, label]) => (
+            <DomeCard key={label} tone="cool" style={s.summaryCard} contentStyle={s.summaryIn}>
+              <Text style={s.summaryN} numberOfLines={1} adjustsFontSizeToFit>{n}</Text>
+              <Text style={s.summaryL}>{label}</Text>
+            </DomeCard>
+          ))}
         </View>
       )}
+      <View style={s.spacer} />
     </>
   );
 }
 
 // ─── Error ───────────────────────────────────────────────────────────────
-function ErrorScreen({ errorInfo, fileIdx, fileTotal }) {
+// The mic behind a scrim, and a sheet: what happened, what it means, the
+// detail, then the one action and Cancel.
+function ErrorScreen({ errorInfo, fileIdx, fileTotal, onPrimary, onCancel }) {
   const kind = errorInfo?.kind ?? 'generic';
   const remaining = fileTotal > 0 ? Math.max(0, fileTotal - fileIdx) : 0;
 
   const heading =
     kind === 'disconnect'
-      ? 'Mic disconnected.'
+      ? 'Mic disconnected'
       : kind === 'offline'
-      ? 'No internet connection.'
+      ? 'No internet connection'
       : kind === 'no-access'
-      ? 'Mic access needed.'
-      : "We couldn't finish.";
+      ? 'Mic access needed'
+      : "We couldn't finish";
   const eyebrow =
     kind === 'disconnect'
-      ? 'SYNC INTERRUPTED'
+      ? 'Sync interrupted'
       : kind === 'offline'
-      ? 'OFFLINE'
+      ? 'Offline'
       : kind === 'no-access'
-      ? 'ACCESS LOST'
-      : 'SOMETHING WENT WRONG';
+      ? 'Access lost'
+      : 'Something went wrong';
   const body =
     kind === 'disconnect'
       ? 'We saved what we imported so far. Reconnect the receiver and pick up where we left off.'
@@ -603,7 +667,7 @@ function ErrorScreen({ errorInfo, fileIdx, fileTotal }) {
   const detail =
     kind === 'disconnect'
       ? fileTotal > 0
-        ? `${String(fileIdx).padStart(2, '0')} of ${fileTotal} imported before disconnect. ${remaining} remaining.`
+        ? `${fileIdx} of ${fileTotal} imported before disconnect. ${remaining} remaining.`
         : 'The mic was unplugged mid-import.'
       : kind === 'offline'
       ? "Nothing's lost. Keep the app open and we'll finish the moment the connection returns."
@@ -612,22 +676,26 @@ function ErrorScreen({ errorInfo, fileIdx, fileTotal }) {
       : errorInfo?.message || 'Import failed unexpectedly.';
   const code =
     kind === 'disconnect'
-      ? 'ERR · USB-C LINK LOST'
+      ? 'USB-C link lost'
       : kind === 'offline'
-      ? 'ERR · NETWORK UNREACHABLE'
+      ? 'Network unreachable'
       : kind === 'no-access'
-      ? 'ERR · FOLDER ACCESS LOST'
-      : 'ERR · IMPORT FAILED';
+      ? 'Folder access lost'
+      : 'Import failed';
+  const action =
+    kind === 'no-access' ? 'Grant access' : kind === 'disconnect' ? 'Retry sync' : 'Try again';
+  const actionIcon = kind === 'no-access' ? 'folder-open' : 'refresh';
 
   // offline + no-access show a centered badge over a dimmed mic instead of the
   // red orbital arc.
-  const centerBadge = kind === 'offline' ? 'cloud-offline' : kind === 'no-access' ? 'folder-open' : null;
+  const centerBadge = kind === 'offline' ? 'cloud-offline-outline' : kind === 'no-access' ? 'folder-open-outline' : null;
   const dimMic = kind === 'offline' || kind === 'no-access';
 
   return (
     <>
       <MicArt
         dim={dimMic}
+        blur
         badgeErr
         badge={
           centerBadge ? null : (
@@ -645,13 +713,13 @@ function ErrorScreen({ errorInfo, fileIdx, fileTotal }) {
         {!centerBadge && (
           <View style={s.orbit} pointerEvents="none">
             <Svg viewBox="0 0 100 100" width="100%" height="100%" style={{ transform: [{ rotate: '-90deg' }] }}>
-              <Circle cx="50" cy="50" r="48" stroke="rgba(255,255,255,0.06)" strokeWidth="1" fill="none" />
+              <Circle cx="50" cy="50" r="48" stroke="rgba(255,255,255,0.12)" strokeWidth="0.6" fill="none" />
               <Circle
                 cx="50"
                 cy="50"
                 r="48"
-                stroke={RED}
-                strokeWidth="1.5"
+                stroke={Dome.danger}
+                strokeWidth="1.2"
                 fill="none"
                 strokeLinecap="round"
                 strokeDasharray={`${0.44 * RING_C} ${RING_C}`}
@@ -660,377 +728,166 @@ function ErrorScreen({ errorInfo, fileIdx, fileTotal }) {
           </View>
         )}
       </MicArt>
-      <View style={s.copy}>
-        <View style={s.eyebrowRow}>
-          <View style={[s.eyebrowDot, s.eyebrowDotErr]} />
-          <Text style={[s.eyebrow, s.eyebrowErr]}>{eyebrow}</Text>
+      {/* Dims everything behind the sheet, the top bar's band included */}
+      <View style={s.scrim} pointerEvents="none" />
+      <View style={s.spacer} />
+      <DomeCard tone="cool" radius={34} style={s.errSheet} contentStyle={s.errIn}>
+        <View style={s.errHead}>
+          <View style={s.eyebrowRow}>
+            <View style={[s.eyebrowDot, { backgroundColor: Dome.danger }]} />
+            <Text style={s.eyebrow}>{eyebrow}</Text>
+          </View>
+          <Text style={s.errH}>{heading}</Text>
+          <Text style={s.errP}>{body}</Text>
         </View>
-        <Text style={s.h2}>{heading}</Text>
-        <Text style={s.p}>{body}</Text>
-      </View>
-      <View style={s.errDetail}>
-        <Ionicons name="information-circle-outline" size={13} color={RED_SOFT} style={{ marginTop: 1 }} />
-        <View style={{ flex: 1 }}>
-          <Text style={s.errDetailText}>{detail}</Text>
-          <Text style={s.errCode}>{code}</Text>
+        <View style={s.list}>
+          <View style={s.row}>
+            <View style={s.rowIcon}><Ionicons name="information-circle-outline" size={18} color={RED_SOFT} /></View>
+            <View style={s.rowBody}>
+              <Text style={s.rowT}>{code}</Text>
+              <Text style={s.rowS}>{detail}</Text>
+            </View>
+          </View>
         </View>
-      </View>
+        <View style={s.errAct}>
+          <GoldButton
+            label={action}
+            icon={<Ionicons name={actionIcon} size={17} color={Dome.onGold} />}
+            onPress={onPrimary}
+            full
+            height={58}
+            style={s.cta}
+            textStyle={s.ctaT}
+          />
+          <TouchableOpacity style={s.link} onPress={onCancel} activeOpacity={0.6} accessibilityRole="button">
+            <Text style={s.linkT}>Cancel</Text>
+          </TouchableOpacity>
+        </View>
+      </DomeCard>
     </>
   );
 }
 
 const s = StyleSheet.create({
-  stage: { flex: 1, backgroundColor: '#060606' },
-  stageErr: { backgroundColor: '#0A0606' },
+  stage: { flex: 1, backgroundColor: Dome.bg },
   safe: { flex: 1 },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 6,
-    paddingBottom: 8,
-  },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 0.5,
-    borderColor: 'rgba(255,255,255,0.12)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ctx: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 9.5,
-    letterSpacing: 2,
-    color: 'rgba(255,255,255,0.35)',
-  },
-  ctxErr: { color: RED_SOFT },
-  hero: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-  },
-  bottom: { paddingHorizontal: 20, paddingBottom: 8, alignItems: 'center' },
-  // flex:1 so the ScrollView fills the hero and scrolls INSIDE it; without it
-  // a tall Complete screen would overflow the hero instead of scrolling.
-  doneScroll: { flex: 1, alignSelf: 'stretch' },
-  doneScrollInner: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 8 },
 
-  micHero: {
-    width: 200,
-    height: 200,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  topRow: { height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Dome.side, zIndex: 6 },
+  topSide: { width: 56, height: 44, justifyContent: 'center' },
+  closeBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  dots: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.4)' },
+  dotOn: { width: 20, backgroundColor: Dome.goldDeep },
+
+  // Hero: the 264pt stage, its halo, the mic in a 200pt frame
+  hero: { height: 264, alignItems: 'center', justifyContent: 'center', flexShrink: 1000, minHeight: 150 },
+  halo: { position: 'absolute', left: '50%', top: '40%', marginLeft: -180, marginTop: -180 },
+  micHero: { width: 200, height: 200, alignItems: 'center', justifyContent: 'center' },
   micImg: { width: 150, height: 150 },
   orbit: { position: 'absolute', width: 200, height: 200 },
   pulse: {
     position: 'absolute',
     width: 200,
     height: 200,
-    borderRadius: 32,
-    borderWidth: 0.5,
-    borderColor: 'rgba(232,181,48,0.35)',
+    borderRadius: 100,
+    borderWidth: 1,
+    borderColor: 'rgba(240,194,74,0.35)',
   },
   badge: {
     position: 'absolute',
-    bottom: 20,
-    right: 20,
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: GOLD_300,
+    top: 22,
+    right: 22,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: Dome.gold,
+    borderWidth: 3,
+    borderColor: Dome.bg,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeErr: { backgroundColor: RED },
-  badgeOk: { backgroundColor: GREEN },
+  badgeErr: { backgroundColor: Dome.danger },
+  badgeOk: { backgroundColor: Dome.success },
   // Fills the mic frame and centers whatever it holds, ON TOP of the (dimmed)
   // mic — used for the offline / no-access badge.
-  centerOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  centerOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
   centerBadgeCircle: {
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: 'rgba(212,69,69,0.20)',
-    borderWidth: 0.5,
-    borderColor: 'rgba(212,69,69,0.35)',
+    backgroundColor: 'rgba(208,106,90,0.20)',
+    borderWidth: 1,
+    borderColor: 'rgba(208,106,90,0.35)',
     alignItems: 'center',
     justifyContent: 'center',
   },
 
-  copy: { marginTop: 30, alignItems: 'center', maxWidth: 300 },
-  eyebrowRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 10 },
-  eyebrowDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: GOLD_500 },
-  eyebrowDotErr: { backgroundColor: RED_SOFT },
-  eyebrowDotOk: { backgroundColor: GREEN },
-  eyebrow: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 9.5,
-    letterSpacing: 3,
-    color: GOLD_500,
-  },
-  eyebrowErr: { color: RED_SOFT },
-  eyebrowOk: { color: GREEN },
-  h2: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 30,
-    color: '#fff',
-    letterSpacing: -0.6,
-    textAlign: 'center',
-    marginBottom: 12,
-  },
-  p: {
-    fontFamily: Fonts.regular,
-    fontSize: 13.5,
-    lineHeight: 21,
-    color: 'rgba(255,255,255,0.5)',
-    textAlign: 'center',
-  },
+  // Copy
+  copy: { paddingTop: 8, paddingHorizontal: Dome.textSide, gap: 8 },
+  eyebrowRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  eyebrowDot: { width: 6, height: 6, borderRadius: 3 },
+  eyebrow: { fontFamily: Fonts.regular, fontSize: 13.5, letterSpacing: 0.27, color: Dome.fg2 },
+  h1: { fontFamily: Fonts.medium, fontSize: 29, lineHeight: 34, letterSpacing: -0.3, color: Dome.fg1 },
+  p: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 24, color: Dome.fg2, marginTop: 4 },
+  spacer: { flexGrow: 1, flexShrink: 0, flexBasis: 24 },
 
-  // ─── Grant-access instructions ──────────────────────────────────────
-  grantWrap: { alignItems: 'center', maxWidth: 320, paddingHorizontal: 4 },
-  grantTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 26,
-    color: '#fff',
-    letterSpacing: -0.5,
-    textAlign: 'center',
-    marginTop: 10,
-    marginBottom: 40,
+  // Lists: a DomeCard (instructions) or a sunk box (details)
+  listCard: { marginTop: 24, marginHorizontal: Dome.side },
+  listCardIn: { paddingVertical: 1 },
+  list: {
+    marginTop: 20, marginHorizontal: Dome.side, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.26)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)',
   },
-  grantIntro: {
-    fontFamily: Fonts.regular,
-    fontSize: 13.5,
-    color: 'rgba(255,255,255,0.5)',
-    textAlign: 'center',
-    marginBottom: 18,
-  },
-  grantSteps: { alignSelf: 'stretch', gap: 14 },
-  grantStep: { alignItems: 'center', gap: 8 },
-  grantStepText: {
-    fontFamily: Fonts.medium,
-    fontSize: 14,
-    color: 'rgba(255,255,255,0.85)',
-    lineHeight: 20,
-    textAlign: 'center',
-    alignSelf: 'stretch',
-  },
-  grantStepNum: { fontFamily: Fonts.semiBold, color: GOLD_500 },
-  grantStrong: { fontFamily: Fonts.semiBold, color: GOLD_500 },
-  grantHint: {
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.42)',
-    lineHeight: 16,
-    textAlign: 'center',
-  },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 15, paddingLeft: 20, paddingRight: 18 },
+  rowLine: { borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.10)' },
+  rowN: { width: 18, fontFamily: Fonts.medium, fontSize: 18, color: Dome.fg1 },
+  rowIcon: { width: 18, alignItems: 'center' },
+  rowBody: { flex: 1, minWidth: 0, gap: 2 },
+  rowT: { fontFamily: Fonts.medium, fontSize: 16, letterSpacing: -0.2, color: Dome.fg1 },
+  rowS: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: Dome.fg2 },
+  chip: { marginTop: 8, marginBottom: 2 },
 
-  progressStack: { marginTop: 26, alignItems: 'center', width: '100%', maxWidth: 300 },
-  progressEyebrow: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 9.5,
-    letterSpacing: 3,
-    color: GOLD_500,
-    marginBottom: 6,
-  },
-  bigNum: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 62,
-    color: '#fff',
-    letterSpacing: -2,
-    includeFontPadding: false,
-  },
-  bigNumPct: { fontSize: 22, color: 'rgba(255,255,255,0.35)' },
-  thinLine: {
-    height: 1,
-    alignSelf: 'stretch',
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    marginVertical: 14,
-  },
-  thinBar: {
-    height: 3,
-    alignSelf: 'stretch',
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    overflow: 'hidden',
-    marginBottom: 12,
-  },
-  thinBarFill: { height: '100%', borderRadius: 999, backgroundColor: GOLD_500 },
-  detailsRow: { flexDirection: 'row', justifyContent: 'space-between', alignSelf: 'stretch' },
-  detailsText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 10,
-    letterSpacing: 1,
-    color: 'rgba(255,255,255,0.4)',
-    textTransform: 'uppercase',
-  },
-  detailsB: { color: 'rgba(255,255,255,0.85)' },
-  fileChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    alignSelf: 'stretch',
-    marginTop: 14,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.03)',
-    borderWidth: 0.5,
-    borderColor: 'rgba(255,255,255,0.06)',
-  },
-  fileChipName: {
-    flex: 1,
-    fontFamily: Fonts.medium,
-    fontSize: 11,
-    color: 'rgba(255,255,255,0.6)',
-  },
-  fileChipSize: { fontFamily: Fonts.medium, fontSize: 11, color: 'rgba(255,255,255,0.35)' },
+  // Importing
+  bigRow: { flexDirection: 'row', alignItems: 'flex-start', marginTop: 2 },
+  bigNum: { fontFamily: DomeType.numeric, fontSize: 60, lineHeight: 80, marginVertical: -10, letterSpacing: -2.5, color: Dome.fg1 },
+  bigNumPct: { fontFamily: Fonts.regular, fontSize: 22, color: Dome.fg2, marginTop: 8, marginLeft: 6 },
+  thinBar: { height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.12)', overflow: 'hidden', marginTop: 14 },
+  thinBarFill: { height: '100%', borderRadius: 2, backgroundColor: Dome.gold },
+  detailsRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  detailsText: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
+  detailsB: { fontFamily: Fonts.medium, color: Dome.fg1 },
 
   // Mic maintenance, said once and only when true: a recording that stopped
   // before its lesson did, or a card with almost no room left.
-  notice: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    marginTop: 18,
-    alignSelf: 'center',
-    width: '100%',
-    maxWidth: 300,
-    borderRadius: 14,
-    backgroundColor: 'rgba(232,181,48,0.08)',
-    borderWidth: 0.5,
-    borderColor: 'rgba(232,181,48,0.22)',
-    paddingVertical: 12,
-    paddingHorizontal: 13,
-  },
-  noticeIc: { marginTop: 1.5 },
-  noticeTxt: {
-    flex: 1,
-    fontFamily: Fonts.regular,
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: 'rgba(255,255,255,0.62)',
-  },
-  noticeStrong: { fontFamily: Fonts.semiBold, color: 'rgba(255,255,255,0.92)' },
+  noticeCard: { marginTop: 20, marginHorizontal: Dome.side },
+  notice: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 16, paddingLeft: 19, paddingRight: 19 },
+  noticeIc: { marginTop: 1 },
+  noticeTxt: { flex: 1, fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: Dome.fg2 },
+  noticeStrong: { fontFamily: Fonts.medium, color: Dome.fg1 },
 
-  summaryGrid: {
-    flexDirection: 'row',
-    marginTop: 24,
-    alignSelf: 'center',
-    width: '100%',
-    maxWidth: 300,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.03)',
-    borderWidth: 0.5,
-    borderColor: 'rgba(255,255,255,0.08)',
-    paddingVertical: 14,
-  },
-  summaryCell: { flex: 1, alignItems: 'center', gap: 4 },
-  summaryDivider: {
-    borderLeftWidth: 0.5,
-    borderRightWidth: 0.5,
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
-  summaryN: { fontFamily: Fonts.semiBold, fontSize: 19, color: '#fff', letterSpacing: -0.4 },
-  summaryL: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 8.5,
-    letterSpacing: 2,
-    color: 'rgba(255,255,255,0.4)',
-  },
+  summaryRow: { flexDirection: 'row', gap: 10, paddingHorizontal: Dome.side, marginTop: 20 },
+  summaryCard: { flex: 1, height: 92 },
+  summaryIn: { flex: 1, justifyContent: 'space-between', paddingVertical: 17, paddingHorizontal: 17 },
+  summaryN: { fontFamily: Fonts.medium, fontSize: 24, lineHeight: 30, color: Dome.fg1 },
+  summaryL: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 19, color: Dome.fg2 },
 
-  errDetail: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 22,
-    alignSelf: 'center',
-    width: '100%',
-    maxWidth: 300,
-    padding: 14,
-    borderRadius: 12,
-    backgroundColor: 'rgba(212,69,69,0.06)',
-    borderWidth: 0.5,
-    borderColor: 'rgba(212,69,69,0.28)',
-  },
-  errDetailText: {
-    fontFamily: Fonts.medium,
-    fontSize: 11.5,
-    lineHeight: 17,
-    color: RED_SOFT,
-  },
-  errCode: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 9,
-    letterSpacing: 1.2,
-    color: 'rgba(255,140,140,0.6)',
-    marginTop: 5,
-  },
+  // Error sheet
+  scrim: { position: 'absolute', left: 0, right: 0, top: -200, bottom: 0, backgroundColor: 'rgba(5,7,11,0.45)' },
+  errSheet: { marginHorizontal: 8 },
+  errIn: { paddingTop: 29, paddingBottom: 9 }, // + the card's 1pt rim
+  errHead: { paddingHorizontal: 24, gap: 12 },
+  errH: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 31, letterSpacing: -0.3, color: Dome.fg1 },
+  errP: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 24, color: Dome.fg2 },
+  errAct: { paddingTop: 24, paddingHorizontal: Dome.side, gap: 4 },
 
-  ghostLink: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,
-    letterSpacing: 2,
-    color: 'rgba(255,255,255,0.4)',
-    paddingVertical: 14,
-    textAlign: 'center',
-  },
-  helperLink: {
-    fontFamily: Fonts.medium,
-    fontSize: 12.5,
-    color: GOLD_500,
-    textDecorationLine: 'underline',
-    textAlign: 'center',
-    paddingVertical: 12,
-  },
-  micQuestion: {
-    fontFamily: Fonts.medium,
-    fontSize: 13.5,
-    color: 'rgba(255,255,255,0.72)',
-    textAlign: 'center',
-    marginBottom: 12,
-  },
-  doneBtn: {
-    alignSelf: 'stretch',
-    paddingVertical: 16,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderWidth: 0.5,
-    borderColor: 'rgba(255,255,255,0.14)',
-    alignItems: 'center',
-  },
-  doneBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    letterSpacing: 2,
-    color: '#fff',
-  },
-  retryBtn: {
-    flexDirection: 'row',
-    alignSelf: 'stretch',
-    gap: 8,
-    paddingVertical: 16,
-    borderRadius: 14,
-    backgroundColor: GOLD_500,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  retryBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    letterSpacing: 1.5,
-    color: '#0A0A0A',
-  },
+  // Bottom
+  bottom: { paddingHorizontal: Dome.side, gap: 4 },
+  cta: { shadowOpacity: 0.45, shadowRadius: 15, shadowOffset: { width: 0, height: 14 } },
+  ctaT: { fontSize: 18, letterSpacing: 0 },
+  ghost: { borderColor: 'rgba(255,255,255,0.42)' },
+  ghostT: { fontSize: 18, letterSpacing: 0 },
+  link: { height: 44, alignItems: 'center', justifyContent: 'center' },
+  linkT: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.link },
+  status: { height: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 },
+  statusT: { fontFamily: Fonts.medium, fontSize: 16, color: 'rgba(255,255,255,0.85)' },
 });

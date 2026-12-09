@@ -18,16 +18,18 @@ import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { BlurView } from 'expo-blur';
 import Svg, { Path } from 'react-native-svg';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
+import { DomeCard, Initials } from './dome';
 
-const T = { gold: '#E8B530', ink: '#0A0A0A' };
+// Dome tokens (the card sits on the Dome ground, as a cool DomeCard).
+const T = { gold: Dome.gold, ink: Dome.onGold };
 const D = {
-  bg: '#0A0A0A', on: '#FFFFFF', on2: 'rgba(255,255,255,0.70)',
-  // the comp greys locked rows to .45 white, which is exactly 4.50:1 — the
-  // minimum with no margin. These are information, not disabled controls.
-  on3: 'rgba(255,255,255,0.56)',
-  line: 'rgba(255,255,255,0.12)',
-  chip: 'rgba(255,255,255,0.10)', chipEdge: 'rgba(255,255,255,0.20)',
+  on: Dome.fg1, on2: Dome.fg2,
+  on3: Dome.fg2, // locked rows: information, not disabled controls
+  line: Dome.hairline,
+  chip: 'rgba(255,255,255,0.06)', chipEdge: 'rgba(255,255,255,0.18)',
 };
 const AXES = ['Technique', 'Musicality', 'Mental', 'Performance'];
 export const UNLOCK_HOW_I_TEACH = 4;
@@ -130,9 +132,9 @@ export default function CoachCard({ card, locked, observed, preview }) {
     .map((x) => ({ k: CATEGORY_LABEL[x.name] || x.name, v: pct(x.count, catTotal) }));
 
   return (
-    <View style={s.ccard}>
+    <DomeCard tone="cool" radius={28} contentStyle={s.ccard}>
       <View style={s.chead}>
-        <View style={s.cav}><Text style={s.cavT}>{initials || 'YN'}</Text></View>
+        <Initials initials={initials || 'YN'} size={44} gold />
         <View style={s.cwho}>
           <Text style={s.cname} numberOfLines={1}>{c.name || 'Your name'}</Text>
           <Text style={s.ccred} numberOfLines={1}>{c.credential || 'Dance coach'}</Text>
@@ -226,52 +228,53 @@ export default function CoachCard({ card, locked, observed, preview }) {
       </Block>
 
       <View style={s.cfoot}>
-        <Veil on={locked} style={s.cbtn}><Text style={s.cbtnT}>Get in touch</Text></Veil>
-        <Text style={s.cby}>COACH CARD BY INBETWEEN</Text>
+        <Veil on={locked} style={s.cbtn}>
+          <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={StyleSheet.absoluteFill} />
+          <Text style={s.cbtnT}>Get in touch</Text>
+        </Veil>
+        <Text style={s.cby}>Coach card by InBetween</Text>
       </View>
-    </View>
+    </DomeCard>
   );
 }
 
 const s = StyleSheet.create({
-  ccard: { backgroundColor: D.bg, borderRadius: 18, padding: 20, gap: 14 },
+  ccard: { padding: 23, gap: 14 }, // 22 + the card's 1pt rim
   chead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  cav: { width: 42, height: 42, borderRadius: 21, backgroundColor: T.gold, alignItems: 'center', justifyContent: 'center' },
-  cavT: { fontFamily: Fonts.extraBold, fontSize: 14, color: T.ink },
   cwho: { flex: 1, minWidth: 0, gap: 2 },
-  cname: { fontFamily: Fonts.semiBold, fontSize: 18, letterSpacing: -0.36, color: D.on },
-  ccred: { fontFamily: Fonts.regular, fontSize: 12, color: D.on2 },
-  cess: { fontFamily: Fonts.medium, fontSize: 15.5, lineHeight: 22, letterSpacing: -0.16, color: T.gold },
+  cname: { fontFamily: Fonts.medium, fontSize: 20, lineHeight: 25, color: D.on },
+  ccred: { fontFamily: Fonts.regular, fontSize: 14, color: D.on2 },
+  cess: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 24, color: T.gold },
   cwords: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  cword: { borderRadius: 999, paddingVertical: 6, paddingHorizontal: 11, borderWidth: 1, borderColor: 'rgba(255,255,255,0.24)' },
-  cwordT: { fontFamily: Fonts.regular, fontSize: 11.5, color: D.on },
-  cblock: { gap: 5, paddingTop: 12, borderTopWidth: 1, borderTopColor: D.line },
-  cnum: { fontFamily: Fonts.medium, fontSize: 9.5, letterSpacing: 1.33, textTransform: 'uppercase', color: 'rgba(255,255,255,0.62)' },
-  cbody: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 20, color: D.on },
+  cword: { borderRadius: 16, height: 32, justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)' },
+  cwordT: { fontFamily: Fonts.regular, fontSize: 14, color: D.on },
+  cblock: { gap: 7, paddingTop: 14, borderTopWidth: 1, borderTopColor: D.line },
+  cnum: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: D.on2 },
+  cbody: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: D.on },
   cchips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 2 },
-  cchip: { borderRadius: 999, paddingVertical: 5, paddingHorizontal: 10, backgroundColor: D.chip, borderWidth: 1, borderColor: D.chipEdge },
-  cchipT: { fontFamily: Fonts.regular, fontSize: 11.5, color: D.on },
-  cbars: { gap: 7, paddingTop: 3 },
-  cbar: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  cbarK: { width: 82, fontFamily: Fonts.regular, fontSize: 11.5, color: 'rgba(255,255,255,0.78)' },
-  cbarTrack: { flex: 1, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.16)' },
+  cchip: { borderRadius: 16, height: 32, justifyContent: 'center', paddingHorizontal: 12, backgroundColor: D.chip, borderWidth: 1, borderColor: D.chipEdge },
+  cchipT: { fontFamily: Fonts.regular, fontSize: 14, color: D.on },
+  cbars: { gap: 8, paddingTop: 3 },
+  cbar: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  cbarK: { width: 92, fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.link },
+  cbarTrack: { flex: 1, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.14)' },
   cbarFill: { height: '100%', borderRadius: 2, backgroundColor: T.gold },
-  cbarV: { width: 30, textAlign: 'right', fontFamily: Fonts.medium, fontSize: 11.5, color: D.on },
-  ctrack: { gap: 9, paddingTop: 3 },
+  cbarV: { width: 36, textAlign: 'right', fontFamily: Fonts.medium, fontSize: 13.5, color: D.on },
+  ctrack: { gap: 10, paddingTop: 3 },
   ctrow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  ctrackT: { fontFamily: Fonts.regular, fontSize: 12.5, color: D.on3 },
-  ctrackOn: { color: D.on, fontFamily: Fonts.medium },
+  ctrackT: { fontFamily: Fonts.regular, fontSize: 14.5, color: D.on3 },
+  ctrackOn: { color: D.on },
   tierHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  tierT: { fontFamily: Fonts.medium, fontSize: 13, color: D.on2 },
+  tierT: { fontFamily: Fonts.medium, fontSize: 15, color: D.on },
   tierSample: { paddingBottom: 6 },
-  tierRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingTop: 2 },
-  tierFill: { backgroundColor: 'rgba(232,181,48,0.55)' },
-  tierCount: { fontFamily: Fonts.medium, fontSize: 11.5, color: D.on3, minWidth: 44, textAlign: 'right' },
-  subLab: { fontFamily: Fonts.medium, fontSize: 11.5, color: D.on2, paddingTop: 4 },
+  tierRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 2 },
+  tierFill: { backgroundColor: 'rgba(240,194,74,0.6)' },
+  tierCount: { fontFamily: Fonts.regular, fontSize: 13.5, color: D.on2, minWidth: 48, textAlign: 'right' },
+  subLab: { fontFamily: Fonts.regular, fontSize: 13.5, color: D.on2, paddingTop: 4 },
   subLabGap: { paddingTop: 10 },
-  obsNote: { fontFamily: Fonts.regular, fontSize: 12, lineHeight: 17, color: D.on2, paddingTop: 2 },
-  cfoot: { gap: 9, paddingTop: 14, borderTopWidth: 1, borderTopColor: D.line, alignItems: 'center' },
-  cbtn: { width: '100%', borderRadius: 999, backgroundColor: T.gold, paddingVertical: 12, alignItems: 'center' },
-  cbtnT: { fontFamily: Fonts.semiBold, fontSize: 13.5, color: T.ink },
-  cby: { fontFamily: Fonts.regular, fontSize: 10, letterSpacing: 1.4, color: D.on3 },
+  obsNote: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: D.on2, paddingTop: 2 },
+  cfoot: { gap: 10, paddingTop: 16, borderTopWidth: 1, borderTopColor: D.line, alignItems: 'center' },
+  cbtn: { width: '100%', height: 52, borderRadius: 26, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  cbtnT: { fontFamily: Fonts.semiBold, fontSize: 16, color: T.ink },
+  cby: { fontFamily: Fonts.regular, fontSize: 12.5, color: D.on2 },
 });

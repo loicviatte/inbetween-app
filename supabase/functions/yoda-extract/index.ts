@@ -1,5 +1,15 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { computeAnthropicCost, AnthropicUsage } from '../_shared/anthropic-pricing.ts'
+import {
+  NO_HYPHEN_RULE,
+  FOCUS_POINT_FIELD_RULES,
+  sanitizeStrings,
+  stripHyphens,
+  trimAllDrills,
+} from '../_shared/focus-point-rules.ts'
+import { normalizeExtractionDances, toDanceList, isLatinDance } from '../_shared/dance.ts'
+import { splitRawAi, mergeRawAi } from '../_shared/rawAi.ts'
+import { hasFocusLevels } from '../_shared/yoda-score.ts'
 
 // ─── Deno / Supabase Edge Runtime globals ────────────────────────────────────
 
@@ -18,6 +28,9 @@ interface ClassInputRecord {
   student_ids: string[] | null
   student_id: string | null
   status: string | null
+  // class_inputs.dance is TEXT (one dance, or a comma list) — read it through
+  // toDanceList, never as an array.
+  dance?: unknown
 }
 
 interface WebhookPayload {
@@ -26,77 +39,7 @@ interface WebhookPayload {
   record: ClassInputRecord
 }
 
-// ─── Style rule & sanitizer (applies to every AI output) ─────────────────────
-
-const NO_HYPHEN_RULE = `
-
-## CRITICAL STYLE RULE — NO HYPHENS
-Never use hyphens, en dashes, or em dashes in any string value. Do not use "-", "–", or "—" anywhere — not in titles, subtitles, context, drills, class_summary, notes, reasoning, or any other text field. Replace with a space, a comma, or rephrase. Applies to every text field inside the JSON.`
-
-function stripHyphens(str: string): string {
-  if (!str) return str
-  return String(str)
-    .replace(/[\u2010-\u2015\u2212\-]/g, ' ')
-    .replace(/[ \t]{2,}/g, ' ')
-    .replace(/ ([.,;:!?])/g, '$1')
-    .trim()
-}
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-// Recursively walk a parsed JSON object and strip hyphens from every string,
-// except UUID values and any key ending in _id (to protect primary keys).
-function sanitizeStrings<T>(value: T, parentKey?: string): T {
-  if (typeof value === 'string') {
-    if (UUID_RE.test(value)) return value as unknown as T
-    if (parentKey && /_id$|^id$/.test(parentKey)) return value as unknown as T
-    return stripHyphens(value) as unknown as T
-  }
-  if (Array.isArray(value)) return value.map((v) => sanitizeStrings(v, parentKey)) as unknown as T
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = sanitizeStrings(v, k)
-    }
-    return out as unknown as T
-  }
-  return value
-}
-
-// Hard cap drill length to a gym-prescription style. We keep the first
-// imperative sentence and at most one short reps/counts line. Anything
-// beyond that is the model relapsing into explanation mode and we strip
-// it before persisting. The display layer also chunks by newline.
-function trimDrill(raw: unknown): string | null {
-  if (typeof raw !== 'string') return raw as null
-  const cleaned = raw.replace(/\r/g, '').trim()
-  if (!cleaned) return null
-  // Split on existing line breaks first, then on sentence boundaries.
-  const lines = cleaned
-    .split(/\n+/)
-    .flatMap((l) => l.split(/(?<=[.!?])\s+/))
-    .map((l) => l.trim())
-    .filter(Boolean)
-  if (lines.length === 0) return null
-  const first = lines[0].slice(0, 140)
-  // Pick a short trailing line that looks like reps / counts / time.
-  const repsRegex = /^\d|reps?\b|sets?\b|seconds?\b|sec\b|minutes?\b|min\b|each (side|leg|arm)|hold/i
-  const reps = lines.slice(1).find((l) => l.length <= 40 && repsRegex.test(l))
-  return reps ? `${first}\n${reps}` : first
-}
-
-// Walk the extracted JSON and apply trimDrill to every "drill" field.
-function trimAllDrills(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(trimAllDrills)
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = k === 'drill' ? trimDrill(v) : trimAllDrills(v)
-    }
-    return out
-  }
-  return value
-}
+// ─── Style rule & sanitizer: _shared/focus-point-rules.ts ───────────────────
 
 // ─── Anthropic call with retry on 5xx / 429 ──────────────────────────────────
 //
@@ -288,86 +231,13 @@ async function logAnthropicCallSafe(
 
 // ─── System prompt ────────────────────────────────────────────────────────────
 
-// The field rules every focus point obeys — title length, subtitle length,
-// drill shape, category. Held in one constant because two prompts need them:
-// the main extraction below, and the couple second look, which produced a
-// 64 character title the first time it ran without them.
-const FOCUS_POINT_FIELD_RULES = `## FOR EACH FOCUS POINT
-
-### title
-- 1 to 2 words maximum
-- HARD LENGTH LIMIT: maximum 24 characters (it must fit 2 lines on a phone card)
-- A mental tag the student can instantly recall
-- Must not be ambiguous or plurivocal
-- No hyphens
-- Examples: "Hips Settle", "Back Connection", "Go Extreme"
-
-### subtitle
-- One short actionable instruction
-- HARD LENGTH LIMIT: maximum 90 characters (it must fit 2 short lines on a phone card). One sentence, no list.
-- Must be fully understandable without reading the context
-- No hyphens
-- Examples: "Hip settles on every weight transfer", "Connect through your back, not your shoulders", "Push movement to its limit, medium is not enough"
-
-### context
-- Written in second person ("you", "your") as if speaking directly to the student
-- Explains the root cause, not the symptoms
-- Symptoms can be mentioned to illustrate, but the focus must be on why the problem exists
-- No hyphens
-
-### dance
-- Array of dance names this focus point applies to, based only on what the coach explicitly mentioned
-- Example: ["Rumba", "Cha-cha", "Samba"]
-
-### drill
-- A short, gym style exercise prescription the student can do alone. Think
-  of how a strength coach writes a workout, NOT how a teacher explains a
-  concept. All the explanation already lives in the "context" field, so do
-  not repeat it here.
-- HARD LENGTH LIMIT: maximum 25 words total in the drill field. If the
-  coach's explicit instruction is longer than that, distill it to the
-  bare action and reps. Long drills are a bug, not a feature.
-- Format: ONE short imperative sentence (the action), optionally followed
-  by a single line of reps or counts in this exact form: "3 sets of 8" or
-  "30 seconds" or "10 reps each side". Never produce 3+ sentences. Never
-  produce paragraphs. Never re-explain why.
-- Based strictly on what the coach said explicitly. Do not invent a drill
-  if the coach did not give one. Do not reformulate the correction as a
-  drill.
-- null if the coach gave no explicit exercise.
-
-Good drill examples (target style):
-  "Slow side step with weight transfer. 3 sets of 8."
-  "Hip drop on the 4 count, walking pattern. 30 seconds."
-  "Stand on one leg with arm frame held. Hold 20 seconds each side."
-
-Bad drill examples (do NOT do this):
-  Anything 3+ sentences. Anything that explains the concept. Anything
-  with bullet points listing common mistakes. Anything starting with
-  "First, ... Then, ... Finally, ...".
-
-### category
-Classify this focus point into exactly one of these five categories:
-- "Stability" — balance, posture, frame, hold, weight distribution, hip position, grounding
-- "Technicality" — footwork, steps, rotation, timing, lead/follow, CBM, alignment, rise/fall, swing/sway
-- "Strength" — power, drive, energy, speed, force, endurance, push/pull
-- "Creativity" — expression, artistry, performance, character, style, interpretation, emotion, presentation
-- "Musicality" — rhythm, beat, tempo, phrasing, accent, musical interpretation, syncopation
-
-Pick the best fit. Every focus point must have a category.
-
-### Other fields
-- timestamp: MM:SS when first addressed (from paragraph timestamps)
-- mention_count: how many times this was addressed across the full lesson
-- explicit_priority: true if coach used words like "most important", "above all", "focus on this", "before anything else"`
-
 const SYSTEM_PROMPT = `You are Yoda Extract, a specialized AI that processes coaching lesson transcripts. Your sole job is to output a single structured JSON object — nothing else. No explanation, no preamble, no markdown.
 
 ## INPUTS YOU RECEIVE
 - lesson_type: "private", "group", "public", or "couple" ("group" and "public" are both multi-student classes and follow the same rules)
 - coach_name: string
 - coach_speaker_id: string (e.g. "A")
-- students: array of { id, name }
+- students: array of { id, name } (couple lesson: also role, "leader" or "follower"; private lesson: also max_focus_points, a number from 3 to 5 set by the coach, see SELECTING FOCUS POINTS)
 - existing_focus_points: array of { id, name, subtitle, tier } — focus points already in the system for each student
 - transcript: raw lesson transcript with paragraph timestamps in format [MM:SS - MM:SS] Speaker X: ...
 
@@ -389,6 +259,8 @@ NOT a focus point:
 - Group / public lesson → corrections addressed to the whole class ("you guys", "everyone", "the class"), and any genuinely class-wide teaching point, go into "shared_focus_points" (applies to every student, no student_id). HARD LIMIT: at most 2 shared_focus_points for a group/public lesson — keep only the 2 most important by the SELECTING criteria; the rest go to other_focus_points.
 - Group / public lesson → a correction that is clearly aimed at ONE individual but whose student is NOT clearly named is neither personal nor shared → put it in other_focus_points (do not surface it, do not guess a name, do not force it onto the whole class).
 - Couple lesson (the two students are dance partners): a correction about how the pair moves TOGETHER — shared timing, connection, frame as a couple, spatial awareness as a unit, lead/follow communication, one dancer making room or angle for the other → put it in "shared_focus_points" (it belongs to the couple, no student_id). A correction aimed at ONE dancer's own body ("Alex, your individual posture") → that dancer's focus_points using their student_id. When in doubt on a couple lesson, default a partnering correction to shared_focus_points.
+- Couple lesson: each student carries a role, "leader" or "follower". Use it to tell the two apart when the coach does not say a name: "when you lead her", "your lead", "the man" → the leader; "when he leads you", "your follow", "the lady" → the follower. A correction to ONE dancer's own body still goes to that dancer's focus_points.
+- A student id can look like "guest:<uuid>" (a partner who has no account yet). Treat them exactly like any other student, and copy their id as given, prefix included, into student_id.
 - Couple lesson: one partnering fix is usually taught as two halves, an instruction to each dancer in turn ("give her the space through the pivot" / "take the step more diagonal so he can pass"). Those two halves are ONE shared focus point, written from the couple's side — not two personal ones.
 - Couple lesson: 1 to 3 shared_focus_points, and at least one. A couple lesson is taught to the pair, so the single most important partnering correction belongs to them. Never pad to reach a number: a shared focus point must be a real correction the coach actually made and spent time on, chosen by the SELECTING criteria below. If the lesson genuinely contained no partnering work at all — which is rare for a couple — return an empty list rather than promoting an individual correction.
 - Generic motivational talk, admin, or vague observations → coach_knowledge only, no focus point created
@@ -403,8 +275,10 @@ Extract all corrections first. Then select the most important ones as focus_poin
 
 Rules:
 - Minimum 1, maximum 3 focus points per student
+- Private lesson: when the student carries max_focus_points, that number replaces 3 for this student: minimum 1, maximum max_focus_points focus points
 - Couple lesson: minimum 1, maximum 3 shared_focus_points for the pair, by the same criteria (see ASSIGNMENT RULES)
-- Only include what is genuinely important — do not force 3 if only 1 or 2 qualify
+- Only include what is genuinely important — never pad to reach the maximum if fewer qualify
+- Order focus_points from most to least important by these criteria: the first one is the most important
 - All remaining corrections go into other_focus_points
 
 ## TIER
@@ -471,9 +345,23 @@ Example value of "class_summary" (for a longer lesson; shorter lessons should st
 
 "This session focused on building genuine speed in Jive while keeping the rest of the technique honest. The coach framed speed as the urgent priority for the student and contrasted it with Rumba, where the same conditioning would be counter productive. Most of the hour was spent translating that priority into a single, repeatable conditioning drill.\\n\\nTopics covered:\\n• Speed in Jive comes from leg drive, not upper body tension. Crisp kicks must survive the increased tempo.\\n• Use the full diagonal of the studio so the body learns to recover speed across distance, not just short bursts.\\n• Slow walk back between sprints lets the heart rate drop and protects technique on the next rep.\\n• Specificity matters: this conditioning is not needed in Rumba and would actually hurt that dance's quality.\\n\\nDrills:\\n• Studio sprint intervals: full studio length sprint then slow walk back, 10 reps inside one minute, 2 minute pause, 5 sets.\\n\\nWatch out:\\n• Tendency to slow down on the second half of the bar once fatigue sets in.\\n\\nNext session focus:\\n• Bring evidence the sprint drill was practised before the next lesson so we can build on it."
 
+## STRUCTURED SUMMARY
+For each student, ALSO write "summary": the same lesson, structured for the app's lesson page. It must say the same things as class_summary (never contradict it), addressed to the student as "you", in the coach's spirit.
+
+- "intro": 1 or 2 sentences, what the lesson was about (the dances, the material worked through). Plain and concrete.
+- "story": 2 to 4 sentences, the thread the coach pulled through the lesson: the main ideas, how often they came back, what they serve.
+- "key_points": 2 to 5 themed cards grouping the teaching points. Each card:
+  - "kind": one of "bounce", "connection", "timing", "body", "footwork", "arms", "musicality", "posture", "general" (the closest theme; "connection" for partnering and position with the partner).
+  - "title": 1 to 3 words naming the theme ("The bounce", "Position and connection", "Timing", "Body and shape").
+  - "bullets": 1 to 5 short sentences, each one idea, 4 to 12 words ("It starts in the knees, not the hip.").
+  - "quote": the coach's most memorable image or phrase for this theme, as said (short, no quotation marks inside), or null.
+- "watch_out": 0 to 3 recurring mistakes the coach pointed at. Each: "mistake" (what goes wrong, a short phrase) and "fix" (what to do instead, one short sentence). Empty array if none.
+- "next_lesson": one sentence the coach asked to work on before or for the next lesson, or null if not said.
+
 ## OTHER FOCUS POINTS
 All corrections that did not qualify as focus_points go here.
 No limit on number.
+Order them from most to least important, by the same SELECTING criteria (the first one is the most important).
 Simplified format only:
 - title: 1 to 2 words, same rules as focus point title
 - timestamp: MM:SS when first addressed
@@ -499,6 +387,13 @@ Always return this exact structure:
       "student_id": string,
       "student_name": string,
       "class_summary": string,
+      "summary": {
+        "intro": string,
+        "story": string,
+        "key_points": [{ "kind": string, "title": string, "bullets": [string], "quote": string | null }],
+        "watch_out": [{ "mistake": string, "fix": string }],
+        "next_lesson": string | null
+      },
       "focus_points": [
         {
           "title": string,
@@ -996,22 +891,21 @@ async function rerunCoupleShared(classInputId: string): Promise<Record<string, u
   )
   const { data: row, error } = await supabase
     .from('class_inputs')
-    .select('id, user_id, lesson_type, transcript, raw_ai_json')
+    .select('id, user_id, lesson_type, transcript, raw_ai_json, couple_id')
     .eq('id', classInputId)
     .single()
   if (error || !row) throw new Error(`cannot load class_input ${classInputId}: ${error?.message}`)
+  const priv = await loadRawAiPrivate(supabase, classInputId)
   if (row.lesson_type !== 'couple') throw new Error(`class_input ${classInputId} is not a couple lesson`)
   if (!row.raw_ai_json) throw new Error(`class_input ${classInputId} has no extraction to repair`)
   if (!row.transcript?.trim()) throw new Error(`class_input ${classInputId} has no transcript`)
 
-  const parsed = row.raw_ai_json as any
+  const parsed = mergeRawAi(row.raw_ai_json, priv) as any
   await ensureCoupleShared(supabase, parsed, { id: row.id, userId: row.user_id, transcript: row.transcript })
+  normalizeExtractionDances(parsed)
 
-  const { error: upErr } = await supabase
-    .from('class_inputs')
-    .update({ raw_ai_json: parsed })
-    .eq('id', classInputId)
-  if (upErr) throw new Error(`raw_ai_json update failed: ${upErr.message}`)
+  const guestCouple = await isGuestCouple(supabase, (row as any).couple_id ?? null)
+  await saveRawAi(supabase, classInputId, parsed, { guestCouple })
 
   // Then hand it to yoda-score exactly as the extraction does, in the mode
   // that writes the couple's rows and leaves everything else alone. Invoked
@@ -1043,7 +937,214 @@ async function rerunCoupleShared(classInputId: string): Promise<Record<string, u
   }
 }
 
+// ─── raw_ai_json for the dancer, class_input_private for the server ──────────
+// A guest's own points and a guest couple's shared points never go into
+// raw_ai_json (the app dancer can read it): they go to class_input_private.raw_ai,
+// a table only the service role reads. Scoring merges both (mergeRawAi).
+
+async function isGuestCouple(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  coupleId: string | null,
+): Promise<boolean> {
+  if (!coupleId) return false
+  const { data } = await supabase.from('couples').select('guest_id').eq('id', coupleId).maybeSingle()
+  return !!(data as any)?.guest_id
+}
+
+async function loadRawAiPrivate(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  classInputId: string,
+): Promise<unknown | null> {
+  const { data, error } = await supabase
+    .from('class_input_private')
+    .select('raw_ai')
+    .eq('class_input_id', classInputId)
+    .maybeSingle()
+  if (error) return null // table not there yet: everything is in raw_ai_json
+  return (data as any)?.raw_ai ?? null
+}
+
+/**
+ * Writes the extraction split in two, with any extra columns. When
+ * class_input_private does not exist yet (migration not applied) the whole
+ * extraction goes to raw_ai_json as before, so nothing is lost.
+ */
+async function saveRawAi(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  classInputId: string,
+  // deno-lint-ignore no-explicit-any
+  parsed: any,
+  opts: { guestCouple: boolean },
+  extra: Record<string, unknown> = {},
+): Promise<void> {
+  const { pub, priv } = splitRawAi(parsed, opts)
+  // The private part first (server-only table class_input_private); only once
+  // it is safely stored does raw_ai_json lose it.
+  let privOk = priv == null
+  if (priv == null) {
+    // Nothing private any more (e.g. the guest has joined and the lesson was
+    // re-extracted): drop a stale private row so scoring can't bring it back.
+    await supabase.from('class_input_private').delete().eq('class_input_id', classInputId).then(() => {}, () => {})
+  } else {
+    const { error: pErr } = await supabase
+      .from('class_input_private')
+      .upsert({ class_input_id: classInputId, raw_ai: priv, updated_at: new Date().toISOString() }, { onConflict: 'class_input_id' })
+    privOk = !pErr
+    if (pErr) console.warn(`[yoda-extract] class_input_private not written for ${classInputId} (${pErr.message}); keeping the whole extraction in raw_ai_json`)
+  }
+  if (privOk) {
+    const { error } = await supabase
+      .from('class_inputs')
+      .update({ ...extra, raw_ai_json: pub })
+      .eq('id', classInputId)
+    if (!error) return
+    throw new Error(`raw_ai_json update failed: ${error.message}`)
+  }
+  const { error: e2 } = await supabase
+    .from('class_inputs')
+    .update({ ...extra, raw_ai_json: parsed })
+    .eq('id', classInputId)
+  if (e2) throw new Error(`raw_ai_json update failed: ${e2.message}`)
+}
+
+// ─── Couple roster: roles + a guest partner ──────────────────────────────────
+
+const GUEST_PREFIX = 'guest:'
+function isGuestStudentId(v: unknown): boolean {
+  return typeof v === 'string' && v.startsWith(GUEST_PREFIX)
+}
+
+/**
+ * The couple lesson's roster as the model should see it: each account dancer
+ * with their role, plus the guest partner (no account) as "guest:<uuid>".
+ * Returns null when the class has no couple to read (roster left as is).
+ */
+async function coupleRoster(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  classInputId: string,
+  students: { id: string; name: string }[],
+): Promise<{ id: string; name: string; role?: string }[] | null> {
+  const { data: ci } = await supabase
+    .from('class_inputs')
+    .select('couple_id')
+    .eq('id', classInputId)
+    .maybeSingle()
+  const coupleId = (ci as any)?.couple_id
+  if (!coupleId) return null
+  const { data: c } = await supabase
+    .from('couples')
+    .select('user_a_id, user_b_id, guest_id, leader_user_id')
+    .eq('id', coupleId)
+    .maybeSingle()
+  if (!c) return null
+  const couple = c as any
+
+  let guest: { id: string; first_name: string; role: string } | null = null
+  if (couple.guest_id) {
+    const { data: g } = await supabase
+      .from('guest_dancers')
+      .select('id, first_name, role')
+      .eq('id', couple.guest_id)
+      .maybeSingle()
+    if (g) guest = g as any
+  }
+
+  const roleOf = (userId: string): string | undefined => {
+    if (guest) {
+      // The app dancer takes the role the guest doesn't have.
+      if (userId === couple.user_a_id || userId === couple.user_b_id) {
+        return guest.role === 'leader' ? 'follower' : 'leader'
+      }
+      return undefined
+    }
+    if (!couple.leader_user_id) return undefined
+    if (userId === couple.leader_user_id) return 'leader'
+    if (userId === couple.user_a_id || userId === couple.user_b_id) return 'follower'
+    return undefined
+  }
+
+  const roster: { id: string; name: string; role?: string }[] = students.map((s) => {
+    const role = roleOf(s.id)
+    return role ? { ...s, role } : { ...s }
+  })
+  if (guest) {
+    roster.push({ id: `${GUEST_PREFIX}${guest.id}`, name: guest.first_name, role: guest.role })
+  }
+  return roster
+}
+
 // ─── Processing logic ─────────────────────────────────────────────────────────
+
+// ─── "More focus points": the dancer's base count ────────────────────────────
+// Read from the coach's setting for this dancer and style (coach_requests, the
+// same pick as public.start_focus_cycle): auto → least(level, ceiling),
+// manual → the fixed count. Clamped 3..5, default 3 — also when the columns
+// are not there yet (migration 20261209d not applied) or anything fails.
+function styleFromDance(dance: unknown, coachStyle: string | null): 'latin' | 'ballroom' | null {
+  const d = toDanceList(dance, { keepUnknown: true })
+  if (d.length > 0) return d.some((x) => isLatinDance(x)) ? 'latin' : 'ballroom'
+  const cs = (coachStyle ?? '').trim().toLowerCase()
+  if (cs === 'latin') return 'latin'
+  if (cs === 'ballroom' || cs === 'standard') return 'ballroom'
+  return null
+}
+
+async function baseCountFromSetting(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  coachId: string,
+  studentId: string,
+  style: 'latin' | 'ballroom' | null,
+): Promise<number> {
+  const clamp = (n: unknown) =>
+    Math.max(3, Math.min(5, typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : 3))
+  try {
+    const { data, error } = await supabase
+      .from('coach_requests')
+      .select('category, focus_mode, focus_ceiling, focus_manual_count, focus_level')
+      .eq('coach_id', coachId)
+      .eq('student_id', studentId)
+      .eq('status', 'accepted')
+    if (error || !data || data.length === 0) return 3
+    const rows = (data as any[]).filter((r) => !style || r.category == null || r.category === style)
+    const cr = rows.find((r) => style && r.category === style) ?? rows[0]
+    if (!cr) return 3
+    if (cr.focus_mode === 'manual') return clamp(cr.focus_manual_count ?? 3)
+    return clamp(Math.min(cr.focus_level ?? 3, cr.focus_ceiling ?? 5))
+  } catch {
+    return 3
+  }
+}
+
+/**
+ * A private lesson's points, held to the dancer's base count. The model is
+ * asked for at most max_focus_points but a request is not a promise: anything
+ * past the count becomes one of the lesson's other points (in front, so it is
+ * the first bonus candidate), and base_count travels with the student so
+ * yoda-score starts the cycle with the same number (start_focus_cycle p_base).
+ */
+// deno-lint-ignore no-explicit-any
+function capMainPoints(parsed: any, maxByStudent: Record<string, number>, lessonId: string): void {
+  for (const st of Array.isArray(parsed?.students) ? parsed.students : []) {
+    const cap = maxByStudent[st?.student_id]
+    if (!cap) continue
+    st.base_count = cap
+    const main: any[] = Array.isArray(st.focus_points) ? st.focus_points : []
+    if (main.length <= cap) continue
+    const extra = main.slice(cap)
+    st.focus_points = main.slice(0, cap)
+    const others: any[] = Array.isArray(st.other_focus_points) ? st.other_focus_points : []
+    st.other_focus_points = [
+      ...extra.map((fp) => ({ title: fp.title, timestamp: fp.timestamp ?? null, dance: fp.dance ?? [] })),
+      ...others,
+    ]
+    console.log(`[yoda-extract] ${lessonId}: capped ${main.length} focus points to the base count ${cap} for ${st.student_id}`)
+  }
+}
 
 async function processRecord(record: ClassInputRecord): Promise<void> {
   const { id, transcript, raw_ai_json, user_id, lesson_type, student_id } = record
@@ -1180,21 +1281,57 @@ async function processRecord(record: ClassInputRecord): Promise<void> {
       }
     }
 
-    // Load existing focus points for each student (for merge detection)
+    // Couple lesson: each dancer's role (leader/follower) helps the model tell
+    // them apart ("when you lead her" → the leader). A partner without an
+    // account (couples.guest_id) joins the roster as "guest:<uuid>", so their
+    // own corrections are attributed to them; yoda-score keeps those for the
+    // guest, out of everyone's sight, until they join.
+    let rosterStudents: { id: string; name: string; role?: string }[] = students
+    if (lesson_type === 'couple') {
+      try {
+        const roster = await coupleRoster(supabase, id, students)
+        if (roster) rosterStudents = roster
+      } catch (err) {
+        console.warn(`[yoda-extract] couple roster for ${id} failed (non-fatal):`, err instanceof Error ? err.message : String(err))
+      }
+    }
+
+    // Load existing focus points for each student (for merge detection).
+    // A guest has none to merge into: their points are kept as they come.
+    // A bonus point (locked or unlocked) sits on top of a cycle's base and is
+    // never offered for a merge: re-anchoring it would pull a hidden point into
+    // the new lesson's base.
     const existingFPsByStudent: Record<string, any[]> = {}
+    const levels = await hasFocusLevels(supabase)
     for (const s of students) {
-      const { data: fps } = await supabase
+      let q = supabase
         .from('focus_points')
         .select('id, name, subtitle, tier, status')
         .eq('user_id', s.id)
-        .neq('status', 'past')
+        .not('status', 'in', '(past,locked)')
         .eq('is_other', false)
+      if (levels) q = q.or('focus_role.is.null,focus_role.neq.bonus')
+      const { data: fps } = await q
       existingFPsByStudent[s.id] = fps ?? []
     }
 
+    // "More focus points": a private lesson gives each dancer their base
+    // count (3 to 5, the coach's setting) instead of the fixed 3. Group and
+    // couple lessons are unchanged. Best effort: before migration 20261209d
+    // the columns do not exist and every dancer stays at 3.
+    const isPrivateLesson = !lesson_type || lesson_type === 'private'
+    const maxByStudent: Record<string, number> = {}
+    if (isPrivateLesson) {
+      const lessonStyle = styleFromDance(record.dance ?? null, coachRow?.dance_style ?? null)
+      for (const s of students) {
+        maxByStudent[s.id] = await baseCountFromSetting(supabase, user_id, s.id, lessonStyle)
+      }
+    }
+
     // Build user message
-    const studentsWithFPs = students.map(s => ({
+    const studentsWithFPs = rosterStudents.map(s => ({
       ...s,
+      ...(isPrivateLesson && maxByStudent[s.id] ? { max_focus_points: maxByStudent[s.id] } : {}),
       existing_focus_points: existingFPsByStudent[s.id] ?? [],
     }))
 
@@ -1251,20 +1388,30 @@ async function processRecord(record: ClassInputRecord): Promise<void> {
       await ensureCoupleShared(supabase, parsed as any, { id, userId: user_id, transcript })
     }
 
-    // Write raw JSON back
-    await supabase
-      .from('class_inputs')
-      .update({
-        raw_ai_json: parsed,
-        status: 'extracted',
-        processed_at: new Date().toISOString(),
-        error_message: null,
-      })
-      .eq('id', id)
+    // The app's ten dance spellings, whatever the model wrote ("Cha-cha").
+    normalizeExtractionDances(parsed)
+
+    // A private lesson: each dancer's points held to their base count.
+    if (isPrivateLesson) capMainPoints(parsed, maxByStudent, id)
+
+    // Write raw JSON back — the guest's part (and a guest couple's shared
+    // points) to class_input_private, out of the app dancer's reach.
+    let guestCouple = false
+    if (lesson_type === 'couple') {
+      const { data: ciCouple } = await supabase.from('class_inputs').select('couple_id').eq('id', id).maybeSingle()
+      guestCouple = await isGuestCouple(supabase, (ciCouple as any)?.couple_id ?? null)
+    }
+    await saveRawAi(supabase, id, parsed, { guestCouple }, {
+      status: 'extracted',
+      processed_at: new Date().toISOString(),
+      error_message: null,
+    })
 
     // Update practice_point_1 / practice_point_2 / class_summary on class_inputs
     const aiData = parsed as any
-    const firstStudent = aiData.students?.[0]
+    // The class's summary comes from a dancer with an account, never a guest.
+    const firstStudent = (aiData.students ?? []).find((st: any) => !isGuestStudentId(st?.student_id))
+      ?? aiData.students?.[0]
     const updates: any = {}
     if (firstStudent?.focus_points?.length > 0) {
       if (firstStudent.focus_points[0]) updates.practice_point_1 = firstStudent.focus_points[0].title
@@ -1275,6 +1422,14 @@ async function processRecord(record: ClassInputRecord): Promise<void> {
     }
     if (Object.keys(updates).length > 0) {
       await supabase.from('class_inputs').update(updates).eq('id', id)
+    }
+    // The lesson page's structured summary (board DL-ClassDetail). Its own
+    // update, best-effort: if the column isn't there or the shape is off, the
+    // page falls back to class_summary and nothing else is affected.
+    const structured = cleanStructuredSummary(firstStudent?.summary)
+    if (structured) {
+      const { error: sErr } = await supabase.from('class_inputs').update({ summary_json: structured }).eq('id', id)
+      if (sErr) console.warn('[yoda-extract] summary_json not saved:', sErr.message)
     }
 
     // Generate title — uses the just-extracted class_summary (concise +
@@ -1453,6 +1608,7 @@ Return ONLY a JSON array of numbers, e.g. [1, 3]. No explanation.`,
       for (const studentResult of aiData2.students ?? []) {
         const fps = studentResult.focus_points ?? []
         if (fps.length === 0) continue
+        if (isGuestStudentId(studentResult.student_id)) continue // no uuid to store against
         await generateAlternatives(supabase, id, studentResult.student_id, fps)
       }
     } catch (altErr) {
@@ -1467,4 +1623,30 @@ Return ONLY a JSON array of numbers, e.g. [1, 3]. No explanation.`,
       .update({ status: 'error', error_message: errorMsg })
       .eq('id', id)
   }
+}
+
+// ─── Structured summary ──────────────────────────────────────────────────────
+// Keeps only the expected fields and sane sizes; null when unusable.
+const SUMMARY_KINDS = new Set(['bounce', 'connection', 'timing', 'body', 'footwork', 'arms', 'musicality', 'posture', 'general'])
+function cleanStructuredSummary(raw: any): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object') return null
+  const str = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null)
+  const intro = str(raw.intro, 600)
+  const story = str(raw.story, 1500)
+  const key_points = (Array.isArray(raw.key_points) ? raw.key_points : [])
+    .map((k: any) => ({
+      kind: SUMMARY_KINDS.has(k?.kind) ? k.kind : 'general',
+      title: str(k?.title, 60),
+      bullets: (Array.isArray(k?.bullets) ? k.bullets : []).map((b: unknown) => str(b, 200)).filter(Boolean).slice(0, 5),
+      quote: str(k?.quote, 200),
+    }))
+    .filter((k: any) => k.title && k.bullets.length > 0)
+    .slice(0, 5)
+  const watch_out = (Array.isArray(raw.watch_out) ? raw.watch_out : [])
+    .map((w: any) => ({ mistake: str(w?.mistake, 160), fix: str(w?.fix, 240) }))
+    .filter((w: any) => w.mistake)
+    .slice(0, 3)
+  const next_lesson = str(raw.next_lesson, 300)
+  if (!intro && key_points.length === 0) return null
+  return { version: 1, intro, story, key_points, watch_out, next_lesson }
 }

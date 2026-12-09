@@ -15,18 +15,50 @@ import { getActiveSession } from '../storage/activeSession';
 // Pass `coupleId` for a couple focus point: the session then runs as the
 // couple's, exactly like Train's couple Start (the couple lock is taken inside
 // the session).
+
+// Back into the session that is running, on its own screen.
+export function resumeActiveSession(navigation) {
+  const s = getActiveSession();
+  if (!navigation || !s) return false;
+  navigation.navigate('FocusSession', {
+    focusPointId: s.focusPointId,
+    sessionId: s.sessionId,
+    rank: s.rank,
+    sessionCount: s.sessionCount,
+    ...(s.bonus ? { bonus: true } : {}),
+    ...(s.couple ? { couple: true, coupleId: s.coupleId } : {}),
+  });
+  return true;
+}
+
+// One behaviour everywhere a focus point can be opened while a session runs
+// (Train, All focus points, Stats, Questions): the running point opens its
+// session again; any other point says why it can't start yet (Train's
+// "Finish your session first"), with a way back to the running one.
+// Returns true when a session is running (the caller must not start another).
+export function handleRunningSession(navigation, focusPointId) {
+  const s = getActiveSession();
+  if (!s) return false;
+  if (focusPointId && s.focusPointId === focusPointId) {
+    resumeActiveSession(navigation);
+    return true;
+  }
+  Alert.alert(
+    'Finish your session first',
+    `${s.focusPointName ? `“${s.focusPointName}” is` : 'A session is'} still running. One focus point at a time.`,
+    [
+      { text: 'Not now', style: 'cancel' },
+      { text: 'Back to it', onPress: () => resumeActiveSession(navigation) },
+    ],
+  );
+  return true;
+}
+
 export async function openFocusSession(navigation, focusPointId, { coupleId } = {}) {
   if (!navigation || !focusPointId) return;
 
-  // One session at a time. Train refuses silently; say why instead, since from
-  // Profile the running session is not on screen to explain itself.
-  if (getActiveSession()) {
-    Alert.alert(
-      'A session is already running',
-      'Finish the one in progress on Train before starting another.',
-    );
-    return;
-  }
+  // One session at a time.
+  if (handleRunningSession(navigation, focusPointId)) return;
 
   const sessionId = await startTrainingSession(focusPointId, null);
   navigation.navigate('FocusSession', {

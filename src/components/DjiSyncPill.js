@@ -4,29 +4,32 @@
 // by DjiSyncContext; tapping any of them opens the full-screen flow on the
 // screen that matches the current phase:
 //
-//   🔴 SYNC FILES  — files waiting; opens Connect
-//   🟠 SYNCING nn% — import running; opens Importing
-//   🟢 SYNCED      — done (sticky until tapped / app restart); opens Complete
-//   ⚠️ ERROR       — failed; opens the typed error screen
+//   Sync files  (red dot)  — files waiting; opens Connect
+//   Syncing nn% (gold ring) — import running; opens Importing
+//   Synced      (green dot) — done (sticky until tapped / app restart); opens Complete
+//   Sync error  (red dot)  — failed; opens the typed error screen
+// Drawn as a Dome glass pill, 44pt like the header's other buttons.
 //
 // Returns null when there's nothing to show, so the header collapses cleanly.
 // ───────────────────────────────────────────────────────────────────────
 
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, { Circle } from 'react-native-svg';
 import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
+import { Glass } from './dome';
 import { useDjiSync } from '../context/DjiSyncContext';
 
 const RING_C = 2 * Math.PI * 8;
 
-const GRADIENTS = {
-  'sync-files': ['#C93838', '#B22A2A'],
-  syncing: ['#E8781A', '#CE5F0A'],
-  done: ['#4CA356', '#388542'],
-  error: ['#C93838', '#B22A2A'],
+// The status colour of the little round icon (always beside its word).
+const TONE = {
+  'sync-files': Dome.danger,
+  syncing: Dome.gold,
+  done: Dome.success,
+  error: Dome.danger,
 };
 
 export default function DjiSyncPill() {
@@ -38,12 +41,12 @@ export default function DjiSyncPill() {
 
   const label =
     pillState === 'sync-files'
-      ? 'SYNC FILES'
+      ? 'Sync files'
       : pillState === 'syncing'
-      ? 'SYNCING'
+      ? 'Syncing'
       : pillState === 'done'
-      ? 'SYNCED'
-      : 'ERROR';
+      ? 'Synced'
+      : 'Sync error';
 
   const pct = Math.max(0, Math.min(100, Math.round(progressPct)));
   const dash = `${(pct / 100) * RING_C} ${RING_C}`;
@@ -56,22 +59,17 @@ export default function DjiSyncPill() {
       accessibilityRole="button"
       accessibilityLabel={`DJI mic sync: ${label}`}
     >
-      <LinearGradient
-        colors={GRADIENTS[pillState]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 0, y: 1 }}
-        style={s.pill}
-      >
+      <Glass radius={22} style={s.pill}>
         {pillState === 'syncing' ? (
           <View style={s.ring}>
-            <Svg width={20} height={20} viewBox="0 0 20 20" style={{ transform: [{ rotate: '-90deg' }] }}>
-              <Circle cx="10" cy="10" r="8" stroke="rgba(255,255,255,0.20)" strokeWidth="2.5" fill="none" />
+            <Svg width={28} height={28} viewBox="0 0 20 20" style={{ transform: [{ rotate: '-90deg' }] }}>
+              <Circle cx="10" cy="10" r="8" stroke="rgba(255,255,255,0.16)" strokeWidth="1.8" fill="none" />
               <Circle
                 cx="10"
                 cy="10"
                 r="8"
-                stroke="#fff"
-                strokeWidth="2.5"
+                stroke={Dome.gold}
+                strokeWidth="1.8"
                 fill="none"
                 strokeLinecap="round"
                 strokeDasharray={dash}
@@ -80,7 +78,7 @@ export default function DjiSyncPill() {
             <Text style={s.ringPct}>{pct}</Text>
           </View>
         ) : (
-          <View style={s.ic}>
+          <View style={[s.ic, { backgroundColor: TONE[pillState] }]}>
             <Ionicons
               name={
                 pillState === 'sync-files'
@@ -89,15 +87,15 @@ export default function DjiSyncPill() {
                   ? 'checkmark'
                   : 'alert'
               }
-              size={12}
-              color="#fff"
+              size={15}
+              color={Dome.bg}
             />
           </View>
         )}
         <Text style={s.lbl} numberOfLines={1}>
           {label}
         </Text>
-      </LinearGradient>
+      </Glass>
     </TouchableOpacity>
   );
 }
@@ -107,34 +105,19 @@ const s = StyleSheet.create({
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    height: 32,
-    paddingLeft: 6,
-    paddingRight: 12,
-    borderRadius: 999,
-    borderWidth: 0.5,
-    borderColor: 'rgba(255,255,255,0.10)',
+    gap: 8,
+    height: 44,
+    paddingLeft: 8,
+    paddingRight: 16,
   },
-  ic: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ring: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
+  ic: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  ring: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
   ringPct: {
     position: 'absolute',
-    fontFamily: Fonts.semiBold,
-    fontSize: 7.5,
-    color: '#fff',
+    fontFamily: Fonts.medium,
+    fontSize: 9.5,
+    color: Dome.fg1,
     includeFontPadding: false,
   },
-  lbl: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 10,
-    letterSpacing: 1.4,
-    color: '#fff',
-  },
+  lbl: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
 });

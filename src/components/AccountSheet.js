@@ -4,7 +4,9 @@ import { Image } from 'expo-image';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Colors, Fonts } from '../theme';
+import { Dome } from '../theme/dome';
 import BottomSheet from './BottomSheet';
 import { useProfile } from '../context/ProfileContext';
 import { supabase } from '../services/supabase/client';
@@ -20,7 +22,8 @@ const AVATAR_KEY = '@profile_photo';
 // onOpenSettings: pass it (the header avatar does) to add Settings and Log out
 // under Save; Stats ▸ Settings ▸ Account opens it without them. onLogout
 // replaces the student's log out (the coach app has its own checks).
-export default function AccountSheet({ visible, onClose, onSaved, onOpenSettings, onLogout }) {
+// dome: the dark redesign (student screens); without it, the light sheet as before.
+export default function AccountSheet({ visible, onClose, onSaved, onOpenSettings, onLogout, dome = false }) {
   const { avatarUri, setAvatarUri, setInitials } = useProfile();
   const [account, setAccount] = useState(null);
   const [editName, setEditName] = useState('');
@@ -131,58 +134,69 @@ export default function AccountSheet({ visible, onClose, onSaved, onOpenSettings
     .split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase() || 'AL';
 
   return (
-    <BottomSheet visible={visible} onClose={onClose} sheetStyle={em.sheet} avoidKeyboard>
-      <View style={em.handle} />
+    <BottomSheet visible={visible} onClose={onClose} sheetStyle={em.sheet} avoidKeyboard dome={dome}>
+      <View style={[em.handle, dome && dk.handle]} />
 
-      <Text style={em.title}>Account</Text>
+      <Text style={[em.title, dome && dk.title]}>Account</Text>
 
-      <TouchableOpacity style={em.avatarWrap} onPress={handlePickPhoto} activeOpacity={0.85}>
+      <TouchableOpacity style={em.avatarWrap} onPress={handlePickPhoto} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Change photo">
         {shownPhoto
           ? <Image source={{ uri: shownPhoto }} style={em.avatarPhoto} />
-          : <View style={em.avatar}><Text style={em.avatarInitials}>{initials}</Text></View>
+          : <View style={[em.avatar, dome && dk.avatar]}><Text style={[em.avatarInitials, dome && dk.avatarInitials]}>{initials}</Text></View>
         }
-        <View style={em.editBadge}><Text style={em.editIcon}>✎</Text></View>
+        <View style={[em.editBadge, dome && dk.editBadge]}><Text style={[em.editIcon, dome && dk.editIcon]}>✎</Text></View>
       </TouchableOpacity>
 
       <View style={em.field}>
-        <Text style={em.fieldLabel}>Name</Text>
+        <Text style={[em.fieldLabel, dome && dk.fieldLabel]}>Name</Text>
         <TextInput
-          style={em.input}
+          style={[em.input, dome && dk.input]}
           value={editName}
           onChangeText={setEditName}
           placeholder="Your name"
-          placeholderTextColor="rgba(17,12,17,0.3)"
+          placeholderTextColor={dome ? Dome.muted : 'rgba(17,12,17,0.3)'}
+          keyboardAppearance={dome ? 'dark' : undefined}
           autoCorrect={false}
         />
       </View>
 
       <View style={em.field}>
-        <Text style={em.fieldLabel}>Email</Text>
+        <Text style={[em.fieldLabel, dome && dk.fieldLabel]}>Email</Text>
         <TextInput
-          style={em.input}
+          style={[em.input, dome && dk.input]}
           value={editEmail}
           onChangeText={setEditEmail}
           placeholder="you@email.com"
-          placeholderTextColor="rgba(17,12,17,0.3)"
+          placeholderTextColor={dome ? Dome.muted : 'rgba(17,12,17,0.3)'}
+          keyboardAppearance={dome ? 'dark' : undefined}
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="email-address"
         />
       </View>
 
-      <TouchableOpacity style={em.saveBtn} onPress={handleSaveAccount} activeOpacity={0.88} disabled={saving}>
-        <Text style={em.saveBtnText}>{saving ? 'Saving…' : 'Save'}</Text>
-      </TouchableOpacity>
+      {dome ? (
+        // The one gold action of the sheet.
+        <TouchableOpacity style={[dk.saveBtn, saving && { opacity: 0.6 }]} onPress={handleSaveAccount} activeOpacity={0.85} disabled={saving} accessibilityRole="button">
+          <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={dk.saveFill}>
+            <Text style={dk.saveBtnText}>{saving ? 'Saving…' : 'Save'}</Text>
+          </LinearGradient>
+        </TouchableOpacity>
+      ) : (
+        <TouchableOpacity style={em.saveBtn} onPress={handleSaveAccount} activeOpacity={0.88} disabled={saving}>
+          <Text style={em.saveBtnText}>{saving ? 'Saving…' : 'Save'}</Text>
+        </TouchableOpacity>
+      )}
 
       {onOpenSettings ? (
-        <View style={em.shortcuts}>
-          <TouchableOpacity style={em.shortcut} onPress={() => { onClose(); onOpenSettings(); }} activeOpacity={0.7} accessibilityRole="button">
-            <Ionicons name="options-outline" size={17} color={Colors.black} />
-            <Text style={em.shortcutText}>Settings</Text>
+        <View style={[em.shortcuts, dome && dk.shortcuts]}>
+          <TouchableOpacity style={[em.shortcut, dome && dk.shortcut]} onPress={() => { onClose(); onOpenSettings(); }} activeOpacity={0.7} accessibilityRole="button">
+            <Ionicons name="options-outline" size={17} color={dome ? Dome.fg1 : Colors.black} />
+            <Text style={[em.shortcutText, dome && dk.shortcutText]}>Settings</Text>
           </TouchableOpacity>
-          <View style={em.shortcutSep} />
+          <View style={[em.shortcutSep, dome && dk.shortcutSep]} />
           <TouchableOpacity
-            style={em.shortcut}
+            style={[em.shortcut, dome && dk.shortcut]}
             onPress={() => {
               onClose();
               if (onLogout) onLogout();
@@ -191,8 +205,8 @@ export default function AccountSheet({ visible, onClose, onSaved, onOpenSettings
             activeOpacity={0.7}
             accessibilityRole="button"
           >
-            <Ionicons name="log-out-outline" size={17} color="#A3281B" />
-            <Text style={[em.shortcutText, em.logoutText]}>Log out</Text>
+            <Ionicons name="log-out-outline" size={17} color={dome ? Dome.danger : '#A3281B'} />
+            <Text style={[em.shortcutText, em.logoutText, dome && dk.logoutText]}>Log out</Text>
           </TouchableOpacity>
         </View>
       ) : null}
@@ -279,4 +293,33 @@ const em = StyleSheet.create({
   shortcutSep: { width: 0.5, alignSelf: 'stretch', marginVertical: 10, backgroundColor: Colors.statCardBorder },
   shortcutText: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: Colors.black },
   logoutText: { color: '#A3281B' },
+});
+
+// The dark redesign, layered over `em` when `dome` is on.
+const dk = StyleSheet.create({
+  handle: { width: 36, height: 4, backgroundColor: 'rgba(255,255,255,0.25)' },
+  title: { fontFamily: Fonts.medium, fontSize: 19, color: Dome.fg1 },
+  avatar: { backgroundColor: Dome.avatar, borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' },
+  avatarInitials: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  editBadge: { backgroundColor: Dome.fg1 },
+  editIcon: { color: '#000000' },
+  fieldLabel: { fontFamily: Fonts.regular, fontSize: 13.5, textTransform: 'none', letterSpacing: 0, color: Dome.fg2 },
+  input: {
+    // The Dome text field (DX-Ask): a dark well with a light rim.
+    backgroundColor: 'rgba(0,0,0,0.30)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    borderRadius: 16,
+    paddingVertical: 14,
+    fontSize: 16,
+    color: Dome.fg1,
+  },
+  saveBtn: { height: 52, borderRadius: 26, marginTop: 4 },
+  saveFill: { flex: 1, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
+  saveBtnText: { fontFamily: Fonts.semiBold, fontSize: 16, color: Dome.onGold },
+  shortcuts: { borderRadius: 26, borderWidth: 1, borderColor: Dome.border, backgroundColor: 'rgba(255,255,255,0.04)' },
+  shortcut: { minHeight: 52 },
+  shortcutSep: { width: 1, backgroundColor: Dome.hairline },
+  shortcutText: { fontFamily: Fonts.medium, fontSize: 15.5, color: Dome.fg1 },
+  logoutText: { color: Dome.danger },
 });

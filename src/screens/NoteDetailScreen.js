@@ -14,11 +14,16 @@ import {
   Keyboard,
   Animated,
   AppState,
+  useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path, Rect } from 'react-native-svg';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from '@react-navigation/native';
-import { Colors, Fonts, Spacing } from '../theme';
+import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
+import { DomeBackground, DomeCard, Glass, GlassIconButton, useDomeTop } from '../components/dome';
+import { PlayIcon } from '../components/dome/icons';
 import { getNoteById, saveNote, deleteNote, getClassInputs } from '../storage/storage';
 
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -31,6 +36,13 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 function formatDate(ts) {
   const d = new Date(ts);
   return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+}
+
+// A clip's length in seconds, as m:ss on its tile.
+function formatClipDuration(sec) {
+  const m = Math.floor(sec / 60);
+  const ss = String(sec % 60).padStart(2, '0');
+  return `${m}:${ss}`;
 }
 
 function formatNoteTimestamp(ts) {
@@ -48,6 +60,32 @@ function formatNoteTimestamp(ts) {
   return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 }
 
+// ─── Icons drawn in the design (DX-Note) ─────────────────────────────────────
+
+function StrokeIcon({ size = 18, color = Dome.fg1, width = 2, children }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round">
+      {children}
+    </Svg>
+  );
+}
+const ChevronBack = () => <StrokeIcon size={18} width={2.2}><Path d="M15 5l-7 7 7 7" /></StrokeIcon>;
+const TrashIcon = () => (
+  <StrokeIcon size={19} width={1.9}>
+    <Path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4l.8-12" />
+  </StrokeIcon>
+);
+const CalendarIcon = () => (
+  <StrokeIcon size={16} width={1.9}>
+    <Rect x="3.5" y="5" width="17" height="15.5" rx="3.5" />
+    <Path d="M3.5 10.5h17M8 3v4M16 3v4" />
+  </StrokeIcon>
+);
+const PlusIcon = () => <StrokeIcon size={18}><Path d="M12 5v14M5 12h14" /></StrokeIcon>;
+const LinkGlyph = ({ color }) => (
+  <StrokeIcon size={18} color={color}><Path d="M10 16.5H7.5a4.5 4.5 0 0 1 0-9H10M14 7.5h2.5a4.5 4.5 0 0 1 0 9H14M8.5 12h7" /></StrokeIcon>
+);
+
 // ─── Video player modal ───────────────────────────────────────────────────────
 
 function VideoPlayerModal({ uri, onClose }) {
@@ -58,9 +96,7 @@ function VideoPlayerModal({ uri, onClose }) {
   return (
     <Modal visible={!!uri} animationType="fade" transparent onRequestClose={onClose}>
       <View style={vm.overlay}>
-        <TouchableOpacity style={vm.closeBtn} onPress={onClose} activeOpacity={0.8}>
-          <Ionicons name="close" size={20} color="#fff" />
-        </TouchableOpacity>
+        <GlassIconButton icon="close" label="Close video" onPress={onClose} style={vm.closeBtn} />
         {uri ? (
           <VideoView
             player={player}
@@ -89,10 +125,16 @@ function ClassPickerModal({ visible, onClose, onSelect, currentId }) {
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={picker.overlay}>
         <View style={picker.sheet}>
+          <View style={picker.handle} />
           <View style={picker.header}>
             <Text style={picker.title}>Link to a lesson</Text>
-            <TouchableOpacity onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-              <Ionicons name="close" size={20} color={Colors.secondary} />
+            <TouchableOpacity
+              onPress={onClose}
+              style={picker.closeBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+            >
+              <Ionicons name="close" size={20} color={Dome.fg2} />
             </TouchableOpacity>
           </View>
           {currentId && (
@@ -103,7 +145,7 @@ function ClassPickerModal({ visible, onClose, onSelect, currentId }) {
           <FlatList
             data={inputs}
             keyExtractor={(i) => i.id}
-            contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 20 }}
+            contentContainerStyle={{ paddingHorizontal: 22, paddingBottom: 20 }}
             renderItem={({ item }) => {
               const isSelected = item.id === currentId;
               return (
@@ -117,7 +159,7 @@ function ClassPickerModal({ visible, onClose, onSelect, currentId }) {
                     <Text style={picker.itemFocus} numberOfLines={1}>{item.title || 'Lesson'}</Text>
                     {item.practice_point_1 && <Text style={picker.itemText} numberOfLines={1}>{item.practice_point_1}</Text>}
                   </View>
-                  {isSelected && <Ionicons name="checkmark" size={18} color={Colors.activeLog} />}
+                  {isSelected && <Ionicons name="checkmark" size={18} color={Dome.gold} />}
                 </TouchableOpacity>
               );
             }}
@@ -130,11 +172,16 @@ function ClassPickerModal({ visible, onClose, onSelect, currentId }) {
 
 // ─── Main screen ──────────────────────────────────────────────────────────────
 
-const BOTTOM_BAR_H = 50;
+// The Add video / Link lesson row: 56pt buttons, 26pt off the bottom edge.
+const BOTTOM_BAR_H = 82;
 
 export default function NoteDetailScreen({ route, navigation }) {
   const { noteId, linked_class_input_id: initialLinkedId, backLabel } = route.params || {};
   const isNew = !noteId;
+  const top = useDomeTop();
+  const { width: winW } = useWindowDimensions();
+  // Two clips side by side fill the 16pt gutters with a 10pt gap (design: flex 1 each).
+  const tileW = Math.floor((winW - 32 - 10) / 2);
 
   const idRef = useRef(noteId || null);
   const [title, setTitle] = useState('');
@@ -332,311 +379,344 @@ export default function NoteDetailScreen({ route, navigation }) {
   }
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+    <View style={styles.root}>
+      <DomeBackground />
+      <View style={[styles.safe, { paddingTop: top }]}>
 
-      {/* ── Header ── */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn} activeOpacity={0.7}>
-          <Ionicons name="chevron-back" size={22} color={Colors.activeFocus} />
-          <Text style={styles.backLabel} numberOfLines={1}>{backLabel || 'Notes'}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={handleDelete} activeOpacity={0.7}>
-          <Text style={styles.deleteText}>Delete</Text>
-        </TouchableOpacity>
-      </View>
+        {/* ── Header ── */}
+        <View style={styles.header}>
+          <TouchableOpacity
+            onPress={() => navigation.goBack()}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel={`Back to ${backLabel || 'Notes'}`}
+            style={{ flexShrink: 1 }}
+          >
+            <Glass style={styles.backPill}>
+              <ChevronBack />
+              <Text style={styles.backTxt} numberOfLines={1}>{backLabel || 'Notes'}</Text>
+            </Glass>
+          </TouchableOpacity>
+          <GlassIconButton
+            label="Delete note"
+            onPress={handleDelete}
+            iconNode={<TrashIcon />}
+          />
+        </View>
 
-      {/* ── Main content + bottom bar ── */}
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={0}
-      >
-        <ScrollView
+        {/* ── Main content + bottom bar ── */}
+        <KeyboardAvoidingView
           style={{ flex: 1 }}
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          keyboardVerticalOffset={0}
         >
-          {/* Date stamp */}
-          {noteDate ? (
-            <Text style={styles.dateStamp}>{formatNoteTimestamp(noteDate)}</Text>
-          ) : null}
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Date stamp */}
+            {noteDate ? (
+              <Text style={styles.dateStamp}>{formatNoteTimestamp(noteDate)}</Text>
+            ) : null}
 
-          {/* Linked class badge — above title */}
-          {linkedClass && (
-            <View style={styles.classLinkedRow}>
-              <View style={styles.classLinkedDot} />
-              <TouchableOpacity
-                style={{ flex: 1 }}
-                onPress={() => navigation.navigate('ClassDetail', { inputId: linkedClass.id })}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.classLinkedText} numberOfLines={1}>
-                  Class linked:{' '}
-                  <Text style={styles.classLinkedName}>
-                    {linkedClass.title || formatDate(linkedClass.created_at)}
-                  </Text>
-                </Text>
-              </TouchableOpacity>
-              {keyboardVisible && (
+            {/* Linked lesson — a glass pill that opens it */}
+            {linkedClass && (
+              <View style={styles.classLinkedRow}>
                 <TouchableOpacity
-                  onPress={() => handleLinkSelect(null)}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  style={{ flexShrink: 1 }}
+                  onPress={() => navigation.navigate('ClassDetail', { inputId: linkedClass.id })}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Linked lesson: ${linkedClass.title || formatDate(linkedClass.created_at)}`}
                 >
-                  <Ionicons name="close-circle" size={16} color={Colors.secondary} />
+                  <Glass style={styles.classLinkedPill}>
+                    <View style={styles.classLinkedIcon}>
+                      <CalendarIcon />
+                    </View>
+                    <Text style={styles.classLinkedText} numberOfLines={1}>
+                      {linkedClass.title || formatDate(linkedClass.created_at)}
+                    </Text>
+                  </Glass>
                 </TouchableOpacity>
-              )}
-            </View>
-          )}
+                {keyboardVisible && (
+                  <TouchableOpacity
+                    onPress={() => handleLinkSelect(null)}
+                    style={styles.pillRemove}
+                    accessibilityRole="button"
+                    accessibilityLabel="Remove the linked lesson"
+                  >
+                    <Ionicons name="close-circle" size={20} color={Dome.fg2} />
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
 
-          {/* Title */}
-          <TextInput
-            style={styles.titleInput}
-            value={title}
-            onChangeText={handleTitleChange}
-            placeholder="Title"
-            placeholderTextColor="rgba(13,13,18,0.2)"
-            returnKeyType="next"
-            blurOnSubmit={false}
-            maxLength={100}
-            />
+            {/* Title */}
+            <TextInput
+              style={styles.titleInput}
+              value={title}
+              onChangeText={handleTitleChange}
+              placeholder="Title"
+              placeholderTextColor="rgba(255,255,255,0.28)"
+              keyboardAppearance="dark"
+              selectionColor={Dome.gold}
+              returnKeyType="next"
+              blurOnSubmit={false}
+              maxLength={100}
+              />
 
-          {/* Video chips — only when clips exist */}
-          {video_clips.length > 0 && (
-            <>
-              <View style={styles.attachDivider} />
+            {/* Video tiles — only when clips exist */}
+            {video_clips.length > 0 && (
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.attachRow}
               >
                 {video_clips.map((clip, i) => (
-                  <TouchableOpacity
+                  <DomeCard
                     key={i}
-                    style={styles.videoChip}
-                    onPress={() => setPlayingVideoUri(clip.uri)}
-                    onLongPress={() => removeClip(i)}
-                    activeOpacity={0.75}
+                    tone="cool"
+                    radius={22}
+                    style={[styles.videoTile, { width: tileW }]}
+                    contentStyle={styles.videoTileInner}
                   >
-                    <View style={styles.videoChipThumb}>
-                      <Ionicons name="play" size={11} color={Colors.white} />
-                    </View>
-                    <View style={{ flexShrink: 1 }}>
-                      <Text style={styles.videoChipLabel} numberOfLines={1}>
-                        {clip.filename.split('/').pop()}
-                      </Text>
+                    <TouchableOpacity
+                      style={styles.videoTileTap}
+                      onPress={() => setPlayingVideoUri(clip.uri)}
+                      onLongPress={() => removeClip(i)}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Play ${clip.filename.split('/').pop()}`}
+                    >
+                      <View style={styles.videoPlay}>
+                        <PlayIcon size={16} color={Dome.fg1} />
+                      </View>
                       {clip.duration != null && (
-                        <Text style={styles.videoChipDuration}>{clip.duration}s</Text>
+                        <Text style={styles.videoDuration}>{formatClipDuration(clip.duration)}</Text>
                       )}
-                    </View>
+                    </TouchableOpacity>
                     {keyboardVisible && (
                       <TouchableOpacity
                         onPress={() => removeClip(i)}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        style={styles.videoRemove}
+                        accessibilityRole="button"
+                        accessibilityLabel="Remove this video"
                       >
-                        <Ionicons name="close-circle" size={16} color={Colors.secondary} />
+                        <Ionicons name="close-circle" size={20} color={Dome.fg1} />
                       </TouchableOpacity>
                     )}
-                  </TouchableOpacity>
+                  </DomeCard>
                 ))}
               </ScrollView>
-            </>
-          )}
+            )}
 
-          {/* Body divider */}
-          <View style={styles.bodyDivider} />
+            {/* Content — behind a fading rail */}
+            <View style={styles.bodyRow}>
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(255,255,255,0.75)', 'rgba(255,255,255,0.06)']}
+                style={styles.bodyRail}
+              />
+              <TextInput
+                style={styles.contentInput}
+                value={content}
+                onChangeText={handleContentChange}
+                placeholder="Start writing…"
+                placeholderTextColor="rgba(255,255,255,0.28)"
+                keyboardAppearance="dark"
+                selectionColor={Dome.gold}
+                multiline
+                textAlignVertical="top"
+                autoFocus={isNew}
+              />
+            </View>
+          </ScrollView>
 
-          {/* Content */}
-          <TextInput
-            style={styles.contentInput}
-            value={content}
-            onChangeText={handleContentChange}
-            placeholder="Start writing…"
-            placeholderTextColor="rgba(13,13,18,0.2)"
-            multiline
-            textAlignVertical="top"
-            autoFocus={isNew}
-          />
-        </ScrollView>
-
-        {/* Bottom toolbar */}
-        <View style={styles.bottomBar}>
-          <TouchableOpacity style={styles.bottomAction} onPress={pickVideo} activeOpacity={0.7}>
-            <Ionicons name="videocam-outline" size={18} color={Colors.secondary} />
-            <Text style={styles.bottomActionText}>Add Video</Text>
-          </TouchableOpacity>
-          <View style={styles.bottomDivider} />
-          <TouchableOpacity style={styles.bottomAction} onPress={() => setPickerVisible(true)} activeOpacity={0.7}>
-            <Ionicons
-              name={linked_class_input_id ? 'link' : 'link-outline'}
-              size={18}
-              color={linked_class_input_id ? Colors.activeLog : Colors.secondary}
+          {/* Bottom actions — over a 130pt fade to the ground */}
+          <View style={styles.bottomBar}>
+            <LinearGradient
+              pointerEvents="none"
+              colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.9)', Dome.bg]}
+              locations={[0, 0.66, 1]}
+              style={styles.bottomFade}
             />
-            <Text style={[styles.bottomActionText, linked_class_input_id && styles.bottomActionLinked]}>
-              {linked_class_input_id ? 'Class Linked' : 'Link Class'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </KeyboardAvoidingView>
+            <TouchableOpacity style={styles.bottomAction} onPress={pickVideo} activeOpacity={0.75} accessibilityRole="button">
+              <Glass radius={28} style={styles.bottomGlass}>
+                <PlusIcon />
+                <Text style={styles.bottomActionText}>Add video</Text>
+              </Glass>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.bottomAction} onPress={() => setPickerVisible(true)} activeOpacity={0.75} accessibilityRole="button">
+              <Glass radius={28} style={styles.bottomGlass}>
+                <LinkGlyph color={linked_class_input_id ? Dome.gold : Dome.fg1} />
+                <Text style={styles.bottomActionText}>
+                  {linked_class_input_id ? 'Lesson linked' : 'Link lesson'}
+                </Text>
+              </Glass>
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
 
-      {/* ── Floating save button — appears when keyboard is open ── */}
-      {keyboardVisible && (
-        <Animated.View style={[styles.fab, { bottom: fabBottom }]}>
-          <TouchableOpacity
-            style={styles.fabTouchable}
-            onPress={handleSaveAndClose}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="checkmark-sharp" size={22} color={Colors.white} />
-          </TouchableOpacity>
-        </Animated.View>
-      )}
+        {/* ── Floating save button — appears when keyboard is open ── */}
+        {keyboardVisible && (
+          <Animated.View style={[styles.fab, { bottom: fabBottom }]}>
+            <TouchableOpacity
+              style={styles.fabTouchable}
+              onPress={handleSaveAndClose}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Done"
+            >
+              <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={styles.fabFill}>
+                <Ionicons name="checkmark-sharp" size={22} color={Dome.onGold} />
+              </LinearGradient>
+            </TouchableOpacity>
+          </Animated.View>
+        )}
 
-      <ClassPickerModal
-        visible={pickerVisible}
-        onClose={() => setPickerVisible(false)}
-        onSelect={handleLinkSelect}
-        currentId={linked_class_input_id}
-      />
+        <ClassPickerModal
+          visible={pickerVisible}
+          onClose={() => setPickerVisible(false)}
+          onSelect={handleLinkSelect}
+          currentId={linked_class_input_id}
+        />
 
-      <VideoPlayerModal
-        uri={playingVideoUri}
-        onClose={() => setPlayingVideoUri(null)}
-      />
+        <VideoPlayerModal
+          uri={playingVideoUri}
+          onClose={() => setPlayingVideoUri(null)}
+        />
 
-    </SafeAreaView>
+      </View>
+    </View>
   );
 }
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Colors.background },
+  root: { flex: 1, backgroundColor: Dome.bg },
+  safe: { flex: 1 },
 
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.side,
-    paddingTop: 6,
-    paddingBottom: 2,
+    gap: 12,
+    paddingHorizontal: Dome.side,
+    height: 44,
   },
-  backBtn: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  backLabel: {
-    fontFamily: Fonts.medium,
-    fontSize: 17,
-    color: Colors.activeFocus,
-  },
-  deleteText: {
-    fontFamily: Fonts.medium,
-    fontSize: 15,
-    color: '#FF3B30',
-  },
+  backPill: { height: 44, paddingLeft: 10, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  backTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
 
   scrollContent: { paddingBottom: 40 },
 
   dateStamp: {
     fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: Colors.secondary,
-    textAlign: 'center',
-    marginTop: 12,
-    marginBottom: 4,
+    fontSize: 13.5,
+    lineHeight: 18,
+    color: Dome.fg2,
+    paddingHorizontal: Dome.textSide,
+    paddingTop: 26,
   },
 
   classLinkedRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: Spacing.side,
-    marginTop: 8,
-    marginBottom: 2,
-  },
-  classLinkedDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: Colors.activeLog,
-    flexShrink: 0,
-  },
-  classLinkedText: {
-    fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: Colors.secondary,
-    flex: 1,
-  },
-  classLinkedName: {
-    fontFamily: Fonts.semiBold,
-    color: Colors.activeLog,
-  },
-
-  titleInput: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 28,
-    color: Colors.black,
-    paddingHorizontal: Spacing.side,
+    gap: 4,
+    paddingHorizontal: Dome.side,
     paddingTop: 12,
-    paddingBottom: 10,
-    letterSpacing: -0.5,
-    lineHeight: 36,
   },
-
-  attachDivider: {
-    height: 1,
-    backgroundColor: 'rgba(13,13,18,0.06)',
-    marginHorizontal: Spacing.side,
-  },
-  attachRow: {
-    paddingHorizontal: Spacing.side,
-    paddingVertical: 10,
-    gap: 8,
-  },
-  videoChip: {
+  classLinkedPill: {
+    height: 44,
+    borderRadius: 22,
+    paddingLeft: 6,
+    paddingRight: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(13,13,18,0.07)',
-    borderRadius: 22,
-    paddingVertical: 7,
-    paddingLeft: 7,
-    paddingRight: 12,
-    maxWidth: 200,
+    gap: 9,
   },
-  videoChipThumb: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: Colors.focusCard,
+  classLinkedIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.10)',
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
-  videoChipLabel: {
-    fontFamily: Fonts.medium,
-    fontSize: 13,
-    color: Colors.black,
+  classLinkedText: {
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    color: Dome.fg1,
     flexShrink: 1,
   },
-  videoChipDuration: {
+  pillRemove: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+
+  titleInput: {
+    fontFamily: Fonts.medium,
+    fontSize: 24,
+    lineHeight: 30,
+    letterSpacing: -0.2,
+    color: Dome.fg1,
+    paddingHorizontal: Dome.textSide,
+    paddingTop: 16,
+    paddingBottom: 4,
+  },
+
+  attachRow: {
+    paddingHorizontal: Dome.side,
+    paddingTop: 16,
+    paddingBottom: 4,
+    gap: 10,
+  },
+  videoTile: { height: 134 }, // 132 + the 1pt rim top and bottom (CSS content-box border)
+  videoTileInner: { flex: 1 },
+  videoTileTap: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  videoPlay: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  videoDuration: {
+    position: 'absolute',
+    right: 12,
+    bottom: 10,
     fontFamily: Fonts.regular,
-    fontSize: 11,
-    color: Colors.secondary,
+    fontSize: 13,
+    color: Dome.fg1,
+    fontVariant: ['tabular-nums'],
+  },
+  videoRemove: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
-  bodyDivider: {
-    height: 1,
-    backgroundColor: 'rgba(13,13,18,0.06)',
-    marginHorizontal: Spacing.side,
-    marginTop: 4,
+  bodyRow: {
+    flexDirection: 'row',
+    gap: 16,
+    marginTop: 26,
+    marginHorizontal: Dome.side,
+    paddingVertical: 4,
+    paddingHorizontal: 6,
   },
-
+  bodyRail: { width: 2, borderRadius: 1 },
   contentInput: {
+    flex: 1,
     fontFamily: Fonts.regular,
-    fontSize: 16,
-    color: Colors.black,
-    lineHeight: 27,
-    paddingHorizontal: Spacing.side,
-    paddingTop: 18,
+    fontSize: 17,
+    lineHeight: 25,
+    color: Dome.fg1,
+    paddingTop: 0,
     paddingBottom: 100,
     minHeight: 220,
   },
@@ -648,14 +728,14 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: Colors.activeLog,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.45,
+    shadowRadius: 12,
     elevation: 6,
   },
-  fabTouchable: {
+  fabTouchable: { flex: 1, borderRadius: 26 },
+  fabFill: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -664,32 +744,27 @@ const styles = StyleSheet.create({
 
   bottomBar: {
     flexDirection: 'row',
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(13,13,18,0.07)',
-    backgroundColor: Colors.background,
-    paddingVertical: 12,
+    gap: 10,
+    paddingHorizontal: Dome.side,
+    paddingBottom: 26,
   },
-  bottomAction: {
-    flex: 1,
+  // 130pt from the screen edge: the 82pt bar + 48pt above it.
+  bottomFade: { position: 'absolute', left: 0, right: 0, top: -48, height: 130 },
+  bottomAction: { flex: 1 },
+  bottomGlass: {
+    height: 56,
+    shadowOpacity: 0.55,
+    shadowRadius: 17,
+    shadowOffset: { width: 0, height: 14 },
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
-    paddingVertical: 4,
-  },
-  bottomDivider: {
-    width: 1,
-    height: 22,
-    backgroundColor: 'rgba(13,13,18,0.08)',
+    gap: 9,
   },
   bottomActionText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: Colors.secondary,
-  },
-  bottomActionLinked: {
-    color: Colors.activeLog,
+    fontFamily: Fonts.medium,
+    fontSize: 16,
+    color: Dome.fg1,
   },
 });
 
@@ -705,14 +780,8 @@ const vm = StyleSheet.create({
   closeBtn: {
     position: 'absolute',
     top: 56,
-    right: 20,
+    right: 16,
     zIndex: 10,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   video: {
     width: '100%',
@@ -725,47 +794,63 @@ const vm = StyleSheet.create({
 const picker = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: 'rgba(0,0,0,0.6)',
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: Colors.white,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    backgroundColor: Dome.glassBottom,
+    borderTopLeftRadius: Dome.radiusCard,
+    borderTopRightRadius: Dome.radiusCard,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: Dome.border,
     maxHeight: '75%',
     paddingBottom: 32,
+  },
+  handle: {
+    alignSelf: 'center',
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    marginTop: 10,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 14,
-    borderBottomWidth: 0.5,
-    borderBottomColor: 'rgba(13,13,18,0.08)',
+    paddingLeft: 22,
+    paddingRight: 10,
+    paddingTop: 8,
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: Dome.rowLine,
   },
-  title: { fontFamily: Fonts.semiBold, fontSize: 16, color: Colors.black },
+  title: { fontFamily: Fonts.medium, fontSize: 17, color: Dome.fg1 },
+  closeBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   unlinkBtn: {
-    marginHorizontal: 20,
+    marginHorizontal: 22,
     marginTop: 12,
-    paddingVertical: 10,
+    height: 44,
     alignItems: 'center',
-    backgroundColor: 'rgba(255,59,48,0.08)',
-    borderRadius: 10,
+    justifyContent: 'center',
+    backgroundColor: 'rgba(208,106,90,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(208,106,90,0.32)',
+    borderRadius: 22,
   },
-  unlinkText: { fontFamily: Fonts.semiBold, fontSize: 13, color: '#FF3B30' },
+  unlinkText: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.danger },
   item: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: 0.5,
-    borderBottomColor: 'rgba(13,13,18,0.06)',
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: Dome.rowLine,
     gap: 10,
   },
   itemSelected: { opacity: 1 },
   itemLeft: { flex: 1 },
-  itemDate: { fontFamily: Fonts.medium, fontSize: 11, color: Colors.secondary, marginBottom: 2 },
-  itemFocus: { fontFamily: Fonts.semiBold, fontSize: 14, color: Colors.activeLog, marginBottom: 2 },
-  itemText: { fontFamily: Fonts.regular, fontSize: 13, color: Colors.secondary },
+  itemDate: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, marginBottom: 3 },
+  itemFocus: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1, marginBottom: 2 },
+  itemText: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
 });

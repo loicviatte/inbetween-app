@@ -11,17 +11,21 @@ import {
   PanResponder,
   Dimensions,
   Easing,
+  AccessibilityInfo,
 } from 'react-native';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Path, G, Defs, Stop, Filter, FeGaussianBlur, LinearGradient as SvgLinear } from 'react-native-svg';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
-import TabHeader, { useIsParentAccount, HeaderIconButton } from '../components/TabHeader';
+import TabHeader, { useIsParentAccount } from '../components/TabHeader';
 import StyleTitle from '../components/StyleTitle';
-import { useTabBarSpace } from '../components/CustomTabBar';
-import ModeTabs, { COUPLE_BLUE } from '../components/ModeTabs';
+import { useDomeTabBarSpace } from '../components/dome/DomeTabBar';
+import { RollingNumber, reduceMotion, EASE } from '../components/motion/studentMotion';
+import { DomeBackground, DomeCard, GlassIconButton, GoldButton, GhostButton, SectionHead, CoupleTone } from '../components/dome';
+import PairAvatars, { initialsOf } from '../components/couple/home/PairAvatars';
+import { PlayIcon, ReplayIcon, ArrowUpRight } from '../components/dome/icons';
+import { Dome, DomeType } from '../theme/dome';
 import PullLogo, { usePullRefresh } from '../components/PullLogo';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -38,6 +42,7 @@ import {
   subjectVersion,
   getMyCoach,
   getMyCoachForCategory,
+  countMyCoachQuestions,
 } from '../storage/storage';
 import {
   getTrainFocus,
@@ -54,9 +59,24 @@ import {
   getSessionTimeLeft,
 } from '../storage/activeSession';
 import HomeSkeleton from '../components/HomeSkeleton';
+import PendingLessonTile from '../components/lessons/PendingLessonTile';
+import { isLessonPreparing } from '../components/lessons/lessonReadiness';
+import { lessonFocusCount, getCoupleLessonFocusCounts } from '../components/lessons/lessonFocusPoints';
+import { consumeTrainStale } from '../utils/trainRefresh';
+import { resumeActiveSession } from '../utils/openFocusSession';
+import { isGuestCouple } from '../utils/guestCouple';
 import { getAllStudentMetrics } from '../utils/studentMetrics';
 import { getStudentDashboard } from '../storage/dashboardStorage';
 import { countUnseenAnswers } from '../storage/questionsSeen';
+import { moreFocus, bonusPointsDone, markBonusSeen, respondLevelOffer } from '../services/focusLevels';
+import { legacyRings, cycleRings, ringsKey } from '../components/morefocus/rings';
+import { BonusTag, BonusFrame, BonusPill } from '../components/morefocus/BonusBits';
+import LevelSheet from '../components/morefocus/LevelSheet';
+
+// The bonus unlock motion (src/components/motion/BonusUnlockMotion), built apart:
+// required defensively, Train simply goes without it if it fails to load.
+let BonusUnlockMotion = null;
+try { BonusUnlockMotion = require('../components/motion/BonusUnlockMotion').default; } catch { BonusUnlockMotion = null; }
 
 const HOME_CACHE_KEY = '@cache_home';
 // Couple card is fetched non-blocking (separate from the solo HOME_CACHE), so it
@@ -75,26 +95,36 @@ function persistStyleData(cat, d) {
   }
 }
 
-// ─── Train palette (docs/design/train-screen.html) ────────────────────────────
-const PAGE = '#F2F0EB';
-const INK = '#0A0A0A';
-const INK_2 = 'rgba(10,10,10,0.65)';
-const INK_3 = 'rgba(10,10,10,0.34)';
-const LINE = 'rgba(10,10,10,0.12)';
-const GOLD = '#E8B530';
-const GOLD_300 = '#F6D27A';
-const GOLD_INK = '#8A6414';
-const NAVY = '#22314D';
-const SIDE = 20;
-const CARD_GAP = 11;
+// ─── Train (Dome redesign) ─────────────────────────────────────────────────────
+const CARD_GAP = 10;
+// The focus cards' track: between 218 and 304pt tall with the free height of
+// the page, 26pt of it under the cards for their shadow.
+const CAROUSEL_MIN = 218;
+const CAROUSEL_MAX = 304;
+const CAROUSEL_PAD = 26;
 // Pull to refresh on a page that doesn't scroll: how far the page must be
 // pulled (after the rubber-band damping) to refresh, and where it rests while
 // the refresh runs.
 const PULL_TRIGGER = 64;
 const PULL_REST = 52;
 const pullDamp = (dy) => Math.min(Math.max(0, dy) * 0.5, 120);
-// How much of the next focus card shows at the right edge, inviting the swipe.
-const CARD_PEEK = 46;
+
+// Solo + couple readiness as one plan: the server's own count (drills done,
+// capped at each target, over the sum of the targets), across both.
+function mergeReadiness(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const focuses = [...(a.focuses || []), ...(b.focuses || [])];
+  let done = 0; let target = 0;
+  focuses.forEach((f) => { const t = f.target ?? 0; target += t; done += Math.min(f.done ?? 0, t); });
+  return { ...b, focuses, percent: target > 0 ? Math.round((done / target) * 100) : 0 };
+}
+// The newest of two reviewed lessons (the Last lesson tile on a mixed Train).
+function newerLesson(a, b) {
+  if (!a) return b || null;
+  if (!b) return a;
+  return new Date(b.created_at) > new Date(a.created_at) ? b : a;
+}
 
 function formatTime(seconds) {
   const s = Math.max(0, Math.floor(seconds));
@@ -123,6 +153,17 @@ function currentWeekRange() {
 const firstName = (name) => (name || '').trim().split(/\s+/)[0] || '';
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+// This week's Monday, 00:00 local — the week the "This week" tile counts.
+function thisMondayMs() {
+  const now = new Date();
+  const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  return mon.getTime();
+}
+// A guest partner (first name only, no account): Train shows no linked
+// partner for them — no "Partner" / "P", no couple side (their shared points
+// are hidden from the dancer until the guest joins).
+const linkedCoupleOnly = (c) => (c && !isGuestCouple(c) ? c : null);
+
 // The weekly session goal, from how often the dancer said they practise solo.
 // Accepts both the stored keys ('3_4_per_week') and the onboarding labels
 // ('3 to 4 times a week'). Unknown → no goal, the rail just counts.
@@ -150,206 +191,426 @@ function lessonMeta(lesson) {
   return parts.join(' · ');
 }
 
-// ─── This week: one segment per day, gold once a session is done ─────────────
-// The whole rail opens Trend, where each week breaks down in detail.
-function WeekRail({ activity, goal, onPress, accent = GOLD, accentInk = GOLD_INK }) {
+// ─── This week: a tile with the count and one dot per day ─────────────────────
+// Trained days are white dots, today a ring with a centre, the rest hollow.
+// The tile opens Trend, where each week breaks down in detail.
+function WeekTile({ activity, goal, onPress }) {
   const today = (new Date().getDay() + 6) % 7;
   const done = Object.values(activity || {}).reduce((n, d) => n + (d?.sessions?.length ?? 0), 0);
-  const count = goal ? `${done} of ${plural(goal, 'session')}` : plural(done, 'session');
+  const big = goal ? `${done} of ${goal}` : `${done}`;
+  const rest = goal ? 'this week' : (done === 1 ? 'session this week' : 'sessions this week');
   return (
-    <TouchableOpacity
-      style={wk.wrap}
+    <DomeCard
+      tone="cool"
+      style={tl.tile}
+      contentStyle={tl.inner}
       onPress={onPress}
-      activeOpacity={0.6}
-      accessibilityRole="button"
-      accessibilityLabel={`This week, ${count}. Open your trend`}
+      accessibilityLabel={`This week, ${goal ? `${done} of ${plural(goal, 'session')}` : plural(done, 'session')}, ${currentWeekRange()}. Open your trend`}
     >
-      <View style={wk.top}>
-        <Text style={wk.title}>This week</Text>
-        <View style={wk.metaRow}>
-          <Text style={wk.meta} numberOfLines={1}>{count} · {currentWeekRange()}</Text>
-          <Ionicons name="chevron-forward" size={11} color={INK_3} />
-        </View>
-      </View>
-      <View style={wk.days}>
-        {DAY_LETTERS.map((letter, i) => {
+      <Text style={tl.line} numberOfLines={1}>
+        <Text style={tl.big}>{big}</Text> {rest}
+      </Text>
+      <View style={tl.dots}>
+        {DAY_LETTERS.map((_, i) => {
           const trained = (activity?.[i]?.sessions?.length ?? 0) > 0;
-          const isToday = i === today;
-          return (
-            <View key={i} style={wk.day}>
-              <View style={[wk.seg, trained ? { backgroundColor: accent } : isToday && wk.segNow]} />
-              <Text style={[wk.letter, isToday && [wk.letterNow, { color: accentInk }]]}>{letter}</Text>
-            </View>
-          );
+          // Trained today: the white dot inside a ring (CSS box-shadow 0 0 0 2px card, 0 0 0 3.5px #fff).
+          if (trained) return <View key={i} style={[tl.dot, tl.dotOn]}>{i === today ? <View style={tl.dotRing} /> : null}</View>;
+          if (i === today) return <View key={i} style={[tl.dot, tl.dotToday]}><View style={tl.dotCore} /></View>;
+          return <View key={i} style={tl.dot} />;
         })}
       </View>
-    </TouchableOpacity>
+    </DomeCard>
   );
 }
 
-// ─── Readiness dial: a 270° arc open at the bottom, with a gold head ──────────
-const DIAL_ARC = 'M 18.18 81.82 A 45 45 0 1 1 81.82 81.82';
-const DIAL_LEN = 212.06;
-const DIAL_SIZE = 132;
-
-function ReadyDial({ percent, color = GOLD }) {
-  const pc = Math.max(0, Math.min(100, Math.round(percent || 0)));
-  const th = ((135 + 2.7 * pc) * Math.PI) / 180;
+// ─── Last lesson: corrections count, opens the lesson summary ────────────────
+function LessonTile({ lesson, onPress }) {
+  const n = lesson?.corrections ?? 0;
   return (
-    <View style={rd.dial}>
-      <Svg width={DIAL_SIZE} height={DIAL_SIZE} viewBox="0 0 100 100">
-        <Path d={DIAL_ARC} fill="none" stroke={LINE} strokeWidth={3} strokeLinecap="round" />
-        {pc > 0 ? (
-          <Path
-            d={DIAL_ARC}
-            fill="none"
-            stroke={color}
-            strokeWidth={3}
-            strokeLinecap="round"
-            strokeDasharray={[DIAL_LEN, DIAL_LEN]}
-            strokeDashoffset={DIAL_LEN * (1 - pc / 100)}
-          />
-        ) : null}
-        <Circle cx={50 + 45 * Math.cos(th)} cy={50 + 45 * Math.sin(th)} r={4.4} fill={color} />
-      </Svg>
-      <View style={rd.center} pointerEvents="none">
-        <Text style={rd.pct} allowFontScaling={false}>
-          {pc}<Text style={rd.pctUnit}>%</Text>
-        </Text>
-        <Text style={rd.ready} allowFontScaling={false}>Ready</Text>
+    <DomeCard
+      tone="cool"
+      style={tl.tile}
+      contentStyle={tl.inner}
+      onPress={onPress}
+      accessibilityLabel={`Read last lesson summary. ${lessonMeta(lesson)}`}
+    >
+      <Text style={tl.line} numberOfLines={1}>
+        {n > 0 ? <><Text style={tl.big}>{n}</Text> {n === 1 ? 'correction' : 'corrections'}</> : <Text style={tl.big}>Summary</Text>}
+      </Text>
+      <View style={tl.foot}>
+        <Text style={tl.small} numberOfLines={1}>Last lesson</Text>
+        <ArrowUpRight />
       </View>
+    </DomeCard>
+  );
+}
+
+// ─── The dome: one arc per focus point, the readiness figure under them ───────
+// Concentric arcs between the screen edges (outermost = first card), each
+// filled in gold as far as that focus point is drilled. Everything scales with
+// the screen width from the 390pt design.
+const GOLD_STOPS = [['0', '#e8b530', '0.18'], ['0.5', '#f0c24a', '0.65'], ['1', '#f9df9b', '1']];
+const WHITE_STOPS = [['0', '#cfd8ff', '0.45'], ['1', '#ffffff', '1']];
+const GLOW_PAD = 30; // room around the arcs for the blurred glow (the design's filter region)
+// Motion (board DM-Motion-Home): when readiness goes up — back on Train after a
+// session — the figure rolls from the old value to the new and the arcs grow
+// from where they were; on the first paint of the screen they fill from zero.
+const AnimatedPath = Animated.createAnimatedComponent(Path);
+const DOME_START = 120;                                   // ms after the data lands
+const DOME_ARC_MS = 1100;                                 // arcs: 1200→2300 on the board
+const DOME_ROLL = { units: [DOME_START, 750], others: [DOME_START + 50, 500], samples: 6 };
+const DOME_MARK_DELAY = DOME_START + 1300;         // a newly drilled mark: 2500→3000
+const Dome3 = React.memo(function Dome3({ percent, rows, plus, fs100 = 66, onPress, disabled, label, animKey, introRef }) {
+  const W = Dimensions.get('window').width;
+  const k = W / 390;
+  const H = 182 * k;
+  const cx = W / 2;
+  const cy = 262 * k;
+  const half = (W / 2) - 16 * k;
+  const pc = Math.max(0, Math.min(100, Math.round(percent || 0)));
+  const fs = pc >= 100 ? fs100 : 78;
+  // CSS centres the Michroma glyphs in the 78pt line; iOS sits them on its
+  // bottom (measured): move the row down by the difference.
+  const figTop = 76 + 0.705 * fs - 39;
+  // The % sits 5pt after the number without moving it off centre (a 0-wide box in the design).
+  const [pctW, setPctW] = useState(0);
+  const P = GLOW_PAD * k;
+
+  // One value per single-stroke row (its drawn fraction), JS driver: it feeds
+  // SVG props. A segmented row (the bonus layout) is drawn still.
+  const fracs = rows.map((row) => (row.segs.length === 1 ? fracOf(row.segs[0]) : 0));
+  const motion = useRef(null);
+  if (!motion.current) {
+    const intro = !!introRef && !introRef.current && !reduceMotion();
+    motion.current = { intro, vals: [0, 1, 2, 3, 4].map((i) => new Animated.Value(intro ? 0 : (fracs[i] || 0))) };
+  }
+  const numRef = useRef(null);
+  const prevRef = useRef(null);
+  const fracKey = fracs.join(',');
+  // Layout effect: the new figure must not paint before its roll covers it.
+  React.useLayoutEffect(() => {
+    const prev = prevRef.current;
+    prevRef.current = { key: animKey, pc, fracs };
+    const vals = motion.current.vals.slice(0, fracs.length);
+    let from = null;
+    let grow = false;
+    if (!prev) {
+      // (the figure's own intro roll is RollingNumber's introFrom)
+      if (motion.current.intro) { introRef.current = true; grow = true; }
+    } else if (prev.key === animKey && !reduceMotion()) {
+      if (pc > prev.pc) from = prev.pc;
+      grow = fracs.some((f, i) => f > (prev.fracs[i] || 0));
+    }
+    if (grow) {
+      Animated.parallel(vals.map((v, i) => Animated.timing(v, {
+        toValue: fracs[i] || 0, delay: DOME_START, duration: DOME_ARC_MS, easing: EASE, useNativeDriver: false,
+      }))).start();
+    } else {
+      vals.forEach((v, i) => { v.stopAnimation(); v.setValue(fracs[i] || 0); });
+    }
+    if (from !== null && pc > from) numRef.current?.roll(from, pc, DOME_ROLL);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [animKey, pc, fracKey]);
+  useEffect(() => () => motion.current.vals.forEach((v) => v.stopAnimation()), []);
+  const geo = (row) => {
+    const r = row.r * k;
+    const y = cy - Math.sqrt(Math.max(0, r * r - half * half));
+    return { r, d: `M ${cx - half} ${y} A ${r} ${r} 0 0 1 ${cx + half} ${y}`, len: r * 2 * Math.asin(Math.min(1, half / r)) };
+  };
+  return (
+    <TouchableOpacity
+      activeOpacity={0.8}
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={{ width: W, height: H }}
+    >
+      <View pointerEvents="none" style={{ position: 'absolute', left: -P, top: -P }}>
+        <Svg width={W + 2 * P} height={H + 2 * P} viewBox={`${-P} ${-P} ${W + 2 * P} ${H + 2 * P}`}>
+          <Defs>
+            <SvgLinear id="domeGuide" x1="0" y1="0" x2={W} y2="0" gradientUnits="userSpaceOnUse">
+              <Stop offset="0" stopColor="#ffffff" stopOpacity="0" />
+              <Stop offset="0.16" stopColor="#ffffff" stopOpacity="0.46" />
+              <Stop offset="0.84" stopColor="#ffffff" stopOpacity="0.46" />
+              <Stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+            </SvgLinear>
+            {/* Segmented rows: one gradient over the whole width (auA1 / auW). */}
+            <SvgLinear id="domeGoldAll" x1={cx - half} y1="0" x2={cx + half} y2="0" gradientUnits="userSpaceOnUse">
+              <Stop offset="0" stopColor="#e8b530" stopOpacity="0.18" />
+              <Stop offset="0.5" stopColor="#f0c24a" stopOpacity="0.65" />
+              <Stop offset="1" stopColor="#f9df9b" stopOpacity="1" />
+            </SvgLinear>
+            <SvgLinear id="domeWhiteAll" x1={cx - half} y1="0" x2={cx + half} y2="0" gradientUnits="userSpaceOnUse">
+              <Stop offset="0" stopColor="#cfd8ff" stopOpacity="0.45" />
+              <Stop offset="1" stopColor="#ffffff" stopOpacity="1" />
+            </SvgLinear>
+            {rows.map((row, i) => {
+              if (row.segs.length !== 1) return null;
+              const r = row.r * k;
+              const frac = fracOf(row.segs[0]);
+              // The colour runs from the arc's start to where its fill ends.
+              const a0 = Math.asin(Math.min(1, half / r));
+              const x2 = cx + r * Math.sin(-a0 + 2 * a0 * frac);
+              return (
+                <SvgLinear key={i} id={`domeGold${i}`} x1={cx - half} y1="0" x2={Math.max(x2, cx - half + 1)} y2="0" gradientUnits="userSpaceOnUse">
+                  {/* (Stops as a flat array: the gradient ignores a fragment.) */}
+                  {(row.color === 'white' ? WHITE_STOPS : GOLD_STOPS).map(([o, c, op]) => (
+                    <Stop key={o} offset={o} stopColor={c} stopOpacity={op} />
+                  ))}
+                </SvgLinear>
+              );
+            })}
+            <Filter id="domeSoft" filterUnits="userSpaceOnUse" x={-P} y={-P} width={W + 2 * P} height={H + 2 * P}>
+              <FeGaussianBlur stdDeviation={6 * k} />
+            </Filter>
+          </Defs>
+          {rows.map((row, i) => {
+            const { d, len } = geo(row);
+            if (row.segs.length !== 1) {
+              // Cut into as many segments as points, 2.5% of the arc between them.
+              const n = row.segs.length;
+              const gap = 0.025 * len;
+              const seg = (len - (n - 1) * gap) / n;
+              const url = row.color === 'white' ? 'url(#domeWhiteAll)' : 'url(#domeGoldAll)';
+              return (
+                <G key={i}>
+                  {row.segs.map((s, j) => (
+                    <Path key={`g${j}`} d={d} fill="none" stroke="url(#domeGuide)" strokeWidth={1} strokeDasharray={[seg, len * 2]} strokeDashoffset={-j * (seg + gap)} />
+                  ))}
+                  {row.segs.map((s, j) => {
+                    const f = fracOf(s);
+                    if (!(f > 0)) return null;
+                    return (
+                      <G key={`f${j}`}>
+                        <Path d={d} fill="none" stroke={url} strokeWidth={row.g * k} strokeDasharray={[seg * f, len * 2]} strokeDashoffset={-j * (seg + gap)} filter="url(#domeSoft)" opacity={row.glow} />
+                        <Path d={d} fill="none" stroke={url} strokeWidth={row.w * k} strokeDasharray={[seg * f, len * 2]} strokeDashoffset={-j * (seg + gap)} />
+                      </G>
+                    );
+                  })}
+                </G>
+              );
+            }
+            const frac = fracs[i];
+            // [len, len] offset len·(1 − v) draws the same stretch as [len·v, len].
+            const v = motion.current.vals[i];
+            const off = v.interpolate({ inputRange: [0, 1], outputRange: [len, 0] });
+            return (
+              <G key={i}>
+                <Path d={d} fill="none" stroke="url(#domeGuide)" strokeWidth={1} />
+                {frac > 0 ? (
+                  <>
+                    <AnimatedPath d={d} fill="none" stroke={`url(#domeGold${i})`} strokeWidth={row.g * k} strokeLinecap="round" strokeDasharray={[len, len]} strokeDashoffset={off} filter="url(#domeSoft)" opacity={v.interpolate({ inputRange: [0, 0.015, 1], outputRange: [0, row.glow, row.glow] })} />
+                    <AnimatedPath d={d} fill="none" stroke={`url(#domeGold${i})`} strokeWidth={row.w * k} strokeLinecap="round" strokeDasharray={[len, len]} strokeDashoffset={off} opacity={v.interpolate({ inputRange: [0, 0.015, 1], outputRange: [0, 1, 1] })} />
+                  </>
+                ) : null}
+              </G>
+            );
+          })}
+        </Svg>
+      </View>
+      <View style={[dm.figure, { top: figTop * k }]} pointerEvents="none">
+        <RollingNumber
+          ref={numRef}
+          value={pc}
+          introFrom={motion.current.intro ? 0 : null}
+          timing={DOME_ROLL}
+          style={[dm.num, { fontSize: fs * k, lineHeight: 78 * k }]}
+          allowFontScaling={false}
+        />
+        <Text
+          style={[dm.pct, { fontSize: 28 * k, marginRight: -(5 + pctW) }]}
+          allowFontScaling={false}
+          onLayout={(e) => setPctW(e.nativeEvent.layout.width)}
+        >{plus ? <Text style={dm.plus}>+</Text> : null}{plus ? ' ' : ''}%</Text>
+      </View>
+      <Text style={[dm.ready, { top: 158 * k }]} allowFontScaling={false}>ready</Text>
+    </TouchableOpacity>
+  );
+}, (a, b) => a.percent === b.percent && a.disabled === b.disabled && a.label === b.label
+  && a.onPress === b.onPress && a.animKey === b.animKey && a.plus === b.plus && a.fs100 === b.fs100
+  && ringsKey(a.rows) === ringsKey(b.rows));
+// Memoized on what it draws: its blurred SVG glow is costly to redraw, and the
+// Train tab re-renders for many unrelated reasons.
+
+// How far an arc is filled: a focus point that has barely started still shows a visible stretch.
+function fracOf(a) {
+  return a && a.target > 0 ? (a.done > 0 ? Math.max(0.06, Math.min(1, a.done / a.target)) : 0) : 0;
+}
+
+// ─── A focus point card ───────────────────────────────────────────────────────
+// A thin arc in the bottom-right corner fills in gold as the drills are done.
+// The corner arc: centre (330,184) r 110 in a 330x184 box pinned to the card's
+// bottom-right (the design's svg, preserveAspectRatio xMaxYMax slice). The box
+// is min(184, card height - 132) tall and fades in over its top 26pt.
+const CORNER_ARC = 'M 250.5 108.0 A 110 110 0 0 1 330 74';
+const CORNER_LEN = 88.9;
+// Gradient stops along the corner arc's chord: t = position, m = the top fade
+// of a boxH-tall box, g/c = the gold's opacity/colour (gold from x 250.5 to endX).
+function cornerStops(boxH, endX) {
+  const P1 = [250.5, 108]; const d = [79.5, -34]; const dd = d[0] * d[0] + d[1] * d[1];
+  const top = 184 - boxH;
+  const mix = (a, b, f) => Math.round(a + (b - a) * f);
+  const out = [];
+  for (let i = 0; i <= 12; i++) {
+    const ang = (-136.28 + (46.28 * i) / 12) * Math.PI / 180;
+    const x = 330 + 110 * Math.cos(ang);
+    const y = 184 + 110 * Math.sin(ang);
+    const tt = Math.max(0, Math.min(1, ((x - P1[0]) * d[0] + (y - P1[1]) * d[1]) / dd));
+    const m = Math.max(0, Math.min(1, (y - top) / 26));
+    const f = endX ? Math.max(0, Math.min(1, (x - 250.5) / Math.max(1, endX - 250.5))) : 0;
+    const c = `rgb(${mix(0xe8, 0xf9, f)},${mix(0xb5, 0xdf, f)},${mix(0x30, 0x9b, f)})`;
+    out.push({ t: tt, m, g: f, c });
+  }
+  return out;
+}
+const TICKS_MAX = 6; // past this many drills the steps show as one bar
+// The drill marks. A mark that turns on while the card is up (a drill just
+// done) grows in from the left, after the dome has rolled (DM-Motion-Home).
+function DrillTicks({ done, target }) {
+  const prevDone = useRef(done);
+  const grow = useRef(new Animated.Value(1)).current;
+  const [fresh, setFresh] = useState(null); // [from, to) of the marks growing
+  // Before paint, so a new mark never flashes on before it grows.
+  React.useLayoutEffect(() => {
+    const from = prevDone.current;
+    prevDone.current = done;
+    if (done > from && !reduceMotion()) {
+      grow.stopAnimation();
+      grow.setValue(0);
+      setFresh([from, done]);
+      Animated.timing(grow, { toValue: 1, delay: DOME_MARK_DELAY, duration: 500, easing: EASE, useNativeDriver: true })
+        .start(({ finished }) => { if (finished) setFresh(null); });
+    } else if (done !== from) {
+      grow.stopAnimation();
+      grow.setValue(1);
+      setFresh(null);
+    }
+  }, [done, grow]);
+  useEffect(() => () => grow.stopAnimation(), [grow]);
+  return (
+    <View style={fc.ticks}>
+      {Array.from({ length: target }).map((_, i) => (
+        fresh && i >= fresh[0] && i < fresh[1] ? (
+          <View key={i} style={[fc.tick, { overflow: 'hidden' }]}>
+            <Animated.View style={[StyleSheet.absoluteFill, fc.tickOn, { borderRadius: 3, transformOrigin: 'left', transform: [{ scaleX: grow }] }]} />
+          </View>
+        ) : (
+          <View key={i} style={[fc.tick, i < done && fc.tickOn]} />
+        )
+      ))}
     </View>
   );
 }
-
-// ─── A focus point in the carousel ────────────────────────────────────────────
-function FocusSlide({ width, couple, tag, index, count, who, focus, done, target, action }) {
+function FocusSlide({ width, height, couple, focus, done, target, action, who, bonus = false }) {
   const full = target > 0 && done >= target;
+  const frac = target > 0 ? Math.min(1, done / target) : 0;
+  // The design says min(184, 100% - 132); its render shows the box ~26pt shorter
+  // than that reads on a 250pt card, so match the render.
+  const boxH = height ? Math.max(0, Math.min(184, height - 158)) : 184;
+  const a0 = -136.28 * Math.PI / 180; // angle of the arc's start round its centre
+  const endX = 330 + 110 * Math.cos(a0 + frac * 46.28 * Math.PI / 180);
   return (
-    <View style={[fc.card, { width, backgroundColor: couple ? NAVY : INK }]}>
-      <View style={fc.body}>
-        <View style={fc.top}>
-          <Text style={fc.tag}>{tag}</Text>
-          {count > 1 ? (
-            <View style={fc.ix}>
-              <Text style={fc.ixTxt}>Focus <Text style={fc.ixNum}>{index + 1}</Text> of {count}</Text>
-            </View>
-          ) : null}
-          {who ? (
-            <View style={fc.who}>
-              <View style={[fc.av, { borderColor: couple ? NAVY : INK }]}>
-                <Text style={fc.avTxt}>{who[0]}</Text>
-              </View>
-              <LinearGradient
-                colors={[GOLD_300, GOLD]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={[fc.av, fc.avPartner, { borderColor: couple ? NAVY : INK }]}
-              >
-                <Text style={[fc.avTxt, { color: INK }]}>{who[1]}</Text>
-              </LinearGradient>
-            </View>
-          ) : null}
+    <DomeCard tone="warm" style={[fc.card, { width }, height ? { height } : null]} contentStyle={fc.inner}>
+      {boxH > 0 ? (
+        <View pointerEvents="none" style={[fc.corner, { height: boxH }]}>
+          <Svg width={130} height={boxH} viewBox={`200 ${184 - boxH} 130 ${boxH}`}>
+            {/* No SVG mask on iOS: both fades (gold from the left, the box's
+                26pt top fade) are baked into gradients along the arc's chord. */}
+            <Defs>
+              <SvgLinear id="cornerBase" x1="250.5" y1="108" x2="330" y2="74" gradientUnits="userSpaceOnUse">
+                {cornerStops(boxH, null).map((st, i) => (
+                  <Stop key={i} offset={st.t} stopColor="#ffffff" stopOpacity={0.08 * st.m} />
+                ))}
+              </SvgLinear>
+              <SvgLinear id="cornerGold" x1="250.5" y1="108" x2="330" y2="74" gradientUnits="userSpaceOnUse">
+                {cornerStops(boxH, endX).map((st, i) => (
+                  <Stop key={i} offset={st.t} stopColor={st.c} stopOpacity={st.g * st.m} />
+                ))}
+              </SvgLinear>
+            </Defs>
+            <Path d={CORNER_ARC} fill="none" stroke="url(#cornerBase)" strokeWidth={1} />
+            {frac > 0 ? (
+              <Path d={CORNER_ARC} fill="none" stroke="url(#cornerGold)" strokeWidth={2} strokeLinecap="round" opacity={full ? 0.85 : 0.45} strokeDasharray={[CORNER_LEN * frac, CORNER_LEN]} />
+            ) : null}
+          </Svg>
         </View>
-        <Text style={fc.title} numberOfLines={2}>{focus.name}</Text>
-        {focus.subtitle ? <Text style={fc.desc} numberOfLines={2}>{focus.subtitle}</Text> : null}
-      </View>
-
+      ) : null}
+      {bonus ? <BonusFrame /> : null}
+      {bonus ? <BonusTag /> : null}
+      {couple && who ? (
+        <PairAvatars initials={who.initials} size={24} label={`with ${who.partner}`} style={fc.who} />
+      ) : null}
+      <Text style={[fc.title, bonus && { paddingRight: 84 }]} numberOfLines={2} accessibilityLabel={bonus ? `Bonus focus: ${focus.name}` : undefined}>{focus.name}</Text>
+      {focus.subtitle ? <Text style={fc.desc} numberOfLines={2}>{focus.subtitle}</Text> : null}
       <View style={fc.foot}>
         {target > 0 ? (
           <View style={fc.steps}>
-            <View style={fc.ticks}>
-              {Array.from({ length: target }).map((_, i) => (
-                <View key={i} style={[fc.tick, i < done && fc.tickOn]} />
-              ))}
-            </View>
-            <Text style={fc.stepsTxt}>{done} of {target} drilled</Text>
+            {target > TICKS_MAX ? (
+              <View style={fc.bar}>
+                <View style={[fc.barFill, { width: `${Math.round(frac * 100)}%` }]} />
+              </View>
+            ) : (
+              <DrillTicks done={done} target={target} />
+            )}
+            <Text style={fc.stepsTxt} numberOfLines={1}>{done} of {target} drilled</Text>
           </View>
-        ) : null}
-        <SlideAction action={action} full={full} />
+        ) : <View />}
+        <SlideAction action={action} full={full} name={focus.name} />
       </View>
-    </View>
+    </DomeCard>
   );
 }
 
-function SlideAction({ action, full }) {
+function SlideAction({ action, full, name }) {
   if (action.kind === 'progress' || action.kind === 'partner') {
     const partner = action.kind === 'partner';
     return (
-      <TouchableOpacity style={fc.live} onPress={action.onPress} activeOpacity={0.8}>
-        <View style={fc.liveLeft}>
-          {partner
-            ? <Ionicons name="lock-closed" size={13} color="rgba(255,255,255,0.85)" />
-            : <View style={fc.liveDot} />}
-          <Text style={fc.liveTxt} numberOfLines={1}>{action.label}</Text>
-        </View>
-        <View style={fc.liveLeft}>
-          <Text style={[fc.liveTimer, action.over && { color: GOLD }]}>{action.timer}</Text>
-          <Ionicons name="chevron-forward" size={14} color="rgba(255,255,255,0.5)" />
-        </View>
+      <TouchableOpacity style={fc.live} onPress={action.onPress} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel={`${action.label}, ${action.timer}`}>
+        {partner
+          ? <Ionicons name="lock-closed" size={13} color="rgba(255,255,255,0.85)" />
+          : <View style={fc.liveDot} />}
+        <Text style={[fc.liveTimer, action.over && { color: Dome.gold }]}>{action.timer}</Text>
+        <Ionicons name="chevron-forward" size={14} color="rgba(255,255,255,0.6)" />
       </TouchableOpacity>
     );
   }
   const idle = action.kind === 'locked' || action.kind === 'starting';
+  if (action.kind === 'locked') {
+    return <Text style={fc.lockedTxt} numberOfLines={2}>Finish your session first</Text>;
+  }
   const again = full && !idle;
-  const label = action.kind === 'locked' ? 'Finish your session first'
-    : action.kind === 'starting' ? 'Starting…'
-    : again ? 'Drill again' : 'Start now';
+  const label = action.kind === 'starting' ? 'Starting…' : again ? 'Drill again' : 'Start now';
+  if (again) {
+    return (
+      <GhostButton
+        label={label}
+        icon={<ReplayIcon />}
+        onPress={action.onPress}
+        disabled={idle}
+        accessibilityLabel={`${label}: ${name}`}
+      />
+    );
+  }
   return (
-    <TouchableOpacity
-      style={[fc.go, again && fc.goAgain, idle && { opacity: 0.5 }]}
+    <GoldButton
+      label={label}
+      icon={<PlayIcon />}
       onPress={action.onPress}
       disabled={idle}
-      activeOpacity={0.85}
-    >
-      <Text style={[fc.goTxt, again && { color: '#FFFFFF' }]}>{label}</Text>
-      {!idle ? <Ionicons name="arrow-forward" size={16} color={again ? '#FFFFFF' : INK} /> : null}
-    </TouchableOpacity>
+      accessibilityLabel={`${label}: ${name}`}
+    />
   );
 }
 
-function CarouselDots({ count, active, onDot }) {
-  if (count <= 1) return null;
-  return (
-    <View style={dt.row}>
-      {Array.from({ length: count }).map((_, i) => (
-        <TouchableOpacity
-          key={i}
-          onPress={() => onDot(i)}
-          hitSlop={{ top: 10, bottom: 10, left: 3, right: 3 }}
-          accessibilityLabel={`Focus point ${i + 1}`}
-        >
-          <View style={[dt.dot, i === active && dt.dotOn]} />
-        </TouchableOpacity>
-      ))}
-      <Text style={dt.label}>{active === count - 1 ? 'Last' : 'Swipe'} · {active + 1} of {count}</Text>
-    </View>
-  );
-}
-
-function LessonSummaryCard({ lesson, onPress }) {
-  return (
-    <TouchableOpacity style={ls.card} onPress={onPress} activeOpacity={0.8}>
-      <View style={ls.icon}>
-        <Ionicons name="document-text-outline" size={17} color={GOLD_INK} />
-      </View>
-      <View style={ls.text}>
-        <Text style={ls.title} numberOfLines={1}>Read last lesson summary</Text>
-        <Text style={ls.meta} numberOfLines={1}>{lessonMeta(lesson)}</Text>
-      </View>
-      <Ionicons name="chevron-forward" size={14} color={INK_3} />
-    </TouchableOpacity>
-  );
-}
-
-function Bone({ width, height, radius = 8, color = 'rgba(10,10,10,0.07)', style }) {
+function Bone({ width, height, radius = 8, color = 'rgba(255,255,255,0.08)', style }) {
   return (
     <View style={[{ width, height, borderRadius: radius, backgroundColor: color }, style]} />
   );
 }
 
 // Skeleton shown while a not-yet-prefetched style loads after a toggle. Mirrors
-// the style-dependent part (dial + focus cards); the week rail above stays put.
+// the style-dependent part (dome + focus cards).
 function TrainSwitchSkeleton({ cardWidth }) {
   const pulse = useRef(new Animated.Value(0.4)).current;
   useEffect(() => {
@@ -362,38 +623,28 @@ function TrainSwitchSkeleton({ cardWidth }) {
     loop.start();
     return () => { try { loop.stop(); } catch {} };
   }, []);
-  const onDark = 'rgba(255,255,255,0.12)';
   return (
     <Animated.View style={{ opacity: pulse }}>
-      <View style={rd.head}>
-        <Bone width={DIAL_SIZE} height={DIAL_SIZE} radius={DIAL_SIZE / 2} />
-        <View style={[rd.copy, { gap: 10 }]}>
-          <Bone width="90%" height={16} radius={5} />
-          <Bone width="60%" height={16} radius={5} />
-          <Bone width="75%" height={11} radius={4} />
-        </View>
+      <View style={{ alignItems: 'center', paddingTop: 70, paddingBottom: 30, gap: 14 }}>
+        <Bone width={150} height={64} radius={14} />
+        <Bone width={220} height={16} radius={5} />
       </View>
-      <View style={fp.head}>
-        <Bone width={90} height={10} radius={3} />
-      </View>
-      <View style={{ flexDirection: 'row', paddingHorizontal: SIDE, gap: CARD_GAP }}>
-        <View style={[fc.card, { width: cardWidth, height: 292, backgroundColor: INK }]}>
-          <Bone width={96} height={10} radius={3} color={onDark} />
-          <Bone width="80%" height={26} radius={6} color={onDark} style={{ marginTop: 16 }} />
-          <Bone width="100%" height={13} radius={4} color={onDark} style={{ marginTop: 16 }} />
-          <Bone width="100%" height={46} radius={23} color={onDark} style={{ marginTop: 'auto' }} />
-        </View>
-        <View style={[fc.card, { width: cardWidth, height: 292, backgroundColor: INK }]} />
+      <View style={{ flexDirection: 'row', paddingHorizontal: Dome.side, gap: CARD_GAP, marginTop: 20 }}>
+        <Bone width={cardWidth} height={230} radius={Dome.radiusCard} />
+        <Bone width={cardWidth} height={230} radius={Dome.radiusCard} />
       </View>
     </Animated.View>
   );
 }
 
-export default function HomeScreen({ navigation }) {
+// `preview` (DEV only, src/dev/DevCoupleHome): the screen's data handed in
+// whole — nothing is fetched, nothing is written.
+export default function HomeScreen({ navigation, preview }) {
   // Pre-mount sibling tabs (LOG + PROFILE) shortly after TRAIN settles, so
   // a tap on either feels instant instead of paying parse + first-fetch
   // cost. Idempotent: subsequent calls are no-ops once the screen renders.
   useEffect(() => {
+    if (preview) return undefined; // the preview's navigator holds none of these
     const t = setTimeout(() => {
       try { navigation.preload?.('LOG'); } catch {}
       try { navigation.preload?.('PROFILE'); } catch {}
@@ -433,13 +684,26 @@ export default function HomeScreen({ navigation }) {
   const isParent = useIsParentAccount();
   // Coach answers not read yet — the badge on the Questions button.
   const [unseenAnswers, setUnseenAnswers] = useState(0);
+  // Any question at all: the button stays once the answers are read.
+  const [questionsN, setQuestionsN] = useState(0);
+  // More focus points: the cycle's cards past the 3 slots (a 4th/5th base
+  // point, the unlocked bonus), fetched by id. { [id]: focus_points row }.
+  const [extraRows, setExtraRows] = useState({});
+  // The one-time level sheet ('up' | 'down') and the bonus unlock motion.
+  const [levelSheet, setLevelSheet] = useState(null);
+  const [levelBusy, setLevelBusy] = useState(false);
+  const [unlockOn, setUnlockOn] = useState(false);
+  const levelShownRef = useRef(null);
+  const readinessLiveRef = useRef(false);
+  const unlockPlayedRef = useRef(null);
   useFocusEffect(useCallback(() => {
     let alive = true;
     countUnseenAnswers().then((n) => { if (alive) setUnseenAnswers(n); }).catch(() => {});
+    if (!preview) countMyCoachQuestions().then((n) => { if (alive) setQuestionsN(n); }).catch(() => {});
     return () => { alive = false; };
   }, []));
   // Train doesn't scroll: it keeps clear of the floating tab bar.
-  const tabBarSpace = useTabBarSpace();
+  const tabBarSpace = useDomeTabBarSpace();
   const [category, setCategory] = useState(null); // global: 'latin' | 'ballroom' | null
 
   // The dancer's coach for the style on screen: undefined until read, null when
@@ -447,6 +711,7 @@ export default function HomeScreen({ navigation }) {
   // nothing to train, it decides Train's first steps: a studio, then a coach.
   const [coachLink, setCoachLink] = useState(undefined);
   useFocusEffect(useCallback(() => {
+    if (preview) { setCoachLink(preview.coachLink ?? null); return undefined; }
     let alive = true;
     (category ? getMyCoachForCategory(category) : getMyCoach())
       .then((c) => { if (alive) setCoachLink(c || null); })
@@ -461,8 +726,6 @@ export default function HomeScreen({ navigation }) {
   // Solo | Couple tab. Solo comes first and is the default; a running session
   // or a side with nothing to train moves it (effects below).
   const [mode, setMode] = useState('solo');
-  const [soloIdx, setSoloIdx] = useState(0);
-  const [coupleIdx, setCoupleIdx] = useState(0);
   const [coupleLock, setCoupleLock] = useState(null);
   const [myUserId, setMyUserId] = useState(null);
   const [lockRemaining, setLockRemaining] = useState(0);
@@ -476,6 +739,7 @@ export default function HomeScreen({ navigation }) {
   // the content is taller than the screen (small phones) it scrolls normally,
   // with the system pull to refresh.
   const [viewportH, setViewportH] = useState(0);
+  const [carouselH, setCarouselH] = useState(0);
   const [contentH, setContentH] = useState(0);
   const overflow = viewportH > 0 && contentH > viewportH + 1;
   const pullY = useRef(new Animated.Value(0)).current;
@@ -609,6 +873,7 @@ export default function HomeScreen({ navigation }) {
     setSlot1(d.slot1);
     setSlot2(d.slot2);
     setSlot3(d.slot3);
+    readinessLiveRef.current = true; // from the network: the unlock motion may play
     setReadiness(d.readiness);
     if (hasCouple) {
       setCoupleSlots(d.coupleSlots || { slot1: null, slot2: null, slot3: null });
@@ -622,25 +887,28 @@ export default function HomeScreen({ navigation }) {
   // same list ClassDetail opens from, so the summary opens instantly.
   async function loadLessons(coupleId) {
     const list = await getClassInputs();
+    // A newer lesson whose focus points aren't ready yet takes the tile over
+    // ("Focus points coming soon", board DM-Home-Pending): `_preparing`.
+    // A lesson stuck in the pipeline for over a week doesn't hold the tile.
     const reviewed = (c) => c.status === 'scored' && !c.admin_rejected_at;
-    const solo = list.find((c) => reviewed(c) && !c.couple_id) || null;
-    const coupleLesson = coupleId ? (list.find((c) => reviewed(c) && c.couple_id === coupleId) || null) : null;
-    let coupleCorrections = 0;
-    if (coupleLesson) {
-      const { count } = await supabase
-        .from('couple_focus_points')
-        .select('id', { count: 'exact', head: true })
-        .eq('class_input_id', coupleLesson.id)
-        .eq('is_deleted', false)
-        .eq('is_other', false);
-      coupleCorrections = count || 0;
+    const preparing = (c) => isLessonPreparing(c) && Date.now() - new Date(c.created_at).getTime() < 7 * 86400000;
+    const latest = (c) => !c.admin_rejected_at && (preparing(c) || reviewed(c));
+    const solo = list.find((c) => latest(c) && !c.couple_id) || null;
+    const coupleLesson = coupleId ? (list.find((c) => latest(c) && c.couple_id === coupleId) || null) : null;
+    // One count everywhere (lessonFocusPoints.js): own points ready for the
+    // dancer + a couple lesson's shared points — the Lessons list and the
+    // lesson page read the same number.
+    let coupleCounts = {};
+    if (coupleLesson && !preparing(coupleLesson)) {
+      coupleCounts = await getCoupleLessonFocusCounts([coupleLesson.id]).catch(() => ({}));
     }
     setLessons({
       solo: solo && {
         ...solo,
-        corrections: (solo.focus_points || []).filter((fp) => !fp.is_other && !fp.is_deleted).length,
+        corrections: lessonFocusCount(solo, coupleCounts),
+        _preparing: preparing(solo),
       },
-      couple: coupleLesson && { ...coupleLesson, corrections: coupleCorrections },
+      couple: coupleLesson && { ...coupleLesson, corrections: lessonFocusCount(coupleLesson, coupleCounts), _preparing: preparing(coupleLesson) },
     });
   }
 
@@ -654,11 +922,12 @@ export default function HomeScreen({ navigation }) {
     // nothing to toggle. A side is later hidden if its owner doesn't do the
     // selected style (handled in render). Couple is fetched up-front (parallel
     // with the user) because the toggle's default depends on it.
-    const [u, coupleV, pendingCls] = await Promise.all([
+    const [u, coupleRaw, pendingCls] = await Promise.all([
       getUser(),
       getMyCouple().catch(() => null),
       getClassPendingValidation().catch(() => null),
     ]);
+    const coupleV = linkedCoupleOnly(coupleRaw);
     setPendingValidation(pendingCls);
     const soloLatin = (u?.dance_style || '').includes('Latin');
     const soloBallroom = (u?.dance_style || '').includes('Ballroom');
@@ -762,6 +1031,9 @@ export default function HomeScreen({ navigation }) {
           focusTrainedThisWeek: focusTrained, weekActivity: wa || {}, metrics: metricsFinal,
           readiness: catData.readiness ?? null,
           category: cat,
+          // Whether the toggle shows: it follows the dancer's styles AND the
+          // couple's, which the cached user alone can't tell on a cold start.
+          showFilter: both,
         })).catch(() => {});
       }
     }).catch(() => {});
@@ -831,7 +1103,7 @@ export default function HomeScreen({ navigation }) {
   // the first Latin↔Ballroom toggle is instant instead of a ~cold round-trip.
   // Re-runs after each switch to keep the newly-opposite style warm.
   useEffect(() => {
-    if (!showFilter || isLoading || !category) return;
+    if (preview || !showFilter || isLoading || !category) return;
     const other = category === 'latin' ? 'ballroom' : 'latin';
     if (categoryCacheRef.current[other]) return;
     let cancelled = false;
@@ -851,6 +1123,33 @@ export default function HomeScreen({ navigation }) {
       subjectRef.current = subjectVersion();
       lastLoadRef.current = 0;
       categoryCacheRef.current = {};
+    }
+    // A session saved / a point handed away with the "?" since the last load:
+    // refetch now rather than show the plan as it was for up to a minute.
+    if (consumeTrainStale()) {
+      lastLoadRef.current = 0;
+      categoryCacheRef.current = {};
+    }
+    if (preview) {
+      const cs = preview.coupleSlots || [];
+      const ss = preview.slots || [];
+      setUser(preview.user || null);
+      setCategory(preview.category ?? null);
+      setShowFilter(!!preview.showFilter);
+      setSlot1(ss[0] || null); setSlot2(ss[1] || null); setSlot3(ss[2] || null);
+      setReadiness(preview.readiness || null);
+      setExtraRows(Object.fromEntries((preview.extra || []).map((r) => [r.id, r])));
+      setCouple(preview.couple || null);
+      setCoupleSlots({ slot1: cs[0] || null, slot2: cs[1] || null, slot3: cs[2] || null });
+      setCoupleReadiness(preview.coupleReadiness || null);
+      setLessons(preview.lessons || { solo: null, couple: null });
+      setWeekActivity(preview.weekActivity || {});
+      setUnseenAnswers(0);
+      hasLoadedRef.current = true;
+      setIsLoading(false);
+      setInitialLoadDone(true);
+      fadeAnim.setValue(1);
+      return undefined;
     }
     const isFirst = !hasLoadedRef.current;
     if (isFirst) setIsLoading(true);
@@ -875,7 +1174,9 @@ export default function HomeScreen({ navigation }) {
             const c = JSON.parse(raw);
             hadCache = true;
             cacheTs = c.ts || 0;
-            const isBoth = c.user?.dance_style === 'Latin & Ballroom';
+            const isBoth = typeof c.showFilter === 'boolean'
+              ? c.showFilter
+              : c.user?.dance_style === 'Latin & Ballroom';
             // Single source of truth for the active style = the persisted toggle.
             // NEVER let a stale HOME_CACHE.category override it — that mismatch is
             // what made the Train toggle "revert on its own".
@@ -884,13 +1185,17 @@ export default function HomeScreen({ navigation }) {
             setUser(c.user);
             setShowFilter(isBoth);
             setCategory(wantCat);
-            // Category-independent stats always paint from cache.
+            // Category-independent stats always paint from cache — except the
+            // week ones from a cache written before this Monday: those dots
+            // are last week's (a Monday open showed them as this week's).
             setSessionCount(c.sessionCount || 0);
             setSlot2Count(c.slot2Count || 0);
-            setSessionsThisWeek(c.sessionsThisWeek || 0);
-            setClassesThisWeek(c.classesThisWeek || 0);
-            setFocusTrainedThisWeek(c.focusTrainedThisWeek || 0);
-            setWeekActivity(c.weekActivity || {});
+            if ((c.ts || 0) >= thisMondayMs()) {
+              setSessionsThisWeek(c.sessionsThisWeek || 0);
+              setClassesThisWeek(c.classesThisWeek || 0);
+              setFocusTrainedThisWeek(c.focusTrainedThisWeek || 0);
+              setWeekActivity(c.weekActivity || {});
+            }
             if (c.metrics) setMetrics(c.metrics);
             // Focus slots/readiness only paint when the cache is for the style the
             // toggle is on; otherwise they're the other style → keep the skeleton
@@ -912,7 +1217,7 @@ export default function HomeScreen({ navigation }) {
           const rawC = await AsyncStorage.getItem(COUPLE_CACHE_KEY);
           if (rawC) {
             const cc = JSON.parse(rawC);
-            if (cc.couple) setCouple(cc.couple);
+            if (cc.couple && !isGuestCouple(cc.couple)) setCouple(cc.couple);
             if (cc.coupleSlots) setCoupleSlots(cc.coupleSlots);
             setCoupleReadiness(cc.coupleReadiness ?? null);
           }
@@ -955,7 +1260,9 @@ export default function HomeScreen({ navigation }) {
         const tl = Math.floor(getSessionTimeLeft());
         setCountdown(tl);
         if (tl <= 0) {
-          const over = Math.floor((Date.now() - s.startedAt) / 1000 - s.duration * 60);
+          // Paused: frozen at the pause (pausedElapsed), not still running.
+          const trained = s.pausedElapsed !== undefined ? s.pausedElapsed : (Date.now() - s.startedAt) / 1000;
+          const over = Math.floor(trained - s.duration * 60);
           setHomeOverTime(Math.max(0, over));
         } else {
           setHomeOverTime(0);
@@ -1007,12 +1314,12 @@ export default function HomeScreen({ navigation }) {
     navigation.navigate('StatsDetail', {
       kind: 'readiness',
       data: { ...data, readiness: sideReadiness },
-      scope: `${styleName}${paired ? (isCouple ? ' · Couple' : ' · Solo') : ''}`,
+      scope: `${styleName}${paired ? (isCouple ? ' · Couple' : isMixed ? '' : ' · Solo') : ''}`,
       coupleId: isCouple ? couple?.coupleId : undefined,
     });
   }
 
-  async function handleStartSession(focusPoint, rank, count) {
+  async function handleStartSession(focusPoint, rank, count, { bonus = false } = {}) {
     if (starting || !focusPoint?.id) return;
     if (getActiveSession()) return;
     setStarting(true);
@@ -1023,6 +1330,7 @@ export default function HomeScreen({ navigation }) {
       sessionId,
       rank,
       sessionCount: count,
+      ...(bonus ? { bonus: true } : {}),
     });
   }
 
@@ -1081,8 +1389,10 @@ export default function HomeScreen({ navigation }) {
   // follows the filter.
   const soloVisible = soloInStyle || soloSessionActive;
   const coupleVisible = paired && (coupleInStyle || coupleInProgress);
-  const showTabs = soloVisible && coupleVisible;
-  const viewMode = showTabs ? mode : coupleVisible ? 'couple' : 'solo';
+  // Both sides on screen: the couple's focus points sit among the dancer's own
+  // (DP-Couple-Home), each labelled with the partner — no Solo/Couple tabs.
+  const mixedSides = soloVisible && coupleVisible;
+  const viewMode = mixedSides ? 'mixed' : coupleVisible ? 'couple' : 'solo';
 
   // Solo ↔ Couple slide. The tabs answer the tap at once; everything below
   // them slides out towards the side being left, the other side's content is
@@ -1119,11 +1429,6 @@ export default function HomeScreen({ navigation }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewMode]);
   const modeSlideStyle = { opacity: modeSlideO, transform: [{ translateX: modeSlideX }] };
-  function tapMode(next) {
-    if (next === viewMode) return;
-    modeTapRef.current = true;
-    setMode(next);
-  }
 
   // A running session (yours or your partner's) opens its own tab.
   const forcedMode = soloSessionActive ? 'solo' : coupleInProgress ? 'couple' : null;
@@ -1140,8 +1445,13 @@ export default function HomeScreen({ navigation }) {
 
   useEffect(() => {
     const cid = couple?.coupleId;
-    if (!cid) return;
-    const refetchLock = () => getCoupleLock(cid).then(setCoupleLock).catch(() => {});
+    if (!cid || preview) return;
+    // Only a real change re-renders: the 4s poll used to hand back a new object
+    // each time, so the Train tab re-rendered every 4s, even behind a session.
+    const lockKey = (l) => (l ? `${l.lockedByUserId}|${l.coupleFocusPointId}|${l.startedAt}|${l.durationMinutes}|${l.focusPointName || ''}` : '');
+    const refetchLock = () => getCoupleLock(cid)
+      .then((next) => setCoupleLock((prev) => (lockKey(prev) === lockKey(next) ? prev : next)))
+      .catch(() => {});
     const ch = supabase
       .channel(`home-couple-${cid}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'couple_focus_locks', filter: `couple_id=eq.${cid}` },
@@ -1177,25 +1487,50 @@ export default function HomeScreen({ navigation }) {
 
   // ─── The side on screen ──────────────────────────────────────────────────
   const isCouple = shownMode === 'couple';
-  const items = (isCouple
-    ? [coupleSlots.slot1, coupleSlots.slot2, coupleSlots.slot3]
-    : [slot1, slot2, slot3]).filter(Boolean);
-  // A session started on a focus that isn't among the three cards (e.g. from All
+  const isMixed = shownMode === 'mixed';
+  const coupleItems = (isCouple || isMixed) ? [coupleSlots.slot1, coupleSlots.slot2, coupleSlots.slot3].filter(Boolean) : [];
+  // More focus points (solo only): the cycle's base points past the 3 slots,
+  // and the unlocked bonus first. A server without the feature has no cycle:
+  // the slots alone, as before.
+  const more = moreFocus(isCouple || isMixed ? null : readiness);
+  // The dancer's own cycle, also when the couple's cards share the row (mixed):
+  // bonus cards, extra base cards and the unlock motion follow it; the dome
+  // keeps the merged reading in mixed mode.
+  const moreSolo = moreFocus(isCouple ? null : readiness);
+  const slotItems = [slot1, slot2, slot3].filter(Boolean);
+  const baseExtra = moreSolo.hasCycle
+    ? (readiness?.focuses || []).map((f) => f.focusPointId).filter((id) => !slotItems.some((s) => s.id === id)).map((id) => extraRows[id]).filter(Boolean)
+    : [];
+  const bonusIds = new Set(moreSolo.plus ? moreSolo.bonus.map((b) => b.focusPointId) : []);
+  const bonusItems = moreSolo.plus
+    ? moreSolo.bonus.map((b) => extraRows[b.focusPointId] || { id: b.focusPointId, name: b.name, subtitle: null })
+    : [];
+  const soloItems = isCouple ? [] : [...bonusItems, ...slotItems, ...baseExtra];
+  const items = [...coupleItems, ...soloItems];
+  // Which cards are the pair's (ids are uuids from two tables, never shared).
+  const coupleIds = new Set(coupleItems.map((f) => f.id));
+  // A session started on a focus that isn't among the cards (e.g. from All
   // focus points) still gets its card, first, so it can be resumed from here.
-  const liveId = isCouple
+  const liveCouple = (isCouple || isMixed) && (coupleSessionActive || (!!partnerLock && !soloSessionActive));
+  const liveId = liveCouple
     ? (coupleSessionActive ? activeSession?.focusPointId : partnerLock?.coupleFocusPointId)
-    : (soloSessionActive ? activeSession?.focusPointId : null);
+    : (!isCouple && soloSessionActive ? activeSession?.focusPointId : null);
   if (liveId && !items.some((f) => f.id === liveId)) {
     items.unshift({
       id: liveId,
-      name: (partnerLock && !coupleSessionActive && isCouple) ? partnerLock.focusName : (activeFocusName || 'Focus point'),
+      name: (partnerLock && !coupleSessionActive && liveCouple) ? partnerLock.focusName : (activeFocusName || 'Focus point'),
       subtitle: null,
     });
   }
-  const sideReadiness = isCouple ? coupleReadiness : readiness;
+  if (liveId && liveCouple) coupleIds.add(liveId);
+  const isCoupleFocus = (f) => !!f && coupleIds.has(f.id);
+  // Mixed: one readiness over both plans, counted the way the server counts
+  // each (drills done, capped at the target, over the sum of the targets).
+  const sideReadiness = isCouple ? coupleReadiness : isMixed ? mergeReadiness(coupleReadiness, readiness) : readiness;
   const focuses = sideReadiness?.focuses ?? [];
   const progressOf = (fp) => {
-    const r = focuses.find((f) => f.focusPointId === fp.id);
+    const r = focuses.find((f) => f.focusPointId === fp.id)
+      || (bonusIds.has(fp.id) ? moreSolo.bonus.find((b) => b.focusPointId === fp.id) : null);
     const target = r?.target ?? fp.train_target ?? (fp.tier ? (fp.tier === 'critical' ? 3 : 2) : 0);
     return { done: Math.min(r?.done ?? 0, target), target };
   };
@@ -1216,10 +1551,13 @@ export default function HomeScreen({ navigation }) {
     coach: { lead: 'Link your coach', sub: 'Their corrections become the focus points you train here.' },
     waiting: { lead: `Waiting for ${coachFirst} to accept`, sub: 'Your focus points arrive once they accept you.' },
   };
+  const bonusN = more.plus ? more.bonus.length : 0;
   const lead = setupStep ? SETUP[setupStep].lead : focuses.length === 0
     ? (soloPending ? 'Your latest lesson is being reviewed' : 'Nothing to prepare yet')
+    : bonusN > 0
+      ? `You’re ready. ${plural(bonusN, 'bonus focus point')} unlocked`
     : openN === 0
-      ? 'You’re set for your next lesson'
+      ? (more.hasCycle ? 'You’re ready for your next lesson' : 'You’re set for your next lesson')
       : `${plural(openN, 'focus point')} left before your next lesson`;
   const sub = setupStep ? SETUP[setupStep].sub : focuses.length === 0
     ? (isCouple
@@ -1243,15 +1581,16 @@ export default function HomeScreen({ navigation }) {
         ? { label: 'Revisit your past focus points', onPress: () => navigation.navigate('AllFocusPoints', { category, view: 'past', canSwitch: showFilter }) }
         : null
     : null;
-  const seeAllCount = Math.max(focuses.length, items.length);
+  const seeAllCount = Math.max(focuses.length + bonusN, items.length);
 
   const partnerFirst = firstName(couple?.partner?.name) || 'Partner';
-  const who = isCouple
-    ? [(firstName(user?.name).charAt(0) || '·').toUpperCase(), partnerFirst.charAt(0).toUpperCase()]
+  const who = couple
+    ? { initials: [initialsOf(user?.name), initialsOf(couple?.partner?.name)], partner: partnerFirst }
     : null;
 
   function actionFor(fp, idx, full) {
-    if (isCouple && partnerLock && fp.id === partnerLock.coupleFocusPointId && !coupleSessionActive) {
+    const cpl = isCoupleFocus(fp);
+    if (cpl && partnerLock && fp.id === partnerLock.coupleFocusPointId && !coupleSessionActive) {
       return {
         kind: 'partner',
         label: `${partnerFirst} is training`,
@@ -1267,35 +1606,40 @@ export default function HomeScreen({ navigation }) {
         }),
       };
     }
-    const mine = isCouple ? coupleSessionActive : soloSessionActive;
+    const mine = cpl ? coupleSessionActive : soloSessionActive;
     if (mine && fp.id === activeSession?.focusPointId) {
       return {
         kind: 'progress',
         label: 'In progress',
         timer: countdown > 0 ? formatTime(countdown) : `+ ${formatTime(homeOverTime)}`,
         over: countdown <= 0,
-        onPress: () => navigation.navigate('FocusSession', {
-          focusPointId: activeSession?.focusPointId,
-          sessionId: activeSession?.sessionId,
-          rank: activeSession?.rank,
-          sessionCount: activeSession?.sessionCount,
-          ...(isCouple ? { couple: true, coupleId: activeSession?.coupleId } : {}),
-        }),
+        onPress: () => resumeActiveSession(navigation),
       };
     }
     if (anyInProgress) return { kind: 'locked' };
     if (starting) return { kind: 'starting' };
     return {
       kind: full ? 'again' : 'start',
-      onPress: () => (isCouple ? handleStartCoupleSession(fp) : handleStartSession(fp, idx, sessionCount)),
+      onPress: () => (cpl ? handleStartCoupleSession(fp) : startSolo(fp)),
     };
   }
 
+  // A solo card's own place and count. The rank counts the dancer's own cards
+  // only (slot1/2/3; -1 past them); the count is this point's sessions (the
+  // readiness' done for it), not slot 1's for every card. Unknown → no count.
+  function startSolo(fp) {
+    const rank = slotItems.indexOf(fp);
+    const r = focuses.find((f) => f.focusPointId === fp.id)
+      || (bonusIds.has(fp.id) ? moreSolo.bonus.find((b) => b.focusPointId === fp.id) : null);
+    const count = r && typeof r.done === 'number' ? r.done
+      : rank === 0 ? sessionCount : rank === 1 ? slot2Count : null;
+    handleStartSession(fp, rank, count, { bonus: bonusIds.has(fp.id) });
+  }
+
   const windowWidth = Dimensions.get('window').width;
-  const cardWidth = items.length > 1 ? windowWidth - SIDE * 2 - CARD_PEEK : windowWidth - SIDE * 2;
+  // The next card always peeks (W - 60); a single card takes the full width.
+  const cardWidth = items.length > 1 ? windowWidth - 60 : windowWidth - Dome.side * 2;
   const interval = cardWidth + CARD_GAP;
-  const carouselIdx = Math.min(isCouple ? coupleIdx : soloIdx, Math.max(0, items.length - 1));
-  const setCarouselIdx = isCouple ? setCoupleIdx : setSoloIdx;
   const liveIdx = liveId ? items.findIndex((f) => f.id === liveId) : -1;
   const carouselKey = `${shownMode}:${category || 'all'}:${items.map((f) => f.id).join(',')}`;
 
@@ -1306,17 +1650,17 @@ export default function HomeScreen({ navigation }) {
     const remounted = prevCarouselKeyRef.current !== carouselKey;
     prevCarouselKeyRef.current = carouselKey;
     if (liveIdx >= 0) {
-      setCarouselIdx(liveIdx);
       carouselIdxRef.current = liveIdx;
       requestAnimationFrame(() => carouselRef.current?.scrollTo({ x: liveIdx * interval, animated: false }));
     } else if (remounted) {
-      setCarouselIdx(0);
       carouselIdxRef.current = 0;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveIdx, carouselKey]);
 
-  const lesson = isCouple ? lessons.couple : lessons.solo;
+  const lesson = isCouple ? lessons.couple
+    : isMixed ? newerLesson(lessons.solo, lessons.couple)
+    : lessons.solo;
 
   const styleName = category === 'ballroom' ? 'Ballroom'
     : category === 'latin' ? 'Latin'
@@ -1325,6 +1669,78 @@ export default function HomeScreen({ navigation }) {
     : couple?.doesLatin ? 'Latin'
     : couple?.doesBallroom ? 'Ballroom'
     : 'Train';
+
+  // (Above the loading early return: hooks must run on every render.)
+  // A stable handler for the memoized dome (it calls the latest openReadiness).
+  const openReadinessRef = useRef(openReadiness);
+  openReadinessRef.current = openReadiness;
+  const onDomePress = useCallback(() => openReadinessRef.current(), []);
+  // The dome fills from zero once per mount of Train; after that it only moves
+  // when readiness goes up on the same side and style.
+  const domeIntroRef = useRef(false);
+
+  // More focus points — the cycle's cards past the 3 slots, fetched by id
+  // (read only). Never runs without a cycle, so today's server fetches nothing.
+  const wantIds = moreSolo.hasCycle
+    ? [...(readiness?.focuses || []).map((f) => f.focusPointId), ...(moreSolo.plus ? moreSolo.bonus.map((b) => b.focusPointId) : [])]
+      .filter((id) => id && !slotItems.some((s) => s.id === id) && !extraRows[id])
+    : [];
+  const wantKey = wantIds.join(',');
+  useEffect(() => {
+    if (preview || !wantKey) return undefined;
+    let alive = true;
+    supabase.from('focus_points').select('*').in('id', wantKey.split(','))
+      .then(({ data }) => {
+        if (!alive || !data?.length) return;
+        setExtraRows((prev) => ({ ...prev, ...Object.fromEntries(data.map((r) => [r.id, r])) }));
+      }, () => {});
+    return () => { alive = false; };
+  }, [wantKey, preview]);
+
+  // The bonus unlock motion: once per cycle, marked seen the moment it starts
+  // (so it never plays twice, on any device). Reduce motion: skipped, still marked.
+  const unlockDue = !isLoading && (readinessLiveRef.current || !!preview) && moreSolo.plus && !moreSolo.unlockSeen && !!moreSolo.cycleId && unlockPlayedRef.current !== moreSolo.cycleId;
+  useEffect(() => {
+    if (!unlockDue) return undefined;
+    const cycleId = moreSolo.cycleId;
+    // (Marking it played flips unlockDue at the next render: no cleanup guard,
+    // or that re-render would cancel the motion before it starts.)
+    unlockPlayedRef.current = cycleId;
+    AccessibilityInfo.isReduceMotionEnabled().catch(() => false).then((reduce) => {
+      if (!preview) markBonusSeen(cycleId).catch(() => {});
+      if (!reduce && BonusUnlockMotion) setUnlockOn(true);
+    });
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unlockDue]);
+  const closeUnlock = useCallback(() => {
+    setUnlockOn(false);
+    if (!preview) load().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview]);
+
+  // The level note, once at Home open: 'offered_up' asks, 'stepped_down' tells.
+  const offerKind = more.levelOffer === 'offered_up' ? 'up' : more.levelOffer === 'stepped_down' ? 'down' : null;
+  const offerKey = offerKind && more.coachRequestId ? `${more.coachRequestId}:${offerKind}` : null;
+  useEffect(() => {
+    if (isLoading || !offerKey || unlockOn || unlockDue || levelShownRef.current === offerKey) return;
+    levelShownRef.current = offerKey;
+    setLevelSheet(offerKind);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading, offerKey, unlockOn, unlockDue]);
+  async function answerLevel(accept) {
+    if (levelBusy) return;
+    setLevelBusy(true);
+    try {
+      if (!preview) await respondLevelOffer(more.coachRequestId, accept);
+      setLevelSheet(null);
+      if (!preview) load().catch(() => {});
+    } catch {
+      setLevelSheet(null); // asked again at the next open
+    } finally {
+      setLevelBusy(false);
+    }
+  }
 
   if (isLoading) {
     return <HomeSkeleton />;
@@ -1337,24 +1753,34 @@ export default function HomeScreen({ navigation }) {
     ? [dancers, 'parent’s account'].filter(Boolean).join(' · ')
     : (dancers || null);
 
+
   return (
-    <View style={{ flex: 1, backgroundColor: PAGE }}>
-    <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
-      <Animated.View style={{ flex: 1, opacity: fadeAnim, paddingBottom: tabBarSpace }}>
+    <CoupleTone on={paired}>
+    <View style={{ flex: 1, backgroundColor: Dome.bg }}>
+    <DomeBackground />
+    <SafeAreaView style={s.safe} edges={['left', 'right']}>
+      {/* The cards end 74pt above the screen foot; their track keeps 26pt of
+          that for their shadow, so the page itself stops at tabBarSpace - 26. */}
+      <Animated.View style={{ flex: 1, opacity: fadeAnim, paddingBottom: tabBarSpace - CAROUSEL_PAD }}>
 
       <TabHeader
         navigation={navigation}
-        style={s.header}
+        dome
+        domeTop
         // What the dancer asked their coach while training, and the answers (a
-        // parent follows their child's).
-        actions={(
-          <HeaderIconButton icon="chatbubbles-outline"
+        // parent follows their child's). Shown once there is something to read.
+        actions={unseenAnswers > 0 || questionsN > 0 ? (
+          <GlassIconButton
+            icon="chatbubbles-outline"
+            iconSize={19}
             label={isParent ? 'Questions to the coach' : 'Your questions'}
             badge={unseenAnswers}
-            onPress={() => navigation.navigate('ChildQuestions')} />
-        )}
+            onPress={() => navigation.navigate('ChildQuestions')}
+          />
+        ) : null}
         lead={
           <StyleTitle
+            dark
             label={styleName}
             category={category}
             canSwitch={showFilter}
@@ -1389,68 +1815,93 @@ export default function HomeScreen({ navigation }) {
         onContentSizeChange={(_, h) => setContentH(h)}
         {...(overflow ? pagePull.scrollProps : {})}
         refreshControl={overflow && !pagePull.ios ? (
-          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={GOLD_INK} colors={[GOLD]} />
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={Dome.gold} colors={[Dome.gold]} />
         ) : undefined}
       >
-        <WeekRail
-          activity={weekActivity}
-          goal={weeklySessionGoal(user?.solo_practice_frequency)}
-          onPress={openTrend}
-          accent={isCouple ? COUPLE_BLUE : GOLD}
-          accentInk={isCouple ? COUPLE_BLUE : GOLD_INK}
-        />
-
-        {showTabs ? <ModeTabs mode={viewMode} onChange={tapMode} disabled={anyInProgress} style={s.tabs} /> : null}
-
-        {/* Swap the dial + cards for a skeleton while they load — either a
+        {/* Swap the dome + cards for a skeleton while they load — either a
             not-yet-prefetched style toggle, or the very first load before the
             slots resolve. After the first load resolves, an empty side is the
             genuine "no focus points" state, not loading. */}
         {(categorySwitching || (!initialLoadDone && !slot1 && !coupleSlots?.slot1)) ? (
-          <TrainSwitchSkeleton cardWidth={windowWidth - SIDE * 2 - CARD_PEEK} />
+          <TrainSwitchSkeleton cardWidth={cardWidth} />
         ) : (
-          <Animated.View style={modeSlideStyle}>
-            {/* Dial + copy open the readiness detail — once there is something
+          <Animated.View style={[{ flexGrow: 1 }, modeSlideStyle]}>
+            {/* The dome opens the readiness detail — once there is something
                 to break down. */}
-            <TouchableOpacity
-              style={rd.head}
-              onPress={openReadiness}
-              disabled={focuses.length === 0}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityLabel={`${sideReadiness?.percent ?? 0}% ready. ${lead}. Open readiness`}
-            >
-              <ReadyDial percent={sideReadiness?.percent ?? 0} color={isCouple ? COUPLE_BLUE : GOLD} />
-              <View style={rd.copy}>
-                <Text style={rd.lead}>{lead}</Text>
-                <Text style={rd.sub}>{sub}</Text>
-                {emptyCta ? (
-                  <TouchableOpacity onPress={emptyCta.onPress} activeOpacity={0.7} style={rd.cta}>
-                    <Text style={rd.ctaTxt}>{emptyCta.label} →</Text>
-                  </TouchableOpacity>
-                ) : null}
+            <View style={s.hero}>
+              <Dome3
+                percent={sideReadiness?.percent ?? 0}
+                rows={more.hasCycle
+                  ? cycleRings({
+                    base: items.filter((f) => !bonusIds.has(f.id)).map((f) => progressOf(f)),
+                    baseCount: more.baseCount,
+                    plus: more.plus,
+                    bonus: more.bonus.map((b) => ({ done: b.done || 0, target: b.target || 0 })),
+                  })
+                  : legacyRings(items.slice(0, 3).map((f) => progressOf(f)))}
+                plus={bonusN > 0}
+                fs100={more.hasCycle ? 70 : 66}
+                onPress={onDomePress}
+                animKey={`${shownMode}:${category || 'all'}`}
+                introRef={domeIntroRef}
+                disabled={focuses.length === 0}
+                label={`${bonusN > 0 ? '100 plus percent' : `${sideReadiness?.percent ?? 0}%`} ready. ${lead}.${bonusN > 0 ? ` Bonus ${bonusPointsDone(more)} of ${bonusN} done.` : ''} Open readiness`}
+              />
+              <Text style={s.lead} numberOfLines={2}>{lead}</Text>
+              {focuses.length === 0 || setupStep ? <Text style={s.sub} numberOfLines={3}>{sub}</Text> : null}
+              {bonusN > 0 ? <BonusPill text={`Bonus · ${bonusPointsDone(more)} of ${bonusN} done`} /> : null}
+              {emptyCta ? (
+                <TouchableOpacity onPress={emptyCta.onPress} activeOpacity={0.7} style={s.cta} accessibilityRole="button">
+                  <Text style={s.ctaTxt}>{emptyCta.label}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            {setupStep === 'studio' || setupStep === 'coach' ? (
+              <View style={s.setup}>
+                <GoldButton
+                  full
+                  height={56}
+                  icon={setupStep === 'studio' ? 'business-outline' : 'person-add-outline'}
+                  label={setupStep === 'studio' ? 'Add your studio' : 'Add your coach'}
+                  onPress={() => navigation.navigate('PROFILE', setupStep === 'studio'
+                    ? { tab: 'settings', open: 'studio' }
+                    : { tab: 'links', open: 'coach', category })}
+                />
               </View>
-              {focuses.length > 0 ? <Ionicons name="chevron-forward" size={13} color={INK_3} /> : null}
-            </TouchableOpacity>
+            ) : null}
+
+            <View style={[s.tiles, bonusN > 0 && { paddingTop: 16 }]}>
+              <WeekTile
+                activity={weekActivity}
+                goal={weeklySessionGoal(user?.solo_practice_frequency)}
+                onPress={openTrend}
+              />
+              {lesson?._preparing ? (
+                <PendingLessonTile lesson={lesson} style={tl.tile} contentStyle={tl.inner} />
+              ) : lesson ? (
+                <LessonTile
+                  lesson={lesson}
+                  onPress={() => navigation.navigate('ClassDetail', { inputId: lesson.id })}
+                />
+              ) : <View style={tl.tile} />}
+            </View>
 
             {items.length > 0 ? (
               <>
-                <View style={fp.head}>
-                  <Text style={fp.label}>Focus points</Text>
-                  <TouchableOpacity
-                    onPress={() => navigation.navigate('AllFocusPoints', { category, tab: shownMode, canSwitch: showFilter })}
-                    activeOpacity={0.6}
-                    hitSlop={{ top: 8, bottom: 8, left: 12 }}
-                  >
-                    <Text style={fp.link}>See all {seeAllCount} →</Text>
-                  </TouchableOpacity>
-                </View>
+                <SectionHead
+                  top={24}
+                  title="Focus points"
+                  link={`See all ${seeAllCount}`}
+                  onLink={() => navigation.navigate('AllFocusPoints', { category, tab: isCouple ? 'couple' : 'solo', canSwitch: showFilter })}
+                />
 
                 <ScrollView
                   key={carouselKey}
                   ref={carouselRef}
                   horizontal
                   style={fp.carousel}
+                  onLayout={(e) => setCarouselH(e.nativeEvent.layout.height)}
                   showsHorizontalScrollIndicator={false}
                   decelerationRate="fast"
                   snapToInterval={interval}
@@ -1460,10 +1911,9 @@ export default function HomeScreen({ navigation }) {
                   scrollEventThrottle={16}
                   onScroll={(e) => {
                     const k = Math.max(0, Math.min(items.length - 1, Math.round(e.nativeEvent.contentOffset.x / interval)));
-                    if (k !== carouselIdxRef.current) {
-                      carouselIdxRef.current = k;
-                      setCarouselIdx(k);
-                    }
+                    // A ref, not state: nothing on screen reads it, and a state
+                    // update re-rendered the whole Train tab mid-swipe.
+                    if (k !== carouselIdxRef.current) carouselIdxRef.current = k;
                   }}
                 >
                   {items.map((f, i) => {
@@ -1472,166 +1922,126 @@ export default function HomeScreen({ navigation }) {
                       <FocusSlide
                         key={f.id}
                         width={cardWidth}
-                        couple={isCouple}
-                        tag={isCouple ? 'Couple focus' : 'Solo focus'}
-                        index={i}
-                        count={items.length}
+                        height={carouselH > 0 ? carouselH - CAROUSEL_PAD : null}
+                        couple={isCoupleFocus(f)}
                         who={who}
                         focus={f}
                         done={done}
                         target={target}
                         action={actionFor(f, i, target > 0 && done >= target)}
+                        bonus={bonusIds.has(f.id)}
                       />
                     );
                   })}
                 </ScrollView>
-
-                <CarouselDots
-                  count={items.length}
-                  active={carouselIdx}
-                  onDot={(k) => carouselRef.current?.scrollTo({ x: k * interval, animated: true })}
-                />
               </>
-            ) : null}
-
-            {setupStep === 'studio' || setupStep === 'coach' ? (
-              <View style={rd.setup}>
-                <TouchableOpacity
-                  style={rd.setupBtn}
-                  activeOpacity={0.88}
-                  accessibilityRole="button"
-                  onPress={() => navigation.navigate('PROFILE', setupStep === 'studio'
-                    ? { tab: 'settings', open: 'studio' }
-                    : { tab: 'links', open: 'coach', category })}
-                >
-                  <Ionicons name={setupStep === 'studio' ? 'business-outline' : 'person-add-outline'} size={18} color={INK} />
-                  <Text style={rd.setupT}>{setupStep === 'studio' ? 'Add your studio' : 'Add your coach'}</Text>
-                </TouchableOpacity>
-              </View>
             ) : null}
           </Animated.View>
         )}
-
-        {lesson ? (
-          <Animated.View style={[s.foot, modeSlideStyle]}>
-            <LessonSummaryCard
-              lesson={lesson}
-              onPress={() => navigation.navigate('ClassDetail', { inputId: lesson.id })}
-            />
-          </Animated.View>
-        ) : null}
       </ScrollView>
       </Animated.View>
       </View>
 
       </Animated.View>
     </SafeAreaView>
+    <LevelSheet
+      visible={!!levelSheet}
+      kind={levelSheet}
+      count={moreSolo.baseCount}
+      busy={levelBusy}
+      onAnswer={answerLevel}
+      onClose={() => setLevelSheet(null)}
+    />
+    {BonusUnlockMotion && unlockOn ? (
+      <BonusUnlockMotion
+        visible={unlockOn}
+        // The last drill of the base took it to 100.
+        percentFrom={(() => { const T = focuses.reduce((n, f) => n + (f.target || 0), 0); return T > 1 ? Math.round(((T - 1) / T) * 100) : 0; })()}
+        baseCount={moreSolo.baseCount}
+        bonus={moreSolo.bonus.map((b) => ({
+          focusPointId: b.focusPointId, name: b.name, target: b.target,
+          description: extraRows[b.focusPointId]?.subtitle || undefined,
+        }))}
+        // (onDone always follows onStart / onLater: it hides the overlay and reloads.)
+        onStart={(picked) => {
+          const id = typeof picked === 'string' ? picked : picked?.focusPointId;
+          const fp = items.find((f) => f.id === id) || bonusItems[0];
+          if (fp && !preview) startSolo(fp);
+        }}
+        onLater={() => {}}
+        onDone={closeUnlock}
+      />
+    ) : null}
     </View>
+    </CoupleTone>
   );
 }
 
 // ─── Main styles ──────────────────────────────────────────────────────────────
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: 'transparent' },
-  header: { paddingTop: 6, paddingBottom: 0 },
-  tabs: { marginTop: 16, marginHorizontal: SIDE },
   pullSpinner: { position: 'absolute', top: (PULL_REST - 27) / 2, left: 0, right: 0, alignItems: 'center' },
-  scrollContent: { flexGrow: 1, paddingBottom: 14 },
-  // The summary card sits at the foot of the screen when there's room, and
-  // simply follows the cards when there isn't.
-  foot: { marginTop: 'auto', paddingTop: 18, paddingHorizontal: SIDE },
+  scrollContent: { flexGrow: 1 },
+  hero: { alignItems: 'center', paddingTop: 6 },
+  lead: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1, marginTop: 10, paddingHorizontal: 28, textAlign: 'center' },
+  sub: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: Dome.fg2, marginTop: 6, paddingHorizontal: 36, textAlign: 'center' },
+  cta: { paddingVertical: 10, paddingHorizontal: 12 },
+  ctaTxt: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.gold },
+  setup: { paddingHorizontal: Dome.side, paddingTop: 20 },
+  tiles: { flexDirection: 'row', gap: 10, paddingHorizontal: Dome.side, paddingTop: 24 },
 });
 
-// ─── This week rail ───────────────────────────────────────────────────────────
-const wk = StyleSheet.create({
-  wrap: { paddingTop: 24, paddingHorizontal: SIDE },
-  top: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 10 },
-  title: { fontFamily: Fonts.semiBold, fontSize: 10, letterSpacing: 1.6, textTransform: 'uppercase', color: INK },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
-  meta: { fontFamily: Fonts.regular, fontSize: 11.5, color: INK_2, flexShrink: 1 },
-  days: { flexDirection: 'row', marginTop: 9, marginHorizontal: -2.5 },
-  day: { flex: 1, paddingHorizontal: 2.5 },
-  seg: { height: 3, borderRadius: 2, backgroundColor: LINE },
-  segNow: { backgroundColor: INK_3 },
-  letter: { fontFamily: Fonts.regular, fontSize: 9, letterSpacing: 0.9, color: INK_2, textAlign: 'center', paddingTop: 5 },
-  letterNow: { fontFamily: Fonts.bold, color: GOLD_INK },
+// ─── Tiles (this week, last lesson) ───────────────────────────────────────────
+const tl = StyleSheet.create({
+  tile: { flex: 1, minWidth: 0, height: 92 },
+  inner: { flex: 1, paddingVertical: 16, paddingHorizontal: 22, justifyContent: 'space-between' },
+  line: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  big: { fontFamily: Fonts.medium, fontSize: 22, color: Dome.fg1 },
+  dots: { flexDirection: 'row', justifyContent: 'space-between' },
+  dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 1.5, borderColor: Dome.muted },
+  dotOn: { backgroundColor: '#FFFFFF', borderWidth: 0 },
+  dotToday: { borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  dotCore: { width: 4.6, height: 4.6, borderRadius: 2.3, backgroundColor: '#FFFFFF' },
+  dotRing: { position: 'absolute', left: -3.5, top: -3.5, width: 19, height: 19, borderRadius: 9.5, borderWidth: 1.5, borderColor: '#FFFFFF' },
+  foot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  small: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, flexShrink: 1 },
 });
 
-// ─── Readiness head ───────────────────────────────────────────────────────────
-const rd = StyleSheet.create({
-  // Train's first steps, as Home's Start pill is for a coach.
-  setup: { paddingHorizontal: SIDE, paddingTop: 24 },
-  setupBtn: { height: 58, borderRadius: 999, backgroundColor: GOLD, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 11 },
-  setupT: { fontFamily: Fonts.bold, fontSize: 19, letterSpacing: -0.4, color: INK },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 18, paddingTop: 16, paddingHorizontal: SIDE },
-  dial: { width: DIAL_SIZE, height: DIAL_SIZE },
-  center: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
-  pct: { fontFamily: Fonts.bold, fontSize: 40, letterSpacing: -1.8, color: INK, fontVariant: ['tabular-nums'], lineHeight: 45 },
-  pctUnit: { fontFamily: Fonts.medium, fontSize: 17, letterSpacing: 0, color: INK_2 },
-  ready: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.52, textTransform: 'uppercase', color: INK_2, marginTop: 2 },
-  copy: { flex: 1, minWidth: 0, gap: 6 },
-  lead: { fontFamily: Fonts.semiBold, fontSize: 15.5, letterSpacing: -0.28, lineHeight: 20, color: INK },
-  sub: { fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 18, color: INK_2 },
-  cta: { alignSelf: 'flex-start', paddingVertical: 4 },
-  ctaTxt: { fontFamily: Fonts.semiBold, fontSize: 12.5, color: GOLD_INK },
+// ─── Dome ─────────────────────────────────────────────────────────────────────
+const dm = StyleSheet.create({
+  figure: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center' },
+  num: { fontFamily: DomeType.numeric, letterSpacing: -3, color: Dome.fg1, fontVariant: ['tabular-nums'] },
+  pct: { marginLeft: 5, fontFamily: Fonts.regular, color: Dome.link },
+  ready: { position: 'absolute', left: 0, right: 0, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2 },
+  plus: { fontFamily: Fonts.medium, color: Dome.gold },
 });
 
-// ─── Focus points header + track ──────────────────────────────────────────────
+// ─── Focus points track ───────────────────────────────────────────────────────
 const fp = StyleSheet.create({
-  head: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, paddingTop: 16, paddingHorizontal: SIDE, paddingBottom: 9 },
-  label: { fontFamily: Fonts.semiBold, fontSize: 10, letterSpacing: 1.6, textTransform: 'uppercase', color: INK_2 },
-  link: { fontFamily: Fonts.semiBold, fontSize: 12.5, color: GOLD_INK },
   // A ScrollView grows by default; the cards keep their own height instead of
   // filling the free space of the page.
-  carousel: { flexGrow: 0 },
-  track: { paddingHorizontal: SIDE, gap: CARD_GAP, alignItems: 'stretch' },
+  carousel: { flexGrow: 1, flexShrink: 1, minHeight: CAROUSEL_MIN, maxHeight: CAROUSEL_MAX },
+  track: { paddingHorizontal: Dome.side, gap: CARD_GAP, alignItems: 'stretch', paddingBottom: CAROUSEL_PAD },
 });
 
 // ─── Focus card ───────────────────────────────────────────────────────────────
 const fc = StyleSheet.create({
-  card: { minHeight: 292, borderRadius: 20, paddingVertical: 16, paddingHorizontal: 18 },
-  body: { gap: 10 },
-  top: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 27 },
-  tag: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.33, textTransform: 'uppercase', color: GOLD },
-  ix: { paddingLeft: 9, borderLeftWidth: 1, borderLeftColor: 'rgba(255,255,255,0.24)' },
-  ixTxt: { fontFamily: Fonts.regular, fontSize: 11, letterSpacing: 0.11, color: 'rgba(255,255,255,0.7)' },
-  ixNum: { fontFamily: Fonts.semiBold, color: '#FFFFFF' },
-  who: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center' },
-  // 23pt disc + a 2pt ring in the card colour, so the pair reads as cut out.
-  av: { width: 27, height: 27, borderRadius: 13.5, borderWidth: 2, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.2)', overflow: 'hidden' },
-  avPartner: { marginLeft: -10 },
-  avTxt: { fontFamily: Fonts.semiBold, fontSize: 9.5, color: '#FFFFFF' },
-  title: { fontFamily: Fonts.bold, fontSize: 28, letterSpacing: -1.06, lineHeight: 30, color: '#FFFFFF' },
-  desc: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: 'rgba(255,255,255,0.72)' },
-  foot: { marginTop: 'auto', paddingTop: 14, gap: 12 },
-  steps: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  ticks: { flex: 1, flexDirection: 'row', gap: 4 },
-  tick: { flex: 1, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.22)' },
-  tickOn: { backgroundColor: GOLD },
-  stepsTxt: { fontFamily: Fonts.regular, fontSize: 11.5, color: 'rgba(255,255,255,0.75)', fontVariant: ['tabular-nums'] },
-  go: { height: 46, borderRadius: 999, backgroundColor: GOLD, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
-  goAgain: { backgroundColor: 'transparent', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
-  goTxt: { fontFamily: Fonts.semiBold, fontSize: 15, letterSpacing: -0.15, color: INK },
-  live: { height: 46, borderRadius: 999, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: 'rgba(255,255,255,0.1)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' },
-  liveLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
-  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: GOLD },
-  liveTxt: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: '#FFFFFF', flexShrink: 1 },
-  liveTimer: { fontFamily: Fonts.semiBold, fontSize: 14, color: 'rgba(255,255,255,0.7)', fontVariant: ['tabular-nums'] },
-});
-
-// ─── Carousel dots ────────────────────────────────────────────────────────────
-const dt = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 12 },
-  dot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: 'rgba(10,10,10,0.2)' },
-  dotOn: { width: 20, backgroundColor: GOLD },
-  label: { fontFamily: Fonts.regular, fontSize: 10.5, letterSpacing: 0.63, color: INK_2, marginLeft: 7 },
-});
-
-// ─── Last lesson summary ──────────────────────────────────────────────────────
-const ls = StyleSheet.create({
-  card: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 13, paddingHorizontal: 15, borderRadius: 15, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: 'rgba(10,10,10,0.09)' },
-  icon: { width: 34, height: 34, borderRadius: 10, backgroundColor: '#FCEFC9', alignItems: 'center', justifyContent: 'center' },
-  text: { flex: 1, minWidth: 0, gap: 2 },
-  title: { fontFamily: Fonts.semiBold, fontSize: 15, letterSpacing: -0.22, color: INK },
-  meta: { fontFamily: Fonts.regular, fontSize: 11.5, color: INK_2 },
+  card: { minHeight: CAROUSEL_MIN - CAROUSEL_PAD },
+  inner: { flex: 1, paddingTop: 22, paddingRight: 18, paddingBottom: 18, paddingLeft: 22 },
+  corner: { position: 'absolute', right: 0, bottom: 0, width: 130 },
+  who: { marginTop: -4, marginBottom: 10 },
+  title: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: Dome.fg1 },
+  desc: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, marginTop: 8, paddingRight: 6 },
+  foot: { marginTop: 'auto', paddingTop: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  steps: { gap: 8, minWidth: 0, flexShrink: 1 },
+  ticks: { flexDirection: 'row', gap: 3, width: 84 },
+  tick: { flex: 1, height: 6, borderRadius: 3, backgroundColor: Dome.muted },
+  tickOn: { backgroundColor: '#FFFFFF' },
+  bar: { width: 84, height: 6, borderRadius: 3, backgroundColor: Dome.muted, overflow: 'hidden' },
+  barFill: { height: 6, borderRadius: 3, backgroundColor: '#FFFFFF' },
+  stepsTxt: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, fontVariant: ['tabular-nums'] },
+  live: { height: 48, borderRadius: 24, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Dome.gold },
+  liveTimer: { fontFamily: Fonts.semiBold, fontSize: 16, color: Dome.fg1, fontVariant: ['tabular-nums'] },
+  lockedTxt: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2, textAlign: 'right', flexShrink: 1, maxWidth: 140 },
 });

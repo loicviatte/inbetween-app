@@ -38,7 +38,8 @@ const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY)
 Deno.serve(async (_req: Request) => {
   try {
     const result = await sweep()
-    return new Response(JSON.stringify(result), {
+    const bonusKicked = await kickDueBonuses()
+    return new Response(JSON.stringify({ ...result, bonusKicked }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })
@@ -69,8 +70,15 @@ async function sweep() {
     .limit(MAX_PER_RUN)
 
   if (error) throw new Error(`load expired FPs: ${error.message}`)
+
+  // Couple focus points: same 18h window. Before this they only published when
+  // yoda-score happened to run for another class, so a couple whose coach never
+  // answered could wait for days. A deadline exists only once the class has
+  // opened to the coach (release_class_to_coach), so no admin gate is needed.
+  const couplePublished = await publishExpiredCouple(now)
+
   if (!expired || expired.length === 0) {
-    return { published: 0, dropped: 0, gated: 0, total: 0 }
+    return { published: 0, dropped: 0, gated: 0, total: 0, couplePublished }
   }
 
   // Admin gate: only auto-publish FPs whose parent class_input has been
@@ -181,5 +189,96 @@ async function sweep() {
     gated: gated.length,
     autoResolved,
     total: expired.length,
+    couplePublished,
+  }
+}
+
+async function publishExpiredCouple(now: string): Promise<number> {
+  const { data, error } = await supabase
+    .from('couple_focus_points')
+    .select('id')
+    .eq('status', 'pending_coach')
+    .eq('is_deleted', false)
+    .lte('coach_review_deadline', now)
+    .limit(MAX_PER_RUN)
+  if (error) {
+    console.error('[publish-expired-fps] load expired couple FPs failed:', error.message)
+    return 0
+  }
+  const ids = (data ?? []).map((r: { id: string }) => r.id)
+  if (ids.length === 0) return 0
+  const { error: upErr } = await supabase
+    .from('couple_focus_points')
+    .update({ status: 'active', coach_review_deadline: null })
+    .in('id', ids)
+    .eq('status', 'pending_coach')
+  if (upErr) {
+    console.error('[publish-expired-fps] couple publish failed:', upErr.message)
+    return 0
+  }
+  console.log(`[publish-expired-fps] published ${ids.length} expired couple FPs`)
+  return ids.length
+}
+
+// ─── "More focus points": bonuses due but never written ──────────────────────
+// yoda-score writes a cycle's bonus when a practice log brings the base within
+// prepare_at_left sessions of the end. If that run failed (model down, isolate
+// killed), nothing else would ever try again and the bonus stayed locked for
+// good. Every sweep finds such cycles and hands a few to yoda-score
+// (event 'bonus_sweep'), which re-checks each one and counts the attempt
+// (focus_cycles.bonus_attempts, given up at 3 → bonus_failed_at).
+// Before migration 20261209d (no focus_cycles) this does nothing.
+const BONUS_KICK_MAX = 3
+const BONUS_MAX_ATTEMPTS = 3
+
+async function kickDueBonuses(): Promise<number> {
+  try {
+    const pick = (cols: string) =>
+      supabase
+        .from('focus_cycles')
+        .select(cols)
+        .gt('bonus_count', 0)
+        .is('bonus_prepared_at', null)
+        .is('unlocked_at', null)
+        .is('frozen_at', null)        // judged: its bonus ended with the next lesson
+        .is('bonus_failed_at', null)  // given up
+        .lt('bonus_attempts', BONUS_MAX_ATTEMPTS)
+        // Oldest first and a wide window: due cycles must not starve behind
+        // newer ones (the loop below stops at BONUS_KICK_MAX kicks).
+        .order('lesson_at', { ascending: true })
+        .limit(500)
+    const { data, error } = await pick('id, bonus_attempts, bonus_failed_at, frozen_at')
+    if (error || !data || data.length === 0) return 0
+    // deno-lint-ignore no-explicit-any
+    const open = (data as any[]).filter((c) => !c.frozen_at && !c.bonus_failed_at && (c.bonus_attempts ?? 0) < BONUS_MAX_ATTEMPTS)
+    if (open.length === 0) return 0
+
+    const { data: cfg } = await supabase.from('focus_level_config').select('prepare_at_left').limit(1).maybeSingle()
+    const prepareAtLeft = typeof cfg?.prepare_at_left === 'number' ? cfg.prepare_at_left : 1
+
+    const due: string[] = []
+    for (const c of open) {
+      if (due.length >= BONUS_KICK_MAX) break
+      const { data: prog, error: progErr } = await supabase.rpc('focus_cycle_progress', { p_cycle: c.id })
+      const p = Array.isArray(prog) ? prog[0] : prog
+      if (progErr || !p || !(p.target_sum > 0)) continue
+      if (p.sessions_left <= prepareAtLeft) due.push(c.id)
+    }
+    if (due.length === 0) return 0
+
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/yoda-score`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${SERVICE_ROLE_KEY}` },
+      body: JSON.stringify({ event: 'bonus_sweep', cycle_ids: due }),
+    })
+    if (!res.ok) {
+      console.warn(`[publish-expired-fps] bonus sweep: yoda-score ${res.status}: ${(await res.text()).slice(0, 200)}`)
+      return 0
+    }
+    console.log(`[publish-expired-fps] bonus sweep: ${due.length} cycle(s) handed to yoda-score`)
+    return due.length
+  } catch (err) {
+    console.warn('[publish-expired-fps] bonus sweep failed:', err instanceof Error ? err.message : String(err))
+    return 0
   }
 }

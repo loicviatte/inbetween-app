@@ -2,12 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, Animated, Easing } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
 
 // A destructive action that can't happen by accident: press and keep holding
 // while the button fills (3 s by default); letting go early drains it back.
 // A screen reader's activate runs it directly — holding isn't possible there.
 
-const RED = '#A3281B';
+// Dome: an outlined pill in the danger red on the dark ground; the fill rises
+// in solid red and the label turns white under it.
+const RED = Dome.danger;
 
 export default function HoldToConfirm({ label, holdingLabel = 'Keep holding…', busyLabel, busy = false, duration = 3000, onConfirm, disabled }) {
   const fill = useRef(new Animated.Value(0)).current;
@@ -53,7 +56,7 @@ export default function HoldToConfirm({ label, holdingLabel = 'Keep holding…',
       accessibilityActions={[{ name: 'activate' }]}
       onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'activate' && !busy && !disabled) onConfirm?.(); }}
     >
-      {/* Red text on white, and over it the red fill carrying the same text in
+      {/* Red text on glass, and over it the red fill carrying the same text in
           white, so the label turns white exactly where the fill has reached. */}
       <View style={st.row} pointerEvents="none">
         <Text style={st.t}>{text}</Text>
@@ -72,10 +75,10 @@ export default function HoldToConfirm({ label, holdingLabel = 'Keep holding…',
 
 const st = StyleSheet.create({
   btn: {
-    minHeight: 52, borderRadius: 14, overflow: 'hidden', justifyContent: 'center',
-    borderWidth: 1, borderColor: 'rgba(163,40,27,0.42)', backgroundColor: '#FFFFFF',
+    minHeight: 56, borderRadius: 28, overflow: 'hidden', justifyContent: 'center',
+    borderWidth: 1, borderColor: 'rgba(208,106,90,0.55)', backgroundColor: 'rgba(255,255,255,0.04)',
   },
   fill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: RED, overflow: 'hidden', justifyContent: 'center' },
-  row: { alignItems: 'center', justifyContent: 'center', paddingVertical: 15, paddingHorizontal: 18 },
-  t: { fontFamily: Fonts.semiBold, fontSize: 15, color: RED },
+  row: { alignItems: 'center', justifyContent: 'center', paddingVertical: 16, paddingHorizontal: 20 },
+  t: { fontFamily: Fonts.medium, fontSize: 16, color: RED },
 });

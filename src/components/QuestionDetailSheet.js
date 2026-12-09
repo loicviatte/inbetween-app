@@ -1,13 +1,11 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Pressable } from 'react-native';
-import HeroCardGradient from './HeroCardGradient';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { DomeCard, GhostButton } from './dome';
+import { Dome } from '../theme/dome';
 import { Fonts } from '../theme';
 
-const GOLD = '#F6D27A';
-
 /**
- * Tap-on-question detail modal — dark hero card matching the rest of the
- * app's question surface. Shared between the student profile readiness
+ * Tap-on-question detail modal — a Dome warm card (dark redesign). Shared between the student profile readiness
  * card and the coach pre-class briefing.
  *
  * Status drives the body:
@@ -27,9 +25,9 @@ export default function QuestionDetailSheet({ question, role = 'student', onClos
   const isInClass = status === 'dismissed';
   const isCoach = role === 'coach';
 
-  const eyebrowQ = isCoach ? 'STUDENT QUESTION' : 'YOUR QUESTION';
-  const eyebrowR = isCoach ? 'YOUR REPLY' : "COACH'S REPLY";
-  const eyebrowC = isCoach ? "YOUR RESPONSE" : "COACH'S RESPONSE";
+  const eyebrowQ = isCoach ? 'Student question' : 'Your question';
+  const eyebrowR = isCoach ? 'Your reply' : "Coach's reply";
+  const eyebrowC = isCoach ? 'Your response' : "Coach's response";
   const inClassText = isCoach
     ? 'You will cover this question in the next lesson.'
     : 'Your coach will cover this question in your next lesson.';
@@ -37,53 +35,46 @@ export default function QuestionDetailSheet({ question, role = 'student', onClos
     ? 'Pending — reply, or commit to covering it in the lesson.'
     : 'Waiting for your coach to respond…';
 
+  const statusLabel = isReplied ? 'Replied' : isInClass ? 'In class' : 'Waiting';
+
   return (
     <Pressable style={s.backdrop} onPress={onClose}>
-      <Pressable style={s.card} onPress={() => { /* swallow */ }}>
-        <HeroCardGradient />
+      <Pressable onPress={() => { /* swallow */ }}>
+        <DomeCard tone="warm" contentStyle={s.card}>
+          <View style={s.headerRow}>
+            <Text style={s.eyebrow}>{eyebrowQ}</Text>
+            <View style={[s.statusPill, isReplied && s.statusPillReplied]}>
+              <Text style={[s.statusText, isReplied && s.statusTextReplied]}>{statusLabel}</Text>
+            </View>
+          </View>
 
-        <View style={s.headerRow}>
-          <Text style={s.eyebrow}>{eyebrowQ}</Text>
+          <Text style={s.message}>{question.message}</Text>
+
+          {isReplied && !!question.reply && (
+            <>
+              <View style={s.divider} />
+              <Text style={s.eyebrow}>{eyebrowR}</Text>
+              <Text style={s.reply}>{question.reply}</Text>
+            </>
+          )}
+
           {isInClass && (
-            <View style={s.inClassBadge}>
-              <Text style={s.inClassBadgeText}>IN CLASS</Text>
-            </View>
+            <>
+              <View style={s.divider} />
+              <Text style={s.eyebrow}>{eyebrowC}</Text>
+              <Text style={s.reply}>{inClassText}</Text>
+            </>
           )}
-          {isReplied && (
-            <View style={s.repliedBadge}>
-              <Text style={s.repliedBadgeText}>REPLIED</Text>
-            </View>
+
+          {!isReplied && !isInClass && (
+            <>
+              <View style={s.divider} />
+              <Text style={s.pending}>{pendingText}</Text>
+            </>
           )}
-        </View>
 
-        <Text style={s.message}>{question.message}</Text>
-
-        {isReplied && !!question.reply && (
-          <>
-            <View style={s.divider} />
-            <Text style={s.eyebrow}>{eyebrowR}</Text>
-            <Text style={s.reply}>{question.reply}</Text>
-          </>
-        )}
-
-        {isInClass && (
-          <>
-            <View style={s.divider} />
-            <Text style={s.eyebrow}>{eyebrowC}</Text>
-            <Text style={s.reply}>{inClassText}</Text>
-          </>
-        )}
-
-        {!isReplied && !isInClass && (
-          <>
-            <View style={s.divider} />
-            <Text style={s.pending}>{pendingText}</Text>
-          </>
-        )}
-
-        <TouchableOpacity onPress={onClose} style={s.closeBtn} activeOpacity={0.85}>
-          <Text style={s.closeBtnText}>Close</Text>
-        </TouchableOpacity>
+          <GhostButton label="Close" onPress={onClose} full height={48} style={s.closeBtn} />
+        </DomeCard>
       </Pressable>
     </Pressable>
   );
@@ -92,18 +83,14 @@ export default function QuestionDetailSheet({ question, role = 'student', onClos
 const s = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: 'rgba(0,0,0,0.6)',
     justifyContent: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: Dome.side,
   },
   card: {
-    borderRadius: 22,
     paddingHorizontal: 22,
     paddingTop: 20,
-    paddingBottom: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(240,194,74,0.28)',
-    overflow: 'hidden',
+    paddingBottom: 18,
   },
   headerRow: {
     flexDirection: 'row',
@@ -112,82 +99,56 @@ const s = StyleSheet.create({
     marginBottom: 10,
   },
   eyebrow: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 10,
-    color: GOLD,
-    letterSpacing: 1.2,
+    fontFamily: Fonts.regular,
+    fontSize: 13.5,
+    lineHeight: 18,
+    color: Dome.fg2,
   },
+  // The question as DX-Answer sets it (24/30).
   message: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 16,
-    color: '#FFFFFF',
+    fontFamily: Fonts.medium,
+    fontSize: 24,
+    lineHeight: 30,
     letterSpacing: -0.2,
-    lineHeight: 23,
+    color: Dome.fg1,
   },
   divider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    height: 1,
+    backgroundColor: Dome.rowLine,
     marginTop: 18,
     marginBottom: 14,
   },
   reply: {
     fontFamily: Fonts.regular,
-    fontSize: 13.5,
-    color: 'rgba(255,255,255,0.85)',
-    lineHeight: 20,
+    fontSize: 16,
+    lineHeight: 23,
+    color: Dome.fg1,
     marginTop: 8,
   },
   pending: {
-    fontFamily: Fonts.medium,
-    fontSize: 13,
-    color: 'rgba(255,255,255,0.60)',
-    fontStyle: 'italic',
-    textAlign: 'center',
-    marginTop: 4,
-    marginBottom: 4,
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    lineHeight: 21,
+    color: Dome.fg2,
+    marginTop: 2,
   },
-  closeBtn: {
-    alignItems: 'center',
+  closeBtn: { marginTop: 20 },
+  statusPill: {
+    height: 26,
+    paddingHorizontal: 10,
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.3)',
     justifyContent: 'center',
-    paddingVertical: 12,
-    marginTop: 14,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.14)',
   },
-  closeBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: 'rgba(255,255,255,0.85)',
-    letterSpacing: 0.1,
+  statusPillReplied: {
+    borderColor: 'rgba(240,194,74,0.45)',
+    backgroundColor: Dome.goldWash,
   },
-  inClassBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: 'rgba(240,194,74,0.16)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(240,194,74,0.40)',
+  statusText: {
+    fontFamily: Fonts.regular,
+    fontSize: 12.5,
+    color: Dome.link,
   },
-  inClassBadgeText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 8.5,
-    color: GOLD,
-    letterSpacing: 0.8,
-  },
-  repliedBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: 'rgba(76,175,80,0.18)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(76,175,80,0.40)',
-  },
-  repliedBadgeText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 8.5,
-    color: '#8BD98F',
-    letterSpacing: 0.8,
-  },
+  statusTextReplied: { color: Dome.goldSoft },
 });

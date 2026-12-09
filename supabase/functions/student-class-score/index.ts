@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { normalizeFocusName } from '../_shared/normalize.ts'
+import { hasFocusLevels } from '../_shared/yoda-score.ts'
 
 declare global {
   const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void }
@@ -200,13 +201,17 @@ async function process(supabase: any, payload: Payload): Promise<void> {
     if (revErr) console.warn('[student-class-score] reviewer_coach_id update failed:', revErr.message)
   }
 
-  const { data: existing } = await supabase
+  // A bonus point (locked or not) is never re-anchored by a logged lesson:
+  // updating a locked one would also pull it into this lesson.
+  let existingQ = supabase
     .from('focus_points')
     .select('id, name, normalized_name, count, tier, base_score, train_target, drill, status, subtitle, context')
     .eq('user_id', studentId)
     .eq('is_deleted', false)
     .eq('is_archived', false)
-    .neq('status', 'past')
+    .not('status', 'in', '(past,locked)')
+  if (await hasFocusLevels(supabase)) existingQ = existingQ.or('focus_role.is.null,focus_role.neq.bonus')
+  const { data: existing } = await existingQ
 
   const existingMap = new Map<string, any>()
   for (const p of existing ?? []) existingMap.set(p.normalized_name, p)

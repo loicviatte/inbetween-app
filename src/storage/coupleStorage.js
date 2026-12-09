@@ -25,7 +25,7 @@ export async function getMyCouple() {
 
   const { data: c } = await supabase
     .from('couples')
-    .select('id, user_a_id, user_b_id, leader_user_id, does_latin, does_ballroom, latin_couple_coach_id, ballroom_couple_coach_id, pending_change, pending_change_by, created_at')
+    .select('id, user_a_id, user_b_id, guest_id, leader_user_id, does_latin, does_ballroom, latin_couple_coach_id, ballroom_couple_coach_id, pending_change, pending_change_by, created_at')
     .eq('id', me.couple_id)
     .is('unpaired_at', null)
     .maybeSingle();
@@ -56,7 +56,9 @@ export async function getMyCouple() {
 
   return {
     coupleId: c.id,
-    partner: { id: partnerId, name: partner?.name || 'Partner', avatarUrl: partner?.avatar_url || null },
+    // Same key as get_student_profile.couple (20261209e): the partner is a guest.
+    isGuest: !!c.guest_id,
+    partner: { id: partnerId, name: partner?.name || 'Partner', avatarUrl: partner?.avatar_url || null, isGuest: !!c.guest_id },
     leaderUserId: c.leader_user_id,
     iAmLeader: c.leader_user_id === userId,
     doesLatin: c.does_latin,
@@ -420,28 +422,49 @@ export async function getMyCouples() {
   const coachId = await getUserId();
   const { data } = await supabase
     .from('couples')
-    .select('id, user_a_id, user_b_id, does_latin, does_ballroom, latin_couple_coach_id, ballroom_couple_coach_id')
+    .select('id, user_a_id, user_b_id, guest_id, does_latin, does_ballroom, latin_couple_coach_id, ballroom_couple_coach_id')
     .is('unpaired_at', null)
     .or(`latin_couple_coach_id.eq.${coachId},ballroom_couple_coach_id.eq.${coachId}`);
   if (!data || data.length === 0) return [];
 
-  const ids = Array.from(new Set(data.flatMap(c => [c.user_a_id, c.user_b_id])));
+  const ids = Array.from(new Set(data.flatMap(c => [c.user_a_id, c.user_b_id]).filter(Boolean)));
+  const guestIds = Array.from(new Set(data.map(c => c.guest_id).filter(Boolean)));
   // consent_status / age_check: Start class keeps a couple with a dancer who
   // can't be recorded yet greyed, as it does for a private student.
-  const { data: users } = await supabase.from('users').select('id, name, avatar_url, consent_status, age_check').in('id', ids);
+  // A guest partner (no account) is read from guest_dancers — the couple's
+  // coach may (guest_dancers_select → is_guest_coach).
+  const [{ data: users }, { data: guests }] = await Promise.all([
+    ids.length
+      ? supabase.from('users').select('id, name, avatar_url, consent_status, age_check').in('id', ids)
+      : Promise.resolve({ data: [] }),
+    guestIds.length
+      ? supabase.from('guest_dancers').select('id, first_name, role').in('id', guestIds)
+      : Promise.resolve({ data: [] }),
+  ]);
   const byId = new Map((users || []).map(u => [u.id, u]));
+  const guestById = new Map((guests || []).map(g => [g.id, g]));
   const dancer = (id, u) => ({
     id, name: u?.name || 'Dancer', avatarUrl: u?.avatar_url || null,
     consent_status: u?.consent_status || 'not_required', age_check: u?.age_check || null,
   });
+  // A guest has no account: no id, no avatar, nothing to consent to in the app.
+  const guestDancer = (guestId, g) => ({
+    id: null, guestId, isGuest: true, name: g?.first_name || 'Partner', avatarUrl: null,
+    role: g?.role || null, consent_status: 'not_required', age_check: null,
+  });
 
   return data.map(c => {
-    const a = byId.get(c.user_a_id), b = byId.get(c.user_b_id);
+    const a = byId.get(c.user_a_id);
+    const g = c.guest_id ? guestById.get(c.guest_id) : null;
+    const b = c.guest_id ? null : byId.get(c.user_b_id);
+    const dancerB = c.guest_id ? guestDancer(c.guest_id, g) : dancer(c.user_b_id, b);
     return {
       coupleId: c.id,
       dancerA: dancer(c.user_a_id, a),
-      dancerB: dancer(c.user_b_id, b),
-      name: `${(a?.name || '?').split(' ')[0]} & ${(b?.name || '?').split(' ')[0]}`,
+      dancerB,
+      guestId: c.guest_id || null,
+      hasGuest: !!c.guest_id,
+      name: `${(a?.name || '?').split(' ')[0]} & ${(dancerB.isGuest ? (g?.first_name || '?') : (b?.name || '?')).split(' ')[0]}`,
       doesLatin: c.does_latin,
       doesBallroom: c.does_ballroom,
       latinCoupleCoachId: c.latin_couple_coach_id,
@@ -451,23 +474,44 @@ export async function getMyCouples() {
 }
 
 // ─── Couple detail (coach's couple page) ───────────────────────────────────────
-export async function getCoupleDetail(coupleId) {
+// Which style a couple's readiness is read for on the coach's screens (Home,
+// the couple page, Start class all use this, so the % agrees): the couple's
+// only style when they dance one, else the coach's header group.
+export function coupleReadinessCategory(couple, headerCategory = null) {
+  const latin = couple?.doesLatin ?? couple?.does_latin;
+  const ballroom = couple?.doesBallroom ?? couple?.does_ballroom;
+  if (latin && !ballroom) return 'latin';
+  if (ballroom && !latin) return 'ballroom';
+  return headerCategory || null;
+}
+
+export async function getCoupleDetail(coupleId, category = null) {
   if (!coupleId) return null;
   const { data: c } = await supabase
     .from('couples')
-    .select('id, user_a_id, user_b_id, leader_user_id, does_latin, does_ballroom')
+    .select('id, user_a_id, user_b_id, guest_id, leader_user_id, does_latin, does_ballroom')
     .eq('id', coupleId).maybeSingle();
   if (!c) return null;
-  const { data: users } = await supabase
-    .from('users').select('id, name, avatar_url').in('id', [c.user_a_id, c.user_b_id]);
+  // A guest partner has no user row (user_b_id null): .in() must not get a null.
+  const ids = [c.user_a_id, c.user_b_id].filter(Boolean);
+  const { data: users } = ids.length
+    ? await supabase.from('users').select('id, name, avatar_url').in('id', ids)
+    : { data: [] };
   const byId = new Map((users || []).map(u => [u.id, u]));
-  const a = byId.get(c.user_a_id), b = byId.get(c.user_b_id);
-  const readiness = await getCoupleReadiness(coupleId, null).catch(() => null);
+  const a = byId.get(c.user_a_id), b = c.user_b_id ? byId.get(c.user_b_id) : null;
+  let guestName = null;
+  if (!c.user_b_id && c.guest_id) {
+    const { data: g } = await supabase.from('guest_dancers').select('first_name').eq('id', c.guest_id).maybeSingle();
+    guestName = g?.first_name || null;
+  }
+  const bName = b?.name || guestName || 'Partner';
+  // Readiness for the style Home shows it for (coupleReadinessCategory).
+  const readiness = await getCoupleReadiness(coupleId, coupleReadinessCategory(c, category)).catch(() => null);
   return {
     coupleId: c.id,
-    name: `${(a?.name || '?').split(' ')[0]} & ${(b?.name || '?').split(' ')[0]}`,
+    name: `${(a?.name || '?').split(' ')[0]} & ${bName.split(' ')[0]}`,
     dancerA: { id: c.user_a_id, name: a?.name || 'Dancer', avatarUrl: a?.avatar_url || null, isLeader: c.leader_user_id === c.user_a_id },
-    dancerB: { id: c.user_b_id, name: b?.name || 'Dancer', avatarUrl: b?.avatar_url || null, isLeader: c.leader_user_id === c.user_b_id },
+    dancerB: { id: c.user_b_id || null, guestId: c.guest_id || null, name: bName, avatarUrl: b?.avatar_url || null, isLeader: !!c.user_b_id && c.leader_user_id === c.user_b_id },
     doesLatin: c.does_latin,
     doesBallroom: c.does_ballroom,
     readiness,
@@ -567,7 +611,8 @@ export async function approveCoupleFocusPoint(fpId) {
   const { error } = await supabase
     .from('couple_focus_points')
     .update({ status: 'active', coach_review_deadline: null })
-    .eq('id', fpId);
+    .eq('id', fpId)
+    .eq('status', 'pending_coach'); // only one still waiting on the coach
   if (error) throw error;
   await markCoupleFocusAddedRead(row?.couple_id);
 }
@@ -580,17 +625,22 @@ export async function editAndApproveCoupleFocusPoint(fpId, updates) {
   const { error } = await supabase
     .from('couple_focus_points')
     .update({ ...filtered, status: 'active', coach_review_deadline: null })
-    .eq('id', fpId);
+    .eq('id', fpId)
+    .eq('status', 'pending_coach');
   if (error) throw error;
   await markCoupleFocusAddedRead(row?.couple_id);
 }
 
 export async function rejectCoupleFocusPoint({ fpId, coupleId, fpName, reason }) {
-  const { error } = await supabase
+  const { data: changed, error } = await supabase
     .from('couple_focus_points')
     .update({ is_deleted: true, status: 'past' })
-    .eq('id', fpId);
+    .eq('id', fpId)
+    .eq('status', 'pending_coach')
+    .select('id');
   if (error) throw error;
+  // Already handled elsewhere: no "declined" notice for a point they have.
+  if (!changed?.length) { await markCoupleFocusAddedRead(coupleId); return; }
   // Notify both dancers their coach declined the shared focus.
   const { data: c } = await supabase
     .from('couples').select('user_a_id, user_b_id').eq('id', coupleId).maybeSingle();

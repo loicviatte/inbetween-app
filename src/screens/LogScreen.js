@@ -5,6 +5,7 @@ import {
   Text,
   StyleSheet,
   SectionList,
+  FlatList,
   ScrollView,
   TouchableOpacity,
   Animated,
@@ -13,13 +14,17 @@ import {
   TextInput,
   KeyboardAvoidingView,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Path, Rect, Defs, Stop, LinearGradient as SvgLinear, RadialGradient } from 'react-native-svg';
 import { useFocusEffect } from '@react-navigation/native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Fonts } from '../theme';
+import { Dome, DomeText, DomeType } from '../theme/dome';
+import { DomeBackground, DomeCard, Glass, GlassIconButton, BackPill, GoldButton, useDomeTop, TopSheen } from '../components/dome';
+import { ArrowUpRight } from '../components/dome/icons';
 import { getClassInputs, getNotes, getUser, getLessonMinutes } from '../storage/storage';
 import {
   getPendingClasses,
@@ -28,55 +33,73 @@ import {
   removePendingClass,
 } from '../storage/pendingClasses';
 import { getMyCouple } from '../storage/coupleStorage';
-import { supabase } from '../services/supabase/client';
 import { processClassDraft } from '../services/classSubmission';
 import LogModal from '../components/LogModal';
-import TabHeader, { useIsParentAccount, HeaderIconButton } from '../components/TabHeader';
+import TabHeader, { useIsParentAccount } from '../components/TabHeader';
 import StyleTitle from '../components/StyleTitle';
-import { useTabBarSpace } from '../components/CustomTabBar';
+import { useDomeTabBarSpace } from '../components/dome/DomeTabBar';
 import PullLogo, { usePullRefresh } from '../components/PullLogo';
 import LogSkeleton from '../components/LogSkeleton';
 import { dayLabel } from '../utils/dates';
+import { lessonPrep } from '../components/lessons/lessonReadiness';
+import NotReadySheet from '../components/lessons/NotReadySheet';
+import { lessonFocusCount, isCoupleLessonItem, getCoupleLessonFocusCounts } from '../components/lessons/lessonFocusPoints';
 
 const LOG_CACHE_KEY = '@cache_log';
 const SKIP_ADD_REMINDER_KEY = '@skip_add_class_reminder';
 
-// ─── Lessons palette (docs/design/lesson-log.html) ────────────────────────────
-const PAGE = '#F2F0EB';
-const INK = '#0A0A0A';
-const INK_2 = 'rgba(10,10,10,0.65)';
-const INK_55 = 'rgba(10,10,10,0.55)';
-const INK_50 = 'rgba(10,10,10,0.5)';
-const INK_45 = 'rgba(10,10,10,0.45)';
-const INK_42 = 'rgba(10,10,10,0.42)';
-const INK_34 = 'rgba(10,10,10,0.34)';
-const LINE = 'rgba(10,10,10,0.12)';
-const HAIR = 'rgba(10,10,10,0.07)';
-const GOLD = '#E8B530';
-const GOLD_100 = '#FCEFC9';
-const GOLD_INK = '#8A6414';
-const NAVY = '#22314D';
-const TILE = '#F4F2EC';
-const DANGER = '#C0392B';
-const SIDE = 20;
+// ─── Lessons (Dome redesign: DL-Lessons-A, DL-Cal-A, DX-Notes, DX-Empty-Lessons)
+const DAY_DIM = '#9A9DA6'; // calendar days without a lesson
+const FIG_RULE = 'rgba(255,255,255,0.16)';
+const CHIP = 'rgba(255,255,255,0.10)';
 
 const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DOW = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
+// ─── Icons drawn in the designs ───────────────────────────────────────────────
+function NotesIcon({ size = 20, color = Dome.fg1 }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M6.5 3.5h8l4 4v11a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z" />
+      <Path d="M14.5 3.5v4h4M8.5 12.5h7M8.5 16.5h5" />
+    </Svg>
+  );
+}
+function CalendarIcon({ size = 20, color = Dome.fg1 }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+      <Rect x="3.5" y="4.5" width="17" height="16" rx="3" />
+      <Path d="M3.5 9.5h17M8 13.5h.01M12 13.5h.01M16 13.5h.01M8 17h.01M12 17h.01" />
+    </Svg>
+  );
+}
+function PlusIcon({ size = 22, color = Dome.onGold }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M12 5v14M5 12h14" />
+    </Svg>
+  );
+}
+function Chevron({ dir, color }) {
+  return (
+    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <Path d={dir === 'back' ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} />
+    </Svg>
+  );
+}
+function ClipIcon() {
+  return (
+    <Svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke={Dome.link} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M8 5.5v13l11-6.5z" />
+    </Svg>
+  );
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 function isPrivateLesson(lessonType) {
   // 'group' or 'public' = group; everything else (private or null/legacy) = private
   return lessonType !== 'group' && lessonType !== 'public';
-}
-
-function formatCountdown(isoDeadline) {
-  const ms = new Date(isoDeadline) - Date.now();
-  if (ms <= 0) return null;
-  const totalMinutes = Math.floor(ms / 60000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return `${hours}h${minutes > 0 ? ` ${minutes}m` : ''}`;
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -112,49 +135,53 @@ function byMonth(items, dateField) {
 }
 
 // What a lesson row says under its title — or, while it isn't ready, why.
+// Focus points not ready (components/lessons/lessonReadiness):
+//   being written down / extracted → "Focus points on the way" (DL-Lessons-A, DL-Cal-A)
+//   waiting for the coach          → greyed, "Focus points coming soon" (DL-Lessons-Pending)
 function lessonStatus(item) {
   if (item._failed) return { text: 'Didn’t save — tap to try again', tone: 'danger' };
   if (item._localPending) return { text: 'Saving…', tone: 'muted' };
-  if (item._pendingDeadline) {
-    const left = formatCountdown(item._pendingDeadline);
-    return { text: left ? `Focus points on the way · ready in ${left}` : 'Pending coach approval', tone: 'gold' };
-  }
   if (item.status === 'error' || item.status === 'failed') {
     return { text: 'Couldn’t be analysed — your coach can ask us to run it again', tone: 'danger' };
   }
-  if (item.status === 'processing' || item.status === 'extracted' || item.status === 'pending') {
+  const prep = lessonPrep(item);
+  if (prep === 'processing') {
     const day = 24 * 3600 * 1000;
     if (Date.now() - new Date(item.created_at).getTime() > day) {
       return { text: 'Taking longer than usual to analyse', tone: 'muted' };
     }
-    return { text: 'Analysing the lesson…', tone: 'gold' };
+    return { text: 'Focus points on the way', tone: 'way' };
   }
-  if (item._hasPendingFPs) return { text: 'Pending coach approval', tone: 'gold' };
+  if (prep === 'review') return { text: 'Focus points coming soon', tone: 'soon' };
   return null;
 }
 
 function lessonMeta(item, minutes) {
-  const parts = [isPrivateLesson(item.lesson_type) ? 'Private' : 'Group'];
+  const parts = [isCoupleLessonItem(item) ? 'Private couple lesson' : isPrivateLesson(item.lesson_type) ? 'Private' : 'Group'];
   if (minutes) parts.push(`${minutes} min`);
   parts.push(item._corrections > 0 ? plural(item._corrections, 'correction') : 'no corrections');
   return parts.join(' · ');
 }
 
+
 // ─── Pieces ───────────────────────────────────────────────────────────────────
-function SeasonTile({ value, unit, label }) {
+// One season figure: a big Michroma number, its unit, a word under it.
+function SeasonFigure({ value, unit, label, align = 'flex-start' }) {
   return (
-    <View style={st.tile}>
-      <Text style={st.value} allowFontScaling={false}>
-        {value}{unit ? <Text style={st.unit}>{unit}</Text> : null}
-      </Text>
+    <View style={[st.fig, { alignItems: align }]}>
+      <View style={st.figRow}>
+        <Text style={st.value} allowFontScaling={false}>{value}</Text>
+        {unit ? <Text style={st.unit} allowFontScaling={false}>{unit}</Text> : null}
+      </View>
       <Text style={st.label} numberOfLines={1}>{label}</Text>
     </View>
   );
 }
 
-function FilterTabs({ value, onChange, count }) {
+// All | Group | Private in a glass pill, each tab as wide as its word.
+function FilterTabs({ value, onChange }) {
   return (
-    <View style={ft.row}>
+    <Glass radius={24} style={ft.pill} accessibilityRole="tablist" accessibilityLabel="Filter lessons">
       {[['all', 'All'], ['group', 'Group'], ['private', 'Private']].map(([key, label]) => {
         const on = value === key;
         return (
@@ -170,110 +197,165 @@ function FilterTabs({ value, onChange, count }) {
           </TouchableOpacity>
         );
       })}
-      <Text style={ft.count} numberOfLines={1}>{count}</Text>
-    </View>
+    </Glass>
   );
 }
 
-function DateTile({ iso }) {
+function DateCol({ iso, dim }) {
   const d = new Date(iso);
   const ago = daysAgo(iso);
-  const hot = ago === 0 || ago === 1;
   return (
-    <View style={[rw.date, hot && rw.dateHot]}>
-      <Text style={rw.dateNum} allowFontScaling={false}>{pad2(d.getDate())}</Text>
-      <Text style={rw.dateDay} allowFontScaling={false}>
+    <View style={rw.date}>
+      <Text style={[rw.dateNum, dim && rw.dimText]} allowFontScaling={false}>{pad2(d.getDate())}</Text>
+      <Text style={[rw.dateDay, dim && rw.dimFaint]} allowFontScaling={false}>
         {ago === 0 ? 'Today' : ago === 1 ? 'Yest' : WEEKDAY_SHORT[d.getDay()]}
       </Text>
     </View>
   );
 }
 
-// One lesson in a month card. `first` / `last` round the card's corners.
-function LessonRow({ item, minutes, first, last, onPress }) {
+// How far a lesson is on its way to ready (focus points on the way).
+function pendingProgress(item) {
+  const start = new Date(item.created_at).getTime();
+  const end = new Date(item._pendingDeadline).getTime();
+  if (!(end > start)) return null;
+  return Math.max(0.04, Math.min(1, (Date.now() - start) / (end - start)));
+}
+
+// One lesson in a month card.
+function LessonRow({ item, minutes, onPress }) {
   const status = lessonStatus(item);
+  const text = status ? status.text : lessonMeta(item, minutes);
+  const progress = item._pendingDeadline && (status?.tone === 'way' || status?.tone === 'soon') ? pendingProgress(item) : null;
+  const dim = status?.tone === 'soon'; // waiting for the coach: the row is greyed
   return (
     <TouchableOpacity
-      style={[rw.row, first && rw.rowFirst, last && rw.rowLast, !first && rw.rowSep, item._localPending && !item._failed && { opacity: 0.6 }]}
+      style={[rw.row, item._localPending && !item._failed && { opacity: 0.6 }]}
       onPress={onPress}
       activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={`${lessonTitle(item)}. ${text}`}
     >
-      <DateTile iso={item.created_at} />
+      <DateCol iso={item.created_at} dim={dim} />
       <View style={rw.body}>
-        <Text style={rw.title} numberOfLines={2}>{lessonTitle(item)}</Text>
+        <Text style={[rw.title, dim && rw.dimText]} numberOfLines={2}>{lessonTitle(item)}</Text>
         <Text
-          style={[rw.meta, status?.tone === 'danger' && { color: DANGER }, status?.tone === 'gold' && { color: GOLD_INK }]}
+          style={[rw.meta, status?.tone === 'danger' && { color: Dome.danger }, status?.tone === 'way' && { color: Dome.link }, dim && rw.dimText]}
           numberOfLines={1}
         >
-          {status ? status.text : lessonMeta(item, minutes)}
+          {text}
         </Text>
+        {progress != null ? (
+          <View style={rw.track}>
+            <LinearGradient
+              colors={['rgba(240,194,74,0.15)', Dome.goldSoft]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={[rw.fill, { width: `${Math.round(progress * 100)}%` }]}
+            />
+          </View>
+        ) : null}
       </View>
-      <Ionicons name="chevron-forward" size={13} color={INK_34} />
     </TouchableOpacity>
   );
 }
 
-// Notes read newest first in groups: this week, the rest of this month, then
-// month by month.
-function noteGroups(notes) {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const monday = new Date(today);
-  monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
-  const map = new Map();
-  for (const n of notes) {
-    const d = new Date(n.updated_at || n.created_at);
-    const title = d >= monday ? 'This week'
-      : (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) ? `Earlier in ${MONTH_FULL[now.getMonth()]}`
-      : d.getFullYear() === now.getFullYear() ? MONTH_FULL[d.getMonth()]
-      : `${MONTH_FULL[d.getMonth()]} ${d.getFullYear()}`;
-    if (!map.has(title)) map.set(title, { title, data: [] });
-    map.get(title).data.push(n);
-  }
-  return Array.from(map.values());
+// A month's lessons in one cool card, hairlines between them.
+// Memo comparison for list rows: handlers are left out (they only capture the
+// row's own data), arrays compare by their items.
+function sameProps(a, b, ignore, arrays) {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => {
+    if (ignore.includes(k)) return true;
+    if (arrays.includes(k) && Array.isArray(a[k]) && Array.isArray(b[k])) {
+      return a[k].length === b[k].length && a[k].every((x, n) => x === b[k][n]);
+    }
+    return a[k] === b[k];
+  });
 }
+
+const LessonCard = React.memo(function LessonCard({ rows, minutesById, onOpen }) {
+  return (
+    <DomeCard tone="cool" style={rw.card} contentStyle={rw.cardIn}>
+      {rows.map((l, i) => (
+        <View key={l.id}>
+          {i > 0 ? <View style={rw.sep} /> : null}
+          <LessonRow item={l} minutes={minutesById[l.id]} onPress={() => onOpen(l)} />
+        </View>
+      ))}
+    </DomeCard>
+  );
+}, (a, b) => sameProps(a, b, ['onOpen'], ['rows']));
 
 const noteDate = (iso) => dayLabel(iso);
-
-function NoteGroupHeader({ title, count }) {
-  return (
-    <View style={nt.group}>
-      <Text style={nt.groupTitle}>{title}</Text>
-      <View style={nt.groupRule} />
-      <Text style={nt.groupCount}>{count}</Text>
-    </View>
-  );
-}
 
 function NoteCard({ item, lessonTitleOf, onPress }) {
   const linked = item.linked_class_input_id ? lessonTitleOf(item.linked_class_input_id) : null;
   const body = (item.content || '').trim();
+  const clips = (item.video_clips || []).length;
+  const head = item.title || body || 'Untitled note';
+  const meta = [noteDate(item.updated_at || item.created_at), linked].filter(Boolean).join(' · ');
   return (
-    <TouchableOpacity style={nt.card} onPress={onPress} activeOpacity={0.8}>
-      <Text style={nt.date}>{noteDate(item.updated_at || item.created_at)}</Text>
-      <Text style={nt.title} numberOfLines={2}>{item.title || 'Untitled note'}</Text>
-      {body ? <Text style={nt.body} numberOfLines={2}>{body}</Text> : null}
-      {linked ? (
-        <View style={nt.link}>
-          <Ionicons name="document-outline" size={12} color="rgba(10,10,10,0.38)" />
-          <Text style={nt.linkTxt} numberOfLines={1}>{linked}</Text>
+    <DomeCard tone="cool" style={nt.card} contentStyle={nt.cardIn} onPress={onPress} accessibilityLabel={`${head}. ${meta}`}>
+      <View style={nt.cardBody}>
+        <Text style={nt.title} numberOfLines={2}>{head}</Text>
+        {item.title && body ? <Text style={nt.body} numberOfLines={2}>{body}</Text> : null}
+        <View style={nt.metaRow}>
+          <Text style={nt.meta} numberOfLines={1}>{meta}</Text>
+          {clips > 0 ? (
+            <View style={nt.clips}>
+              <ClipIcon />
+              <Text style={nt.clipsTxt}>{clips}</Text>
+            </View>
+          ) : null}
         </View>
-      ) : null}
-    </TouchableOpacity>
+      </View>
+      <View style={nt.chev}>
+        <ArrowUpRight size={12} />
+      </View>
+    </DomeCard>
   );
 }
 
 function MonthMarker({ title, count, noun = 'lesson' }) {
   return (
     <View style={rw.marker}>
-      <Text style={rw.markerTitle}>{title}</Text>
-      <Text style={rw.markerCount}>{plural(count, noun)}</Text>
+      <Text style={DomeText.h2} numberOfLines={1}>{title}</Text>
+      <Text style={DomeText.meta}>{plural(count, noun)}</Text>
+    </View>
+  );
+}
+
+// The empty state: a glass medallion, a title, a line, and (when it helps) one
+// gold action.
+// The empty state (DX-Empty-Lessons): a title and a line, centred; the one gold
+// action, when it helps, sits at the foot.
+function EmptyState({ title, body, action, style }) {
+  return (
+    <View style={[s.empty, style]}>
+      <View style={s.emptyMid}>
+        <Text style={s.emptyTitle}>{title}</Text>
+        {body ? <Text style={s.emptyBody}>{body}</Text> : null}
+      </View>
+      {action ? <View style={s.emptyFoot}>{action}</View> : null}
     </View>
   );
 }
 
 // ─── Calendar ─────────────────────────────────────────────────────────────────
-function LessonCalendar({ month, canPrev, canNext, onPrev, onNext, lessons, day, onDay, minutesById, onOpen }) {
+// The month card grows out of the calendar button: its top-right corner rises
+// into a tab around the button (DL-Cal-A). Drawn as one path at screen width.
+const CAL_TAB = 60; // the tab's height above the card body
+const CAL_ROW = 44;
+function calendarShape(w, h) {
+  return `M 28 ${CAL_TAB} L ${w - 62} ${CAL_TAB} A 14 14 0 0 0 ${w - 48} ${CAL_TAB - 14} L ${w - 48} 24 `
+    + `A 24 24 0 0 1 ${w} 24 L ${w} ${h - 28} A 28 28 0 0 1 ${w - 28} ${h} L 28 ${h} `
+    + `A 28 28 0 0 1 0 ${h - 28} L 0 ${CAL_TAB + 28} A 28 28 0 0 1 28 ${CAL_TAB} Z`;
+}
+
+function LessonCalendar({ month, canPrev, canNext, onPrev, onNext, lessons, day, onDay }) {
+  const { width: winW } = useWindowDimensions();
   const year = month.getFullYear();
   const m = month.getMonth();
   const daysIn = new Date(year, m + 1, 0).getDate();
@@ -289,90 +371,101 @@ function LessonCalendar({ month, canPrev, canNext, onPrev, onNext, lessons, day,
   }
   const cells = [...Array(lead).fill(null), ...Array.from({ length: daysIn }, (_, i) => i + 1)];
   while (cells.length % 7) cells.push(null);
-  const shown = day == null ? lessons : (byDay.get(day) || []);
+
+  const w = winW - Dome.side * 2;
+  const h = CAL_TAB + 8 + 44 + 22 + (cells.length / 7) * CAL_ROW + 12;
+  const path = calendarShape(w, h);
 
   return (
-    <View>
-      <View style={cal.head}>
-        <Text style={cal.title}>{MONTH_FULL[m]} <Text style={cal.year}>{year}</Text></Text>
-        <TouchableOpacity style={[cal.nav, !canPrev && cal.navOff]} onPress={onPrev} disabled={!canPrev} accessibilityLabel="Previous month">
-          <Ionicons name="chevron-back" size={14} color={INK} />
-        </TouchableOpacity>
-        <TouchableOpacity style={[cal.nav, !canNext && cal.navOff]} onPress={onNext} disabled={!canNext} accessibilityLabel="Next month">
-          <Ionicons name="chevron-forward" size={14} color={INK} />
-        </TouchableOpacity>
-      </View>
+    <View style={[cal.wrap, { height: h }]}>
+      <Svg width={w} height={h} style={StyleSheet.absoluteFill}>
+        <Defs>
+          <SvgLinear id="calFill" x1="0.37" y1="0" x2="0.63" y2="1">
+            <Stop offset="0" stopColor={Dome.glassTop} />
+            <Stop offset="0.55" stopColor={Dome.cardMid} />
+            <Stop offset="1" stopColor={Dome.cardBottom} />
+          </SvgLinear>
+          <RadialGradient id="calCool" gradientUnits="userSpaceOnUse" cx="0" cy="0" rx={w * 1.2} ry={h * 1.2} fx="0" fy="0">
+            <Stop offset="0" stopColor="#4a6a9a" stopOpacity="0.42" />
+            <Stop offset="0.42" stopColor="#2e4670" stopOpacity="0.14" />
+            <Stop offset="0.7" stopColor="#000000" stopOpacity="0" />
+          </RadialGradient>
+        </Defs>
+        <Path d={path} fill="url(#calFill)" />
+        <Path d={path} fill="url(#calCool)" stroke={FIG_RULE} strokeWidth={1} />
+      </Svg>
 
-      <View style={cal.dow}>
-        {DOW.map((d, i) => <Text key={i} style={cal.dowTxt}>{d}</Text>)}
-      </View>
-
-      <View style={cal.grid}>
-        {cells.map((d, i) => {
-          if (d == null) return <View key={`e${i}`} style={cal.cellSlot} />;
-          const items = byDay.get(d) || [];
-          const has = items.length > 0;
-          const priv = items.some((l) => isPrivateLesson(l.lesson_type));
-          const on = day === d;
-          const today = isThisMonth && d === now.getDate();
-          return (
-            <View key={d} style={cal.cellSlot}>
-              <TouchableOpacity
-                style={[cal.cell, has && cal.cellHas, on && cal.cellOn]}
-                disabled={!has}
-                onPress={() => onDay(on ? null : d)}
-                activeOpacity={0.7}
-                accessibilityLabel={`${MONTH_FULL[m]} ${d}${has ? `, ${plural(items.length, 'lesson')}` : ''}`}
-              >
-                <Text style={[cal.cellNum, has && cal.cellNumHas, on && { color: '#FFFFFF' }]}>{d}</Text>
-                {today ? <View style={cal.todayBar} /> : null}
-                <View style={[cal.dot, has && { backgroundColor: on ? GOLD : priv ? NAVY : GOLD }]} />
-              </TouchableOpacity>
-            </View>
-          );
-        })}
-      </View>
-
-      <View style={cal.key}>
-        <View style={cal.keyItem}><View style={[cal.keyDot, { backgroundColor: GOLD }]} /><Text style={cal.keyTxt}>Group</Text></View>
-        <View style={cal.keyItem}><View style={[cal.keyDot, { backgroundColor: NAVY }]} /><Text style={cal.keyTxt}>Private</Text></View>
-        {day != null ? (
-          <TouchableOpacity onPress={() => onDay(null)} style={cal.whole} hitSlop={{ top: 8, bottom: 8, left: 8 }}>
-            <Text style={cal.wholeTxt}>Show whole month</Text>
+      <View style={cal.body}>
+        <View style={cal.head}>
+          <Text style={[DomeText.h2, { flex: 1 }]} numberOfLines={1}>{MONTH_FULL[m]} {year}</Text>
+          <TouchableOpacity style={cal.nav} onPress={onPrev} disabled={!canPrev} accessibilityRole="button" accessibilityLabel="Previous month" accessibilityState={{ disabled: !canPrev }}>
+            <Chevron dir="back" color={canPrev ? Dome.fg1 : DAY_DIM} />
           </TouchableOpacity>
-        ) : null}
-      </View>
-
-      <Text style={cal.listHead}>{day == null ? `All of ${MONTH_FULL[m]}` : `${MONTH_FULL[m]} ${day}`}</Text>
-      {shown.length === 0 ? (
-        <Text style={cal.empty}>
-          Nothing logged {day == null ? `in ${MONTH_FULL[m]}` : `on ${MONTH_FULL[m]} ${day}`}. Tap a marked day to see its lesson.
-        </Text>
-      ) : shown.map((l) => {
-        const d = new Date(l.created_at);
-        const status = lessonStatus(l);
-        return (
-          <TouchableOpacity key={l.id} style={cal.drow} onPress={() => onOpen(l)} activeOpacity={0.7}>
-            <View style={cal.dcol}>
-              <Text style={cal.dnum}>{pad2(d.getDate())}</Text>
-              <Text style={cal.dday}>{WEEKDAY_SHORT[d.getDay()]}</Text>
-            </View>
-            <View style={rw.body}>
-              <Text style={rw.title} numberOfLines={2}>{lessonTitle(l)}</Text>
-              <Text style={[rw.meta, { color: INK_2 }]} numberOfLines={1}>
-                {status ? status.text : lessonMeta(l, minutesById[l.id])}
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={13} color={INK_34} />
+          <TouchableOpacity style={cal.nav} onPress={onNext} disabled={!canNext} accessibilityRole="button" accessibilityLabel="Next month" accessibilityState={{ disabled: !canNext }}>
+            <Chevron dir="forward" color={canNext ? Dome.fg1 : DAY_DIM} />
           </TouchableOpacity>
-        );
-      })}
+        </View>
+
+        <View style={cal.grid}>
+          {DOW.map((d, i) => (
+            <Text key={`h${i}`} style={cal.dowTxt}>{d}</Text>
+          ))}
+          {cells.map((d, i) => {
+            if (d == null) return <View key={`e${i}`} style={cal.cellSlot} />;
+            const items = byDay.get(d) || [];
+            const has = items.length > 0;
+            const priv = items.some((l) => isPrivateLesson(l.lesson_type));
+            const on = day === d;
+            const today = isThisMonth && d === now.getDate();
+            return (
+              <View key={d} style={cal.cellSlot}>
+                <TouchableOpacity
+                  style={[cal.cell, has && !on && cal.cellHas, today && cal.cellToday, on && cal.cellOn]}
+                  disabled={!has}
+                  onPress={() => onDay(on ? null : d)}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on, disabled: !has }}
+                  accessibilityLabel={`${MONTH_FULL[m]} ${d}${has ? `, ${plural(items.length, 'lesson')}` : ''}`}
+                  hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
+                >
+                  <Text style={[cal.cellNum, today && cal.cellNumToday, (has || on) && cal.cellNumHas]} allowFontScaling={false}>{d}</Text>
+                  {has ? <View style={[cal.dot, { backgroundColor: priv ? Dome.blueSoft : Dome.gold }]} /> : null}
+                </TouchableOpacity>
+              </View>
+            );
+          })}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+// Under the calendar: how many, the dot key, or back to the whole month.
+function CalendarListHead({ title, day, onWhole }) {
+  return (
+    <View style={cal.listHead}>
+      <Text style={[DomeText.h2, { flex: 1 }]} numberOfLines={1}>{title}</Text>
+      {day != null ? (
+        <TouchableOpacity onPress={onWhole} hitSlop={{ top: 12, bottom: 12, left: 12, right: 8 }} accessibilityRole="button">
+          <Text style={DomeText.link}>Show whole month</Text>
+        </TouchableOpacity>
+      ) : (
+        <View style={cal.key}>
+          <View style={cal.keyItem}><View style={[cal.keyDot, { backgroundColor: Dome.gold }]} /><Text style={cal.keyTxt}>Group</Text></View>
+          <View style={cal.keyItem}><View style={[cal.keyDot, { backgroundColor: Dome.blueSoft }]} /><Text style={cal.keyTxt}>Private</Text></View>
+        </View>
+      )}
     </View>
   );
 }
 
 // ─── Main screen ──────────────────────────────────────────────────────────────
-export default function LogScreen({ navigation }) {
+// `preview` (DEV only, src/dev/DevPending): { inputs, notes?, minutesById?,
+// dancer?, view?, notReadyId? } handed in instead of fetched — nothing is
+// loaded or written.
+export default function LogScreen({ navigation, preview: previewProp }) {
+  const preview = __DEV__ ? (previewProp || null) : null; // ignored in release builds
   const [inputs, setInputs] = useState([]);
   const [notes, setNotes] = useState([]);
   const [pending, setPending] = useState([]);
@@ -383,9 +476,11 @@ export default function LogScreen({ navigation }) {
   const [partnerName, setPartnerName] = useState(null);
   const isParent = useIsParentAccount();
   // Lessons' foot button sits above the floating tab bar.
-  const tabBarSpace = useTabBarSpace();
+  const tabBarSpace = useDomeTabBarSpace();
+  const domeTop = useDomeTop();
 
-  const [view, setView] = useState('list');          // 'list' | 'calendar' | 'notes'
+  const [view, setView] = useState(preview?.view || 'list'); // 'list' | 'calendar' | 'notes'
+  const [notReady, setNotReady] = useState(null);    // the lesson whose "Not ready yet" sheet is up
   const [filter, setFilter] = useState('all');       // 'all' | 'group' | 'private'
   const [calMonth, setCalMonth] = useState(() => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), 1); });
   const [calDay, setCalDay] = useState(null);
@@ -416,6 +511,7 @@ export default function LogScreen({ navigation }) {
 
   // Paint the header at once from Train's caches; load() refreshes them.
   useEffect(() => {
+    if (preview) return;
     AsyncStorage.multiGet(['@cache_home', '@cache_home_couple'])
       .then(([[, home], [, couple]]) => {
         const u = home && JSON.parse(home)?.user;
@@ -439,19 +535,9 @@ export default function LogScreen({ navigation }) {
 
     // Secondary, non-blocking: durations, couple corrections, header names.
     getLessonMinutes(allInputs.map((i) => i.id)).then(setMinutesById).catch(() => {});
-    const coupleIds = allInputs.filter((i) => i.couple_id).map((i) => i.id);
+    const coupleIds = allInputs.filter(isCoupleLessonItem).map((i) => i.id);
     if (coupleIds.length) {
-      supabase
-        .from('couple_focus_points')
-        .select('class_input_id')
-        .in('class_input_id', coupleIds)
-        .eq('is_deleted', false)
-        .eq('is_other', false)
-        .then(({ data }) => {
-          const counts = {};
-          for (const r of data || []) counts[r.class_input_id] = (counts[r.class_input_id] || 0) + 1;
-          setCoupleCorrections(counts);
-        }, () => {});
+      getCoupleLessonFocusCounts(coupleIds).then(setCoupleCorrections).catch(() => {});
     }
     getUser().then((u) => { if (u) setDancer(u); }).catch(() => {});
     getMyCouple().then((c) => setPartnerName(c?.partner?.name || null)).catch(() => {});
@@ -524,6 +610,17 @@ export default function LogScreen({ navigation }) {
       Animated.timing(fadeAnim, { toValue: 1, duration: 200, useNativeDriver: true }).start();
     };
     async function init() {
+      if (preview) {
+        setInputs(preview.inputs || []);
+        setNotes(preview.notes || []);
+        setMinutesById(preview.minutesById || {});
+        setDancer(preview.dancer || null);
+        setIsLoading(false);
+        reveal();
+        const nr = preview.notReadyId && (preview.inputs || []).find((i) => i.id === preview.notReadyId);
+        if (nr) setTimeout(() => setNotReady(nr), 300);
+        return;
+      }
       let revealed = false;
       if (isFirst) {
         try {
@@ -585,14 +682,8 @@ export default function LogScreen({ navigation }) {
       Alert.alert('Saving lesson', 'Your lesson is being processed. It will appear fully in a moment.', [{ text: 'OK' }]);
       return;
     }
-    if (!item._pendingDeadline && (item.status === 'processing' || item.status === 'extracted' || item.status === 'pending')) {
-      Alert.alert('Being analysed', "Your coach's notes are being processed. Focus points will appear shortly.", [{ text: 'OK' }]);
-      return;
-    }
-    if (item._hasPendingFPs) {
-      Alert.alert('Coach review in progress', 'Your coach is reviewing the focus points from this lesson before they’re shared with you.', [{ text: 'OK' }]);
-      return;
-    }
+    // Focus points not there yet: "Not ready yet" (DL-Lessons-NotReady).
+    if (lessonPrep(item)) { setNotReady(item); return; }
     navigation.navigate('ClassDetail', { inputId: item.id });
   }
 
@@ -602,9 +693,9 @@ export default function LogScreen({ navigation }) {
       .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     return merged.map((l) => ({
       ...l,
-      _corrections: l.couple_id
-        ? (coupleCorrections[l.id] || 0)
-        : (l.focus_points || []).filter((fp) => !fp.is_other && !fp.is_deleted).length,
+      // One count everywhere (lessonFocusPoints.js): own points ready for the
+      // dancer + a couple lesson's shared points.
+      _corrections: lessonFocusCount(l, coupleCorrections),
     }));
   }, [pending, inputs, coupleCorrections]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -627,9 +718,9 @@ export default function LogScreen({ navigation }) {
   const nowMonth = (() => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), 1); })();
   const monthLessons = filtered.filter((l) => monthKey(new Date(l.created_at)) === monthKey(calMonth));
   const q = noteQuery.trim().toLowerCase();
-  const noteSections = noteGroups(q
+  const shownNotes = q
     ? notes.filter((n) => `${n.title || ''} ${n.content || ''}`.toLowerCase().includes(q))
-    : notes);
+    : notes;
   const lessonTitleOf = (id) => {
     const l = inputs.find((i) => i.id === id);
     return l ? lessonTitle(l) : null;
@@ -657,16 +748,57 @@ export default function LogScreen({ navigation }) {
     return <LogSkeleton />;
   }
 
-  // Tiles + tabs head every view and scroll with it, so a pull opens the gap —
-  // and shows the mark — above them.
+  // Figures + filter row head the lessons and the calendar and scroll with them,
+  // so a pull opens the gap — and shows the mark — above them. The row sits
+  // above the calendar card so its button stays on the card's raised tab.
+  const calendarOn = view === 'calendar';
   const pageHead = (
-    <View>
-      <View style={s.season}>
-        <SeasonTile value={String(recorded.length)} label="Lessons" />
-        <SeasonTile value={String(totalCorrections)} label="Corrections" />
-        <SeasonTile value={floor.value} unit={floor.unit} label="On the floor" />
+    <View style={s.pageHead}>
+      {recorded.length > 0 ? (
+        <View
+          style={s.figures}
+          accessible
+          accessibilityLabel={`${plural(recorded.length, 'lesson')}, ${plural(totalCorrections, 'correction')}, ${floor.value}${floor.unit} on the floor`}
+        >
+          <SeasonFigure value={String(recorded.length)} label={recorded.length === 1 ? 'lesson' : 'lessons'} />
+          <View style={st.rule} />
+          <SeasonFigure value={String(totalCorrections)} label={totalCorrections === 1 ? 'correction' : 'corrections'} align="center" />
+          <View style={st.rule} />
+          <SeasonFigure value={floor.value} unit={floor.unit} label="on the floor" align="flex-end" />
+        </View>
+      ) : null}
+      <View style={s.filterRow}>
+        <FilterTabs value={filter} onChange={(f) => { setFilter(f); setCalDay(null); }} />
+        <View style={s.filterBtns}>
+          <GlassIconButton
+            size={48}
+            iconNode={<NotesIcon />}
+            label={`Notes, ${plural(notes.length, 'note')}`}
+            badge={notes.length}
+            badgeTone="count"
+            onPress={() => setView(view === 'notes' ? 'list' : 'notes')}
+          />
+          {calendarOn ? (
+            <TouchableOpacity
+              style={s.calOn}
+              onPress={() => { setCalDay(null); setView('list'); }}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Calendar view"
+              accessibilityState={{ selected: true }}
+            >
+              <CalendarIcon />
+            </TouchableOpacity>
+          ) : (
+            <GlassIconButton
+              size={48}
+              iconNode={<CalendarIcon />}
+              label="Calendar view"
+              onPress={() => { setCalDay(null); setView('calendar'); }}
+            />
+          )}
+        </View>
       </View>
-      <FilterTabs value={filter} onChange={(f) => { setFilter(f); setCalDay(null); }} count={countLabel} />
     </View>
   );
 
@@ -676,31 +808,52 @@ export default function LogScreen({ navigation }) {
     </View>
   ) : null;
 
+  // Each month is one card: the list renders a month per item.
+  const monthCards = sections.map((sec) => ({ key: sec.key, title: sec.title, count: sec.data.length, data: [{ id: sec.key, rows: sec.data }] }));
+  const calShown = calDay == null ? monthLessons : monthLessons.filter((l) => new Date(l.created_at).getDate() === calDay);
+  const noCoach = !!dancer && !dancer.latin_coach_id && !dancer.ballroom_coach_id;
+
+  const notesCount = notes.length;
+  const notesVideos = notes.reduce((n, x) => n + (x.video_clips || []).length, 0);
+  const notesLinked = notes.filter((x) => x.linked_class_input_id).length;
+  const notesHead = (
+    <View style={nt.head} accessible accessibilityLabel={`${plural(notesCount, 'note')}, ${plural(notesVideos, 'video')}, ${notesLinked} linked`}>
+      <View style={{ flexShrink: 1 }}>
+        <Text style={nt.bigNum} allowFontScaling={false}>{notesCount}</Text>
+        <Text style={nt.bigLabel}>{notesCount === 1 ? 'note' : 'notes'}</Text>
+      </View>
+      <View style={nt.side}>
+        <View style={nt.sideRow}>
+          <Text style={nt.sideNum} allowFontScaling={false}>{notesVideos}</Text>
+          <Text style={nt.sideLabel}>{notesVideos === 1 ? 'video' : 'videos'}</Text>
+        </View>
+        <View style={nt.sideRule} />
+        <View style={nt.sideRow}>
+          <Text style={nt.sideNum} allowFontScaling={false}>{notesLinked}</Text>
+          <Text style={nt.sideLabel}>linked</Text>
+        </View>
+      </View>
+    </View>
+  );
+
   return (
-    <View style={{ flex: 1, backgroundColor: PAGE }}>
-      <SafeAreaView style={s.safe} edges={['top']}>
-        <Animated.View style={{ flex: 1, opacity: fadeAnim, paddingBottom: tabBarSpace }}>
-          <TabHeader
-            navigation={navigation}
-            style={s.header}
-            lead={<StyleTitle label={styleLabel} sub={headerSub} />}
-            actions={(
-              <>
-                <HeaderIconButton
-                  icon="calendar-clear-outline"
-                  on={view === 'calendar'}
-                  label="Calendar view"
-                  onPress={() => { setCalDay(null); setView(view === 'calendar' ? 'list' : 'calendar'); }}
-                />
-                <HeaderIconButton
-                  icon="document-text-outline"
-                  on={view === 'notes'}
-                  label={`Notes, ${plural(notes.length, 'note')}`}
-                  onPress={() => setView(view === 'notes' ? 'list' : 'notes')}
-                />
-              </>
-            )}
-          />
+    <View style={{ flex: 1, backgroundColor: Dome.bg }}>
+      <DomeBackground />
+      <View style={[s.safe, { paddingTop: domeTop }]}>
+        {/* Lists run under the floating tab bar and fade out over it; Notes keeps
+            its foot (search + Note) above the bar. */}
+        <Animated.View style={{ flex: 1, opacity: fadeAnim, paddingBottom: view === 'notes' ? tabBarSpace : 0 }}>
+          {view === 'notes' ? (
+            <View style={s.backRow}>
+              <BackPill label="Lessons" onPress={() => setView('list')} />
+            </View>
+          ) : (
+            <TabHeader
+              navigation={navigation}
+              dome
+              lead={<StyleTitle dark label={styleLabel} sub={headerSub} />}
+            />
+          )}
 
           {/* On Notes the search field sits at the foot: lift it over the keyboard. */}
           <KeyboardAvoidingView
@@ -709,37 +862,54 @@ export default function LogScreen({ navigation }) {
           >
           <View style={{ flex: 1 }}>
             {pullLogo}
-            {view === 'list' ? (
+            {view === 'list' && lessons.length === 0 && filter === 'all' ? (
+              // No lesson at all (DX-Empty-Lessons): the words centred, the one
+              // action at the foot. The filter row stays only to reach notes.
+              <ScrollView
+                key="empty"
+                ref={viewScrollRef}
+                contentContainerStyle={{ flexGrow: 1, paddingBottom: tabBarSpace }}
+                showsVerticalScrollIndicator={false}
+                {...pull.scrollProps}
+              >
+                {notes.length > 0 ? pageHead : null}
+                <EmptyState
+                  style={{ flex: 1 }}
+                  title="No lessons yet"
+                  body="Your first lesson shows up here as soon as your coach records it."
+                  action={noCoach ? (
+                    <GoldButton
+                      full
+                      height={58}
+                      label="Link your coach"
+                      textStyle={{ fontSize: 18 }}
+                      onPress={() => navigation.navigate('PROFILE', { tab: 'links' })}
+                    />
+                  ) : null}
+                />
+              </ScrollView>
+            ) : view === 'list' ? (
               <SectionList
                 key="list"
                 ref={viewScrollRef}
-                sections={sections}
+                sections={monthCards}
                 keyExtractor={(item) => item.id}
                 stickySectionHeadersEnabled={false}
                 showsVerticalScrollIndicator={false}
-                contentContainerStyle={s.feed}
+                contentContainerStyle={[s.feed, { paddingBottom: tabBarSpace + 24 }]}
                 ListHeaderComponent={pageHead}
                 renderSectionHeader={({ section }) => (
-                  <MonthMarker title={section.title} count={section.data.length} />
+                  <MonthMarker title={section.title} count={section.count} />
                 )}
-                renderItem={({ item, index, section }) => (
-                  <LessonRow
-                    item={item}
-                    minutes={minutesById[item.id]}
-                    first={index === 0}
-                    last={index === section.data.length - 1}
-                    onPress={() => openLesson(item)}
-                  />
+                renderItem={({ item }) => (
+                  <LessonCard rows={item.rows} minutesById={minutesById} onOpen={openLesson} />
                 )}
                 ListEmptyComponent={(
-                  <View style={s.empty}>
-                    <Text style={s.emptyTitle}>
-                      {filter === 'all' ? 'Your lessons will appear here' : `No ${filter} lessons yet`}
-                    </Text>
-                    <Text style={s.emptyBody}>
-                      Once your coach records a lesson, it shows up here — even while its focus points are still on the way.
-                    </Text>
-                  </View>
+                  <EmptyState
+                    style={s.emptyInList}
+                    title={`No ${filter} lessons yet`}
+                    body="Your first lesson shows up here as soon as your coach records it."
+                  />
                 )}
                 {...pull.scrollProps}
                 refreshing={pull.ios ? undefined : refreshing}
@@ -749,7 +919,7 @@ export default function LogScreen({ navigation }) {
               <ScrollView
                 key="calendar"
                 ref={viewScrollRef}
-                contentContainerStyle={s.calScroll}
+                contentContainerStyle={[s.calScroll, { paddingBottom: tabBarSpace + 24 }]}
                 showsVerticalScrollIndicator={false}
                 {...pull.scrollProps}
               >
@@ -763,24 +933,31 @@ export default function LogScreen({ navigation }) {
                   lessons={monthLessons}
                   day={calDay}
                   onDay={setCalDay}
-                  minutesById={minutesById}
-                  onOpen={openLesson}
                 />
+                <CalendarListHead
+                  title={calDay == null ? countLabel : `${MONTH_FULL[calMonth.getMonth()]} ${calDay} · ${plural(calShown.length, 'lesson')}`}
+                  day={calDay}
+                  onWhole={() => setCalDay(null)}
+                />
+                {calShown.length === 0 ? (
+                  <Text style={cal.empty}>
+                    Nothing logged {calDay == null ? `in ${MONTH_FULL[calMonth.getMonth()]}` : `on ${MONTH_FULL[calMonth.getMonth()]} ${calDay}`}. Tap a marked day to see its lesson.
+                  </Text>
+                ) : (
+                  <LessonCard rows={calShown} minutesById={minutesById} onOpen={openLesson} />
+                )}
               </ScrollView>
             ) : (
-              <SectionList
+              <FlatList
                 key="notes"
                 ref={viewScrollRef}
-                sections={noteSections}
+                data={shownNotes}
                 keyExtractor={(item) => item.id}
-                stickySectionHeadersEnabled={false}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={s.notesFeed}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
-                renderSectionHeader={({ section }) => (
-                  <NoteGroupHeader title={section.title} count={section.data.length} />
-                )}
+                ListHeaderComponent={notesCount > 0 ? notesHead : null}
                 renderItem={({ item }) => (
                   <NoteCard
                     item={item}
@@ -791,10 +968,11 @@ export default function LogScreen({ navigation }) {
                 ListEmptyComponent={q ? (
                   <Text style={nt.none}>No note matches “{noteQuery.trim()}”.</Text>
                 ) : (
-                  <View style={s.empty}>
-                    <Text style={s.emptyTitle}>No notes yet</Text>
-                    <Text style={s.emptyBody}>Write down what you want to remember from a lesson or a practice.</Text>
-                  </View>
+                  <EmptyState
+                    style={s.emptyInList}
+                    title="No notes yet"
+                    body="Write down what you want to remember from a lesson or a practice."
+                  />
                 )}
                 {...pull.scrollProps}
                 refreshing={pull.ios ? undefined : refreshing}
@@ -806,49 +984,67 @@ export default function LogScreen({ navigation }) {
           {view === 'notes' ? (
             <View style={nt.foot}>
               <LinearGradient
-                colors={['rgba(242,240,235,0)', PAGE]}
-                locations={[0, 0.34]}
+                colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.9)', Dome.bg]}
+                locations={[0, 0.45, 1]}
                 style={StyleSheet.absoluteFill}
                 pointerEvents="none"
               />
-              <View style={nt.search}>
-                <Ionicons name="search" size={15} color={INK_42} />
+              <Glass radius={30} style={nt.search}>
+                <Ionicons name="search" size={16} color={Dome.fg2} />
                 <TextInput
                   style={nt.searchInput}
                   value={noteQuery}
                   onChangeText={setNoteQuery}
                   placeholder="Search notes"
-                  placeholderTextColor={INK_42}
+                  placeholderTextColor={Dome.muted}
                   clearButtonMode="while-editing"
                   returnKeyType="search"
+                  keyboardAppearance="dark"
                 />
-              </View>
-              {/* The same round + as on the lessons — here, in line with the search. */}
-              <TouchableOpacity
-                style={[s.fab, nt.fabInline]}
-                onPress={() => navigation.navigate('NoteDetail', {})}
-                activeOpacity={0.85}
-                accessibilityRole="button"
+              </Glass>
+              <GoldButton
+                height={60}
+                icon={<View style={{ marginLeft: 1 }}><PlusIcon size={18} /></View>}
+                label="Note"
                 accessibilityLabel="Write a note"
-              >
-                <Ionicons name="add" size={28} color={INK} />
-              </TouchableOpacity>
+                style={nt.newNote}
+                onPress={() => navigation.navigate('NoteDetail', {})}
+              />
             </View>
           ) : null}
           </KeyboardAvoidingView>
 
-          {/* Log a lesson: a round + in the corner. */}
+          {/* The list fades out above the floating tab bar. */}
+          {view !== 'notes' ? (
+            <LinearGradient
+              colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.92)', Dome.bg]}
+              locations={[0, 0.62, 1]}
+              style={[s.fade, { height: 140 }]}
+              pointerEvents="none"
+            />
+          ) : null}
+
+          {/* Log a lesson: a round gold + over the tab bar's right end. */}
           {view !== 'notes' ? (
             <TouchableOpacity
-              style={[s.fab, { bottom: tabBarSpace + 14 }]}
+              style={[s.fab, { bottom: tabBarSpace }]}
               onPress={handleLogLesson}
               activeOpacity={0.85}
               accessibilityRole="button"
               accessibilityLabel="Log a lesson"
             >
-              <Ionicons name="add" size={28} color={INK} />
+              <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={s.fabFill}>
+                <TopSheen radius={28} opacity={0.5} />
+                <PlusIcon />
+              </LinearGradient>
             </TouchableOpacity>
           ) : null}
+
+          <NotReadySheet
+            visible={!!notReady}
+            onClose={() => setNotReady(null)}
+            lessonTitle={notReady ? lessonTitle(notReady) : null}
+          />
 
           <LogModal
             visible={modalVisible}
@@ -860,9 +1056,9 @@ export default function LogScreen({ navigation }) {
           <Modal visible={reminderVisible} transparent animationType="fade" onRequestClose={() => setReminderVisible(false)}>
             <TouchableOpacity style={s.reminderOverlay} activeOpacity={1} onPress={() => setReminderVisible(false)}>
               <TouchableOpacity style={s.reminderSheet} activeOpacity={1} onPress={() => {}}>
-                <View style={s.reminderIconWrap}>
-                  <Ionicons name="information-circle-outline" size={28} color={INK} />
-                </View>
+                <Glass radius={28} style={s.reminderIconWrap}>
+                  <Ionicons name="information-circle-outline" size={28} color={Dome.fg1} />
+                </Glass>
                 <Text style={s.reminderTitle}>Lessons are added automatically</Text>
                 <Text style={s.reminderBody}>
                   Your coach records lessons directly from their sessions. Only log a lesson yourself if your coach is not on InBetween yet.
@@ -876,21 +1072,20 @@ export default function LogScreen({ navigation }) {
                   <Switch
                     value={dontRemind}
                     onValueChange={rememberDontRemind}
-                    trackColor={{ false: '#E0E0E0', true: GOLD }}
+                    trackColor={{ false: 'rgba(255,255,255,0.16)', true: Dome.gold }}
                     thumbColor="#fff"
+                    ios_backgroundColor="rgba(255,255,255,0.16)"
                   />
                 </TouchableOpacity>
-                <TouchableOpacity style={s.reminderBtn} onPress={handleReminderContinue} activeOpacity={0.85}>
-                  <Text style={s.reminderBtnText}>Log it myself anyway</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => setReminderVisible(false)} activeOpacity={0.7} style={{ marginTop: 10 }}>
+                <GoldButton full height={52} label="Log it myself anyway" onPress={handleReminderContinue} />
+                <TouchableOpacity onPress={() => setReminderVisible(false)} activeOpacity={0.7} style={s.reminderCancelBtn} accessibilityRole="button">
                   <Text style={s.reminderCancel}>Cancel</Text>
                 </TouchableOpacity>
               </TouchableOpacity>
             </TouchableOpacity>
           </Modal>
         </Animated.View>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }
@@ -898,130 +1093,143 @@ export default function LogScreen({ navigation }) {
 // ─── Styles ───────────────────────────────────────────────────────────────────
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: 'transparent' },
-  // Same header rhythm as Train and Stats, so switching tabs doesn't shift it.
-  header: { paddingTop: 6, paddingBottom: 0 },
-  season: { flexDirection: 'row', gap: 8, paddingTop: 16, paddingBottom: 14 },
+  backRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: Dome.side, height: 44 },
+  // zIndex: the filter row stays above the calendar card, whose tab rises
+  // round the calendar button.
+  pageHead: { zIndex: 2 },
+  figures: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 34, paddingBottom: 6, paddingHorizontal: 26 },
+  filterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 24, paddingHorizontal: Dome.side },
+  filterBtns: { flexDirection: 'row', gap: 8 },
+  calOn: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
   // Bottom room so the last row clears the round + button.
-  feed: { paddingHorizontal: SIDE, paddingBottom: 88 },
-  calScroll: { paddingHorizontal: SIDE, paddingBottom: 88 },
-  notesFeed: { paddingHorizontal: SIDE, paddingTop: 4, paddingBottom: 14 },
+  feed: { paddingBottom: 96 },
+  calScroll: { paddingBottom: 96 },
+  notesFeed: { paddingTop: 0, paddingBottom: 16 },
   pullLogo: { position: 'absolute', top: 14, left: 0, right: 0, alignItems: 'center' },
-  empty: { paddingTop: 36, paddingHorizontal: 12, alignItems: 'center' },
-  emptyTitle: { fontFamily: Fonts.semiBold, fontSize: 15.5, letterSpacing: -0.2, color: INK, textAlign: 'center' },
-  emptyBody: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 19, color: INK_2, textAlign: 'center', marginTop: 6 },
+  empty: { alignSelf: 'stretch' },
+  emptyInList: { paddingTop: 32 },
+  emptyMid: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 34 },
+  emptyTitle: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 32, letterSpacing: -0.3, color: Dome.fg1, textAlign: 'center', marginTop: 24 },
+  emptyBody: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: Dome.fg2, textAlign: 'center', marginTop: 8 },
+  // The action clears the round + that floats over the tab bar's right end.
+  emptyFoot: { paddingHorizontal: Dome.side, paddingBottom: 70 },
 
+  fade: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   fab: {
     position: 'absolute',
-    right: SIDE,
+    right: 18,
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: GOLD,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#7A5710',
-    shadowOpacity: 0.28,
-    shadowOffset: { width: 0, height: 8 },
-    shadowRadius: 16,
-    elevation: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.55,
+    shadowOffset: { width: 0, height: 10 },
+    shadowRadius: 12,
+    elevation: 8,
   },
+  fabFill: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
+  fabRim: { ...StyleSheet.absoluteFillObject, borderRadius: 28, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.5)' },
 
-  reminderOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 28 },
-  reminderSheet: { width: '100%', backgroundColor: '#FFFFFF', borderRadius: 22, padding: 22, alignItems: 'center' },
-  reminderIconWrap: { width: 52, height: 52, borderRadius: 26, backgroundColor: TILE, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  reminderTitle: { fontFamily: Fonts.bold, fontSize: 17, color: INK, textAlign: 'center', marginBottom: 8 },
-  reminderBody: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 20, color: INK_2, textAlign: 'center', marginBottom: 16 },
-  reminderToggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', alignSelf: 'stretch', paddingVertical: 8, marginBottom: 12 },
-  reminderToggleLabel: { fontFamily: Fonts.medium, fontSize: 14, color: INK },
-  reminderBtn: { alignSelf: 'stretch', height: 48, borderRadius: 999, backgroundColor: INK, alignItems: 'center', justifyContent: 'center' },
-  reminderBtnText: { fontFamily: Fonts.semiBold, fontSize: 15, color: '#FFFFFF' },
-  reminderCancel: { fontFamily: Fonts.medium, fontSize: 14, color: INK_2, paddingVertical: 6 },
+  reminderOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 },
+  reminderSheet: { width: '100%', backgroundColor: Dome.glassBottom, borderRadius: Dome.radiusCard, borderWidth: 1, borderColor: Dome.border, padding: 24, alignItems: 'center' },
+  reminderIconWrap: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
+  reminderTitle: { fontFamily: Fonts.medium, fontSize: 20, lineHeight: 25, color: Dome.fg1, textAlign: 'center', marginBottom: 8 },
+  reminderBody: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, textAlign: 'center', marginBottom: 16 },
+  reminderToggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', alignSelf: 'stretch', minHeight: 48, marginBottom: 12 },
+  reminderToggleLabel: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
+  reminderCancelBtn: { marginTop: 6, minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 },
+  reminderCancel: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
 });
 
-// Season tiles
+// Season figures
 const st = StyleSheet.create({
-  tile: { flex: 1, backgroundColor: '#FFFFFF', borderRadius: 13, borderWidth: 1, borderColor: HAIR, paddingVertical: 12, paddingHorizontal: 13 },
-  value: { fontFamily: Fonts.bold, fontSize: 24, letterSpacing: -0.96, lineHeight: 26, color: INK, fontVariant: ['tabular-nums'] },
-  unit: { fontFamily: Fonts.bold, fontSize: 16, letterSpacing: 0, color: INK_50 },
-  label: { fontFamily: Fonts.semiBold, fontSize: 9, letterSpacing: 1.17, textTransform: 'uppercase', color: INK_50, marginTop: 6 },
+  fig: { minWidth: 0, flexShrink: 1 },
+  figRow: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
+  // Michroma draws high in its line on iOS: nudge the digits onto the design's baseline.
+  value: { fontFamily: DomeType.numeric, fontSize: 38, lineHeight: 44, letterSpacing: -1.5, color: Dome.fg1, transform: [{ translateY: 6 }] },
+  unit: { fontFamily: Fonts.regular, fontSize: 18, color: Dome.link },
+  label: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 19, letterSpacing: 0.28, color: Dome.fg2, marginTop: 2 },
+  rule: { width: 1, height: 46, backgroundColor: FIG_RULE },
 });
 
 // All | Group | Private
 const ft = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'flex-end', gap: 22, borderBottomWidth: 1, borderBottomColor: LINE },
-  tab: { paddingBottom: 9, marginBottom: -1, borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  tabOn: { borderBottomColor: GOLD },
-  label: { fontFamily: Fonts.semiBold, fontSize: 15, letterSpacing: -0.3, color: INK_2 },
-  labelOn: { color: INK },
-  count: { marginLeft: 'auto', paddingBottom: 11, fontFamily: Fonts.regular, fontSize: 11.5, color: INK_2 },
+  pill: { height: 48, flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 5, flexShrink: 1 },
+  tab: { height: 38, paddingHorizontal: 18, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  tabOn: { backgroundColor: '#FFFFFF', paddingHorizontal: 20 },
+  label: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  labelOn: { fontFamily: Fonts.semiBold, color: '#000000' },
 });
 
 // Notes
 const nt = StyleSheet.create({
-  group: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 18, paddingBottom: 9 },
-  groupTitle: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.71, textTransform: 'uppercase', color: INK_45 },
-  groupRule: { flex: 1, height: 1, backgroundColor: LINE },
-  groupCount: { fontFamily: Fonts.regular, fontSize: 9.5, letterSpacing: 0.57, color: 'rgba(10,10,10,0.38)' },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: HAIR, paddingVertical: 14, paddingHorizontal: 16, marginBottom: 9, gap: 5 },
-  date: { fontFamily: Fonts.regular, fontSize: 11, color: INK_50 },
-  title: { fontFamily: Fonts.bold, fontSize: 17, lineHeight: 21, letterSpacing: -0.42, color: INK },
-  body: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19.5, color: 'rgba(10,10,10,0.6)' },
-  link: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingTop: 3 },
-  linkTxt: { flex: 1, fontFamily: Fonts.semiBold, fontSize: 11, color: INK },
-  none: { paddingTop: 26, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 13, lineHeight: 19, color: INK_50 },
-  // paddingBottom 14 puts the + exactly where it floats on the lessons.
-  foot: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: SIDE, paddingTop: 10, paddingBottom: 14 },
-  search: { flex: 1, minWidth: 0, height: 52, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16, borderRadius: 999, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: 'rgba(10,10,10,0.1)' },
-  searchInput: { flex: 1, minWidth: 0, fontFamily: Fonts.regular, fontSize: 14.5, color: INK, paddingVertical: 0 },
-  fabInline: { position: 'relative', right: 0 },
+  head: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, paddingTop: 30, paddingBottom: 6, paddingLeft: Dome.textSide, paddingRight: 24, marginBottom: 22 },
+  // A tall line box (no clipping), pulled back to the design's 76pt.
+  bigNum: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 108, marginVertical: -16, letterSpacing: -4, color: Dome.fg1, transform: [{ translateY: 6 }] },
+  bigLabel: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2, marginTop: 4, marginLeft: 5 },
+  side: { gap: 10, paddingBottom: 2 },
+  sideRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'flex-end', gap: 8, transform: [{ translateY: 2 }] },
+  sideNum: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: Dome.fg1 },
+  sideLabel: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  sideRule: { height: 1, backgroundColor: FIG_RULE },
+  card: { marginHorizontal: Dome.side, marginBottom: 10 },
+  cardIn: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingTop: 18, paddingBottom: 16, paddingLeft: 22, paddingRight: 16 },
+  cardBody: { flex: 1, minWidth: 0 },
+  title: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 22, color: Dome.fg1 },
+  body: { fontFamily: Fonts.regular, fontSize: 14.5, lineHeight: 20, color: Dome.fg2, marginTop: 4 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 },
+  meta: { flexShrink: 1, fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
+  clips: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 },
+  clipsTxt: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.link },
+  chev: { width: 30, height: 30, borderRadius: 15, backgroundColor: CHIP, alignItems: 'center', justifyContent: 'center' },
+  none: { paddingTop: 30, paddingHorizontal: Dome.textSide, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2 },
+  foot: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: Dome.side, paddingTop: 14, paddingBottom: 14 },
+  search: { flex: 1, minWidth: 0, height: 60, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 20 },
+  searchInput: { flex: 1, minWidth: 0, height: 60, fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1, paddingVertical: 0 },
+  newNote: { flexShrink: 0 },
 });
 
 // Month markers and rows
 const rw = StyleSheet.create({
-  marker: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, paddingTop: 18, paddingBottom: 8, paddingHorizontal: 2 },
-  markerTitle: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.6, textTransform: 'uppercase', color: INK_45 },
-  markerCount: { fontFamily: Fonts.medium, fontSize: 9.5, letterSpacing: 0.57, textTransform: 'uppercase', color: INK_45 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 13, paddingHorizontal: 15, backgroundColor: '#FFFFFF', borderLeftWidth: 1, borderRightWidth: 1, borderColor: HAIR },
-  rowFirst: { borderTopWidth: 1, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
-  rowLast: { borderBottomWidth: 1, borderBottomLeftRadius: 16, borderBottomRightRadius: 16 },
-  rowSep: { borderTopWidth: 1, borderTopColor: HAIR },
-  date: { width: 36, height: 36, borderRadius: 10, backgroundColor: TILE, alignItems: 'center', justifyContent: 'center', gap: 1 },
-  dateHot: { backgroundColor: GOLD_100 },
-  dateNum: { fontFamily: Fonts.bold, fontSize: 15, letterSpacing: -0.6, lineHeight: 16, color: INK, fontVariant: ['tabular-nums'] },
-  dateDay: { fontFamily: Fonts.semiBold, fontSize: 8, letterSpacing: 0.64, textTransform: 'uppercase', color: INK_50 },
-  body: { flex: 1, minWidth: 0, gap: 3 },
-  title: { fontFamily: Fonts.semiBold, fontSize: 14.5, lineHeight: 19, letterSpacing: -0.22, color: INK },
-  meta: { fontFamily: Fonts.regular, fontSize: 11.5, color: INK_55 },
+  marker: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, paddingTop: 26, paddingBottom: 10, paddingHorizontal: Dome.textSide },
+  card: { marginHorizontal: Dome.side },
+  cardIn: { paddingVertical: 5 },
+  sep: { height: 1, marginLeft: 76, backgroundColor: Dome.hairline },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 15, paddingHorizontal: 20, minHeight: 44 },
+  date: { width: 40, alignItems: 'center' },
+  dateNum: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 25, color: Dome.fg1, fontVariant: ['tabular-nums'] },
+  dateDay: { fontFamily: Fonts.regular, fontSize: 12, lineHeight: 15, color: Dome.fg2 },
+  body: { flex: 1, minWidth: 0 },
+  title: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  meta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 3 },
+  track: { marginTop: 9, height: 2, borderRadius: 1, backgroundColor: FIG_RULE, overflow: 'hidden' },
+  fill: { height: 2, borderRadius: 1 },
+  // A lesson waiting for its focus points (DL-Lessons-Pending).
+  dimText: { color: Dome.muted },
+  dimFaint: { color: '#6C6F77' },
 });
 
 // Calendar
 const cal = StyleSheet.create({
-  head: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 14 },
-  title: { flex: 1, fontFamily: Fonts.bold, fontSize: 20, letterSpacing: -0.6, color: INK },
-  year: { fontFamily: Fonts.medium, color: INK_42 },
-  nav: { width: 30, height: 30, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', shadowColor: INK, shadowOpacity: 0.07, shadowOffset: { width: 0, height: 1 }, shadowRadius: 2, elevation: 1 },
-  navOff: { opacity: 0.35 },
-  dow: { flexDirection: 'row', paddingTop: 13, paddingBottom: 6 },
-  dowTxt: { flex: 1, textAlign: 'center', fontFamily: Fonts.semiBold, fontSize: 9, letterSpacing: 1.26, color: INK_50 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -2 },
-  cellSlot: { width: `${100 / 7}%`, padding: 2 },
-  cell: { height: 40, borderRadius: 11, alignItems: 'center', justifyContent: 'center', gap: 3 },
-  cellHas: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: 'rgba(10,10,10,0.09)' },
-  cellOn: { backgroundColor: INK, borderColor: INK },
-  cellNum: { fontFamily: Fonts.medium, fontSize: 12.5, lineHeight: 14, color: INK_42, fontVariant: ['tabular-nums'] },
-  cellNumHas: { fontFamily: Fonts.semiBold, color: INK },
-  todayBar: { position: 'absolute', bottom: 9, width: 12, height: 2, borderRadius: 1, backgroundColor: GOLD },
-  dot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: 'transparent' },
-  key: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingTop: 11, paddingBottom: 9, paddingHorizontal: 2, borderBottomWidth: 1, borderBottomColor: LINE },
+  wrap: { marginTop: -48, marginHorizontal: Dome.side, shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 11, shadowOffset: { width: 0, height: 14 } },
+  body: { position: 'absolute', left: 0, right: 0, top: CAL_TAB, paddingTop: 8, paddingBottom: 12, paddingLeft: 20, paddingRight: 14 },
+  head: { flexDirection: 'row', alignItems: 'center', height: 44, marginRight: -12 },
+  nav: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', marginLeft: -6 },
+  dowTxt: { width: `${100 / 7}%`, height: 22, lineHeight: 22, textAlign: 'center', fontFamily: Fonts.regular, fontSize: 12, color: Dome.fg2 },
+  cellSlot: { width: `${100 / 7}%`, height: CAL_ROW, alignItems: 'center', justifyContent: 'center' },
+  cell: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  cellHas: { backgroundColor: 'rgba(255,255,255,0.16)' },
+  cellToday: { borderWidth: 1.5, borderColor: Dome.fg2 },
+  cellNumToday: { color: Dome.fg1 },
+  cellOn: { borderWidth: 1.5, borderColor: Dome.gold },
+  cellNum: { fontFamily: Fonts.regular, fontSize: 15, color: DAY_DIM, fontVariant: ['tabular-nums'] },
+  cellNumHas: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  dot: { position: 'absolute', bottom: 4, width: 4, height: 4, borderRadius: 2 },
+  listHead: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 24, paddingBottom: 10, paddingHorizontal: Dome.textSide },
+  key: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   keyItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  keyDot: { width: 5, height: 5, borderRadius: 2.5 },
-  keyTxt: { fontFamily: Fonts.regular, fontSize: 10.5, color: INK_2 },
-  whole: { marginLeft: 'auto' },
-  wholeTxt: { fontFamily: Fonts.semiBold, fontSize: 11, color: GOLD_INK },
-  listHead: { paddingTop: 13, paddingBottom: 5, fontFamily: Fonts.semiBold, fontSize: 10, letterSpacing: 1.6, textTransform: 'uppercase', color: INK_2 },
-  empty: { paddingTop: 16, fontFamily: Fonts.regular, fontSize: 13, lineHeight: 19, color: INK_2 },
-  drow: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(10,10,10,0.08)' },
-  dcol: { width: 30, gap: 2 },
-  dnum: { fontFamily: Fonts.bold, fontSize: 17, letterSpacing: -0.5, lineHeight: 18, color: INK, fontVariant: ['tabular-nums'] },
-  dday: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 0.76, color: INK_50 },
+  keyDot: { width: 6, height: 6, borderRadius: 3 },
+  keyTxt: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2 },
+  empty: { paddingTop: 4, paddingHorizontal: Dome.textSide, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2 },
 });

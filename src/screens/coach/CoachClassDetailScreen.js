@@ -10,17 +10,19 @@ import {
   TextInput,
   FlatList,
   Alert,
-  Pressable,
   Linking,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import HeroCardGradient from '../../components/HeroCardGradient';
+import Svg, { Path } from 'react-native-svg';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect } from '@react-navigation/native';
-import { Colors, Fonts, Spacing } from '../../theme';
-import { Pulse, Bone } from '../../components/GroupSwitchSkeleton';
+import { Fonts } from '../../theme';
+import { Dome, DomeText } from '../../theme/dome';
+import { DomeScreen, DomeCard, Glass, BackPill, Segmented, GoldButton, Initials } from '../../components/dome';
+import { ArrowUpRight } from '../../components/dome/icons';
+import { Pulse } from '../../components/GroupSwitchSkeleton';
 import {
   getCoachClassDetail,
   setStudentAttendance,
@@ -30,36 +32,25 @@ import {
   unlinkNoteFromClass,
 } from '../../storage/coachStorage';
 
-// ─── Palette ────────────────────────────────────────────────────────────────
-const INK_950 = '#0A0A0A';
-const INK_50 = '#F2F0EB';
-const PAPER = '#FFFFFF';
-const FG_2 = 'rgba(10,10,10,0.55)';
-const FG_3 = 'rgba(10,10,10,0.30)';
-const LINE = 'rgba(10,10,10,0.09)';
-const LINE_2 = 'rgba(10,10,10,0.05)';
-const GOLD_500 = '#E8B530';
-const GOLD_300 = '#F6D27A';
+// ─── Coach ▸ a lesson (Dome: DC-LessonDetail, -Attendance, -Notes) ──────────
+// The lesson's date, kind and length over its title, then three tabs:
+// Summary (what was covered, its focus points), Attendance (who was there —
+// the coach's mark beside each dancer's own reply) and Notes (the coach's
+// notes tied to it).
 
-// State accents
-const SUCCESS = '#4CAF50';
-const SUCCESS_BG = 'rgba(76,175,80,0.15)';
-const SUCCESS_BORDER = 'rgba(76,175,80,0.35)';
-const DANGER = '#E84545';
-const DANGER_BG = 'rgba(232,69,69,0.10)';
-const DANGER_BORDER = 'rgba(232,69,69,0.35)';
-const WARN_TEXT = '#B8732B';
+const CHIP = 'rgba(255,255,255,0.10)';
+const DANGER_TXT = '#FF6B5E';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const pad2 = (n) => String(n).padStart(2, '0');
 
-function formatDatePill(ts) {
+// "Thu 26 Nov" (with the year when it isn't this one).
+function formatDay(ts) {
   if (!ts) return '';
   const d = new Date(ts);
-  const now = new Date();
-  if (d.getFullYear() === now.getFullYear()) {
-    return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
-  }
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+  const y = d.getFullYear() !== new Date().getFullYear() ? ` ${d.getFullYear()}` : '';
+  return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}${y}`;
 }
 
 function relativeDate(iso) {
@@ -72,28 +63,54 @@ function relativeDate(iso) {
   return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
 }
 
-// ─── Pill (matches the student-side hero pills, 1:1) ───────────────────────
+// "Yesterday at 18:42", "Thu 26 Nov at 09:10".
+function noteWhen(iso) {
+  const d = new Date(iso);
+  const now = new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  const head = diff === 0 ? 'Today' : diff === 1 ? 'Yesterday' : formatDay(iso);
+  return `${head} at ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
 
-function Pill({ children, variant = 'default' }) {
+// The way back is named after where the coach came from.
+function backLabelFor(navigation, route) {
+  try {
+    const st = navigation.getState?.();
+    const idx = st?.routes?.findIndex((r) => r.key === route.key) ?? -1;
+    const prev = idx > 0 ? st.routes[idx - 1] : null;
+    if (!prev) return 'Back';
+    if (prev.name === 'CoachMainTabs') {
+      const tab = prev.state?.routes?.[prev.state.index ?? 0]?.name;
+      return tab === 'STUDENTS' ? 'Students' : tab === 'DASHBOARD' ? 'Home' : 'Lessons';
+    }
+    return { StudentDetail: 'Student', CoupleDetail: 'Couple', Notifications: 'Notifications', ActionNeeded: 'Back' }[prev.name] || 'Back';
+  } catch (_) {
+    return 'Back';
+  }
+}
+
+// ─── Icons drawn in the designs ─────────────────────────────────────────────
+function ChevronDown({ up = false }) {
   return (
-    <View style={[s.pill, variant === 'rec' && s.pillRec]}>
-      {variant === 'rec' && <View style={s.pillRecDot} />}
-      <Text
-        style={[s.pillText, variant === 'rec' && s.pillTextRec]}
-        numberOfLines={1}
-        ellipsizeMode="tail"
-      >
-        {children}
-      </Text>
-    </View>
+    <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke={Dome.link} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <Path d={up ? 'M5 15l7-7 7 7' : 'M5 9l7 7 7-7'} />
+    </Svg>
+  );
+}
+function PlusIcon({ size = 18, width = 2.2, color = Dome.fg1 }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={width} strokeLinecap="round">
+      <Path d="M12 5v14M5 12h14" />
+    </Svg>
   );
 }
 
 // ─── Mismatch / status helpers ──────────────────────────────────────────────
 
 // Returns the meta line shown under each student's name. The student's
-// reply gets the spotlight (green/red/gray) — the coach's mark is shown
-// next to it on the explicit Present/Absent toggle.
+// reply gets the spotlight — the coach's mark is shown next to it on the
+// explicit Present/Absent toggle.
 function attendanceStatus(att) {
   const c = att.attendance || 'pending';
   const sr = att.studentResponse;
@@ -103,14 +120,12 @@ function attendanceStatus(att) {
   if (c !== 'pending' && studentSaid && c !== studentSaid) {
     return {
       kind: 'mismatch',
-      meta: studentSaid === 'yes'
-        ? '⚠ Mismatch — they said present'
-        : '⚠ Mismatch — they said absent',
+      meta: studentSaid === 'yes' ? 'Said present' : 'Said absent',
     };
   }
 
   if (!studentSaid) {
-    return { kind: 'no-reply', meta: 'Awaiting their reply' };
+    return { kind: 'no-reply', meta: 'Awaiting reply' };
   }
   if (studentSaid === 'yes') {
     return { kind: 'said-yes', meta: 'Said present' };
@@ -118,66 +133,35 @@ function attendanceStatus(att) {
   return { kind: 'said-no', meta: 'Said absent' };
 }
 
-// ─── Segmented Present/Absent toggle (the coach's mark) ─────────────────────
+// ─── Present / Absent (the coach's mark) ────────────────────────────────────
 //
-// Two labelled cells in a rounded pill. Tapping a cell sets that value;
-// the active cell is filled (green for Present, red for Absent). When
-// `disabled` (private lessons), the active cell is shown muted and taps
-// are ignored.
+// Two words in a dark pill; the coach's pick is white. The dancer's own
+// reply, when the coach hasn't picked it, shows as a faint fill on its side.
+// When `disabled` (private lessons) the pill is dimmed and taps are ignored.
 
-function SegmentedToggle({ value, studentSaid, onChange, disabled }) {
+function SegmentedToggle({ value, studentSaid, onChange, disabled, name }) {
   const onPick = (v) => { if (!disabled) onChange?.(v); };
-
-  // Each cell is in one of three visual states:
-  //   - active   → coach has explicitly chosen this side (bright fill)
-  //   - greyed   → student replied with this side, coach hasn't chosen (or
-  //                chose the opposite) — surfaces the student's voice
-  //   - neutral  → nothing to show
-  const yesActive = value === 'yes';
-  const noActive = value === 'no';
-  const yesGreyed = !yesActive && studentSaid === 'yes';
-  const noGreyed = !noActive && studentSaid === 'no';
-
+  const cell = (v, label) => {
+    const on = value === v;
+    const hint = !on && studentSaid === v;
+    return (
+      <TouchableOpacity
+        activeOpacity={disabled ? 1 : 0.75}
+        onPress={() => onPick(v)}
+        style={[seg.cell, on && seg.cellOn, hint && seg.cellHint]}
+        accessibilityRole="button"
+        accessibilityState={{ selected: on, disabled }}
+        accessibilityLabel={`${label}${name ? `, ${name}` : ''}`}
+        hitSlop={{ top: 4, bottom: 4 }}
+      >
+        <Text style={[seg.txt, on && seg.txtOn, hint && seg.txtHint]}>{label}</Text>
+      </TouchableOpacity>
+    );
+  };
   return (
     <View style={[seg.outer, disabled && seg.outerDisabled]}>
-      <TouchableOpacity
-        activeOpacity={disabled ? 1 : 0.75}
-        onPress={() => onPick('yes')}
-        style={[
-          seg.cell,
-          yesActive && (disabled ? seg.cellActiveYesMuted : seg.cellActiveYes),
-          yesGreyed && seg.cellGreyedYes,
-        ]}
-      >
-        <Text
-          style={[
-            seg.cellText,
-            yesActive && seg.cellTextActive,
-            yesGreyed && seg.cellTextGreyedYes,
-          ]}
-        >
-          Present
-        </Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        activeOpacity={disabled ? 1 : 0.75}
-        onPress={() => onPick('no')}
-        style={[
-          seg.cell,
-          noActive && (disabled ? seg.cellActiveNoMuted : seg.cellActiveNo),
-          noGreyed && seg.cellGreyedNo,
-        ]}
-      >
-        <Text
-          style={[
-            seg.cellText,
-            noActive && seg.cellTextActive,
-            noGreyed && seg.cellTextGreyedNo,
-          ]}
-        >
-          Absent
-        </Text>
-      </TouchableOpacity>
+      {cell('yes', 'Present')}
+      {cell('no', 'Absent')}
     </View>
   );
 }
@@ -185,82 +169,39 @@ function SegmentedToggle({ value, studentSaid, onChange, disabled }) {
 const seg = StyleSheet.create({
   outer: {
     flexDirection: 'row',
-    backgroundColor: 'rgba(10,10,10,0.04)',
-    borderRadius: 999,
-    padding: 2,
-    height: 30,
-  },
-  outerDisabled: { opacity: 0.7 },
-  cell: {
-    paddingHorizontal: 10,
-    height: 26,
-    borderRadius: 999,
     alignItems: 'center',
-    justifyContent: 'center',
-    minWidth: 56,
+    height: 42,
+    borderRadius: 21,
+    paddingHorizontal: 4,
+    backgroundColor: 'rgba(0,0,0,0.32)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    flexShrink: 0,
   },
-  cellActiveYes: { backgroundColor: SUCCESS },
-  cellActiveNo: { backgroundColor: DANGER },
-  cellActiveYesMuted: { backgroundColor: 'rgba(76,175,80,0.45)' },
-  cellActiveNoMuted: { backgroundColor: 'rgba(232,69,69,0.45)' },
-  // Faded fill that surfaces the student's reply on whichever side they
-  // picked, without overshadowing the coach's own bright mark.
-  cellGreyedYes: { backgroundColor: 'rgba(76,175,80,0.16)' },
-  cellGreyedNo: { backgroundColor: 'rgba(232,69,69,0.10)' },
-  cellText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,
-    color: FG_2,
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-  },
-  cellTextActive: { color: '#fff' },
-  cellTextGreyedYes: { color: '#3D7A40' },
-  cellTextGreyedNo: { color: '#9F4040' },
+  outerDisabled: { opacity: 0.6 },
+  cell: { height: 34, paddingHorizontal: 9, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  cellOn: { backgroundColor: '#FFFFFF', paddingHorizontal: 11 },
+  cellHint: { backgroundColor: 'rgba(255,255,255,0.08)' },
+  txt: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
+  txtOn: { fontFamily: Fonts.semiBold, color: '#000000' },
+  txtHint: { color: Dome.link },
 });
 
 // ─── Attendance row ─────────────────────────────────────────────────────────
 
-function AttendanceRow({
-  att,
-  status,
-  onSetCoach,
-  busy,
-}) {
+function AttendanceRow({ att, status, onSetCoach, busy }) {
   const isMismatch = status.kind === 'mismatch';
-  const isSaidYes = status.kind === 'said-yes';
-  const isSaidNo = status.kind === 'said-no';
-
-  // Avatar ring + bg colors follow the row state.
-  const ringColor = isMismatch ? DANGER : GOLD_500;
-  const avatarBg = isMismatch ? '#F7D8D8' : '#4E6A5C';
-  const avatarTextColor = isMismatch ? DANGER : '#fff';
-
   return (
-    <View style={[rowS.row, isMismatch && rowS.rowMismatch]}>
-      <View style={[rowS.avRing, { borderColor: ringColor }]}>
-        {att.photoUrl ? (
-          <Image source={{ uri: att.photoUrl }} style={rowS.avPhoto} />
-        ) : (
-          <View style={[rowS.avFallback, { backgroundColor: avatarBg }]}>
-            <Text style={[rowS.avText, { color: avatarTextColor }]}>
-              {att.name?.[0]?.toUpperCase() || 'S'}
-            </Text>
-          </View>
-        )}
-      </View>
+    <View style={rowS.row}>
+      {att.photoUrl ? (
+        <Image source={{ uri: att.photoUrl }} style={rowS.photo} />
+      ) : (
+        <Initials name={att.name} size={36} fontSize={11} rim={0.14} />
+      )}
 
       <View style={rowS.body}>
         <Text style={rowS.name} numberOfLines={1}>{att.name}</Text>
-        <Text
-          style={[
-            rowS.meta,
-            isMismatch && rowS.metaMismatch,
-            isSaidYes && rowS.metaSaidYes,
-            isSaidNo && rowS.metaSaidNo,
-          ]}
-          numberOfLines={1}
-        >
+        <Text style={[rowS.meta, isMismatch && { color: DANGER_TXT }]} numberOfLines={1}>
           {status.meta}
         </Text>
       </View>
@@ -274,14 +215,11 @@ function AttendanceRow({
         }
         onChange={(v) => onSetCoach?.(att, v)}
         disabled={att.isPrivateOnly || busy}
+        name={att.name}
       />
 
       {busy ? (
-        <ActivityIndicator
-          size="small"
-          color={GOLD_500}
-          style={{ position: 'absolute', right: 8, top: 8 }}
-        />
+        <ActivityIndicator size="small" color={Dome.fg1} style={rowS.busy} />
       ) : null}
     </View>
   );
@@ -291,72 +229,56 @@ const rowS = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 16,
-    backgroundColor: PAPER,
-    borderWidth: 1,
-    borderColor: LINE,
-    marginBottom: 8,
-    position: 'relative',
+    paddingLeft: 17,
+    paddingRight: 13,
   },
-  rowMismatch: {
-    borderColor: 'rgba(232,69,69,0.35)',
-  },
-  avRing: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 2.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#fff',
-  },
-  avPhoto: { width: 36, height: 36, borderRadius: 18 },
-  avFallback: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-  },
-  body: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  name: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 17,
-    color: INK_950,
-    letterSpacing: -0.3,
-  },
-  meta: {
-    fontFamily: Fonts.medium,
-    fontSize: 12.5,
-    color: FG_2,
-    lineHeight: 17,
-  },
-  metaMismatch: {
-    color: WARN_TEXT,
-    fontFamily: Fonts.semiBold,
-  },
-  metaSaidYes: {
-    color: '#2F6B33',
-    fontFamily: Fonts.semiBold,
-  },
-  metaSaidNo: {
-    color: '#9F2F2F',
-    fontFamily: Fonts.semiBold,
-  },
+  photo: { width: 36, height: 36, borderRadius: 18, backgroundColor: Dome.avatar },
+  body: { flex: 1, minWidth: 0 },
+  name: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  meta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2 },
+  busy: { position: 'absolute', left: 25, top: 22 },
 });
 
 // ─── Modals ─────────────────────────────────────────────────────────────────
+
+function Sheet({ visible, title, onClose, children }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <View style={picker.overlay}>
+        <View style={[picker.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+          <View style={picker.handle} />
+          <View style={picker.header}>
+            <Text style={picker.title}>{title}</Text>
+            <TouchableOpacity onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} style={picker.close} accessibilityRole="button" accessibilityLabel="Close">
+              <Ionicons name="close" size={20} color={Dome.fg2} />
+            </TouchableOpacity>
+          </View>
+          {children}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function SearchField({ value, onChangeText, placeholder }) {
+  return (
+    <Glass radius={24} shadow={false} style={picker.searchWrap}>
+      <Ionicons name="search" size={16} color={Dome.fg2} />
+      <TextInput
+        style={picker.searchInput}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={Dome.muted}
+        autoCorrect={false}
+        keyboardAppearance="dark"
+      />
+    </Glass>
+  );
+}
 
 function StudentPickerModal({ visible, existingIds, onClose, onSelect }) {
   const [students, setStudents] = useState([]);
@@ -379,72 +301,47 @@ function StudentPickerModal({ visible, existingIds, onClose, onSelect }) {
     : remaining;
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={picker.overlay}>
-        <View style={picker.sheet}>
-          <View style={picker.handle} />
-          <View style={picker.header}>
-            <Text style={picker.title}>Add student to lesson</Text>
-            <TouchableOpacity onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-              <Ionicons name="close" size={20} color={FG_2} />
-            </TouchableOpacity>
-          </View>
-          <View style={picker.searchWrap}>
-            <Ionicons name="search" size={16} color={FG_2} />
-            <TextInput
-              style={picker.searchInput}
-              value={search}
-              onChangeText={setSearch}
-              placeholder="Search students…"
-              placeholderTextColor={FG_3}
-              autoCorrect={false}
-            />
-          </View>
-          {loading ? (
-            <View style={{ paddingVertical: 30, alignItems: 'center' }}>
-              <ActivityIndicator color={GOLD_500} />
-            </View>
-          ) : (
-            <FlatList
-              data={filtered}
-              keyExtractor={i => i.id}
-              contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
-              keyboardShouldPersistTaps="handled"
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={picker.item}
-                  onPress={() => onSelect(item)}
-                  activeOpacity={0.7}
-                >
-                  {item.photoUrl ? (
-                    <Image source={{ uri: item.photoUrl }} style={picker.itemAvatar} />
-                  ) : (
-                    <View style={[picker.itemAvatar, picker.itemAvatarFallback]}>
-                      <Text style={picker.itemAvatarText}>
-                        {item.name?.[0]?.toUpperCase() || 'S'}
-                      </Text>
-                    </View>
-                  )}
-                  <View style={{ flex: 1 }}>
-                    <Text style={picker.itemName}>{item.name || 'Student'}</Text>
-                    {item.danceStyle ? (
-                      <Text style={picker.itemSub}>{item.danceStyle}</Text>
-                    ) : null}
-                  </View>
-                </TouchableOpacity>
-              )}
-              ListEmptyComponent={
-                <Text style={picker.empty}>
-                  {remaining.length === 0
-                    ? 'All your students are already on this lesson.'
-                    : 'No students match your search.'}
-                </Text>
-              }
-            />
-          )}
+    <Sheet visible={visible} title="Add student to lesson" onClose={onClose}>
+      <SearchField value={search} onChangeText={setSearch} placeholder="Search students…" />
+      {loading ? (
+        <View style={{ paddingVertical: 30, alignItems: 'center' }}>
+          <ActivityIndicator color={Dome.gold} />
         </View>
-      </View>
-    </Modal>
+      ) : (
+        <FlatList
+          data={filtered}
+          keyExtractor={i => i.id}
+          contentContainerStyle={{ paddingHorizontal: Dome.textSide, paddingBottom: 24 }}
+          keyboardShouldPersistTaps="handled"
+          renderItem={({ item }) => (
+            <TouchableOpacity
+              style={picker.item}
+              onPress={() => onSelect(item)}
+              activeOpacity={0.7}
+            >
+              {item.photoUrl ? (
+                <Image source={{ uri: item.photoUrl }} style={picker.itemAvatar} />
+              ) : (
+                <Initials name={item.name || 'Student'} size={40} />
+              )}
+              <View style={{ flex: 1 }}>
+                <Text style={picker.itemName}>{item.name || 'Student'}</Text>
+                {item.danceStyle ? (
+                  <Text style={picker.itemSub}>{item.danceStyle}</Text>
+                ) : null}
+              </View>
+            </TouchableOpacity>
+          )}
+          ListEmptyComponent={
+            <Text style={picker.empty}>
+              {remaining.length === 0
+                ? 'All your students are already on this lesson.'
+                : 'No students match your search.'}
+            </Text>
+          }
+        />
+      )}
+    </Sheet>
   );
 }
 
@@ -471,75 +368,53 @@ function NotePickerModal({ visible, onClose, onSelect, onCreateNew }) {
     : items;
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={picker.overlay}>
-        <View style={picker.sheet}>
-          <View style={picker.handle} />
-          <View style={picker.header}>
-            <Text style={picker.title}>Link a note to this lesson</Text>
-            <TouchableOpacity onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-              <Ionicons name="close" size={20} color={FG_2} />
-            </TouchableOpacity>
-          </View>
-          <TouchableOpacity style={picker.createNew} onPress={onCreateNew} activeOpacity={0.75}>
-            <Ionicons name="add-circle-outline" size={20} color={Colors.orange} />
-            <Text style={picker.createNewText}>Create a new note</Text>
-          </TouchableOpacity>
-          <View style={picker.searchWrap}>
-            <Ionicons name="search" size={16} color={FG_2} />
-            <TextInput
-              style={picker.searchInput}
-              value={search}
-              onChangeText={setSearch}
-              placeholder="Search existing notes…"
-              placeholderTextColor={FG_3}
-              autoCorrect={false}
-            />
-          </View>
-          {loading ? (
-            <View style={{ paddingVertical: 30, alignItems: 'center' }}>
-              <ActivityIndicator color={GOLD_500} />
-            </View>
-          ) : (
-            <FlatList
-              data={filtered}
-              keyExtractor={i => i.id}
-              contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
-              keyboardShouldPersistTaps="handled"
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={picker.noteItem}
-                  onPress={() => onSelect(item)}
-                  activeOpacity={0.7}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text style={picker.noteTitle} numberOfLines={1}>
-                      {item.title || 'Untitled'}
-                    </Text>
-                    {item.content ? (
-                      <Text style={picker.noteContent} numberOfLines={2}>
-                        {item.content}
-                      </Text>
-                    ) : null}
-                    <Text style={picker.noteDate}>
-                      {relativeDate(item.updated_at || item.created_at)}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={16} color={FG_3} />
-                </TouchableOpacity>
-              )}
-              ListEmptyComponent={
-                <Text style={picker.empty}>
-                  {items.length === 0
-                    ? 'No unlinked notes. Create a new one above.'
-                    : 'No notes match your search.'}
-                </Text>
-              }
-            />
-          )}
-        </View>
+    <Sheet visible={visible} title="Link a note to this lesson" onClose={onClose}>
+      <View style={picker.createWrap}>
+        <GoldButton full height={52} icon={<PlusIcon color={Dome.onGold} width={2.4} />} label="Create a new note" onPress={onCreateNew} />
       </View>
-    </Modal>
+      <SearchField value={search} onChangeText={setSearch} placeholder="Search existing notes…" />
+      {loading ? (
+        <View style={{ paddingVertical: 30, alignItems: 'center' }}>
+          <ActivityIndicator color={Dome.gold} />
+        </View>
+      ) : (
+        <FlatList
+          data={filtered}
+          keyExtractor={i => i.id}
+          contentContainerStyle={{ paddingHorizontal: Dome.textSide, paddingBottom: 24 }}
+          keyboardShouldPersistTaps="handled"
+          renderItem={({ item }) => (
+            <TouchableOpacity
+              style={picker.item}
+              onPress={() => onSelect(item)}
+              activeOpacity={0.7}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={picker.itemName} numberOfLines={1}>
+                  {item.title || 'Untitled'}
+                </Text>
+                {item.content ? (
+                  <Text style={picker.itemSub} numberOfLines={2}>
+                    {item.content}
+                  </Text>
+                ) : null}
+                <Text style={[picker.itemSub, { color: Dome.muted, marginTop: 4 }]}>
+                  {relativeDate(item.updated_at || item.created_at)}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={Dome.muted} />
+            </TouchableOpacity>
+          )}
+          ListEmptyComponent={
+            <Text style={picker.empty}>
+              {items.length === 0
+                ? 'No unlinked notes. Create a new one above.'
+                : 'No notes match your search.'}
+            </Text>
+          }
+        />
+      )}
+    </Sheet>
   );
 }
 
@@ -547,6 +422,7 @@ function NotePickerModal({ visible, onClose, onSelect, onCreateNew }) {
 
 export default function CoachClassDetailScreen({ route, navigation }) {
   const { classId } = route.params;
+  const insets = useSafeAreaInsets();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('attendance'); // open on Attendance to match the spec
@@ -782,22 +658,23 @@ export default function CoachClassDetailScreen({ route, navigation }) {
 
   // ── Render guards ────────────────────────────────────────────────────────
 
+  const backLabel = backLabelFor(navigation, route);
+  const back = <BackPill label={backLabel} onPress={() => navigation.goBack()} />;
+
   if (loading) {
     return (
-      <SafeAreaView style={s.safe} edges={['top']}>
-        <TopBar onBack={() => navigation.goBack()} />
+      <DomeScreen>
+        <View style={s.topBar}>{back}</View>
         <DetailBones />
-      </SafeAreaView>
+      </DomeScreen>
     );
   }
   if (!data) {
     return (
-      <SafeAreaView style={s.safe} edges={['top']}>
-        <TopBar onBack={() => navigation.goBack()} />
-        <View style={s.errorWrap}>
-          <Text style={s.errorText}>Lesson not found.</Text>
-        </View>
-      </SafeAreaView>
+      <DomeScreen>
+        <View style={s.topBar}>{back}</View>
+        <Text style={s.placeholder}>Lesson not found.</Text>
+      </DomeScreen>
     );
   }
 
@@ -811,122 +688,117 @@ export default function CoachClassDetailScreen({ route, navigation }) {
     (cls.practice_point_1 || '').split(' ').slice(0, 6).join(' ') ||
     (isPrivate ? 'Private lesson' : isCouple ? 'Couple lesson' : 'Group lesson');
 
-  const datePill = formatDatePill(cls.created_at);
-
-  // Top-right of the dark card — mirrors the student-side card where the
-  // teacher's name lives. For coaches: the student name on a private class,
-  // or the size of the group on a group class.
-  const heroRight = isPrivate
+  // Who it was with (a private lesson's dancer, a couple's names) sits in the
+  // line over the title with the date, the kind and the length.
+  const withWhom = isPrivate
     ? (cls.student?.name || '')
     : isCouple
       ? attendees.map((a) => a.name).filter(Boolean).join(' & ')
-      : (totalCount > 0 ? `${totalCount} student${totalCount === 1 ? '' : 's'}` : '');
+      : '';
+  const metaLine = [
+    formatDay(cls.created_at),
+    isPrivate ? 'Private' : isCouple ? 'Couple' : 'Group',
+    withWhom || null,
+    cls.durationMin != null ? `${cls.durationMin} min` : null,
+    cls.recorded ? null : 'Manual input',
+  ].filter(Boolean).join(' · ');
 
-  const attendedLabel = totalCount > 0 ? `${yesCount}/${totalCount}` : (isPrivate ? '1/1' : '—');
+  const attendedLabel = totalCount > 0 ? `${yesCount}/${totalCount}` : (isPrivate ? '1/1' : null);
 
   const existingAttendeeIds = new Set(attendees.map(a => a.id));
 
+  const tabs = [
+    { key: 'summary', label: 'Summary', flex: 1 },
+    ...(isCouple ? [] : [{ key: 'attendance', label: 'Attendance', badge: attendedLabel, flex: 1.4 }]),
+    { key: 'notes', label: 'Notes', badge: linkedNotes.length > 0 ? String(linkedNotes.length) : null, flex: 0.9 },
+  ];
+
+  // The lesson's focus points (counted ones: not "other", not past). A
+  // private lesson's open its dancer.
+  const focusPoints = (cls.focus_points || []).filter(fp => !fp.is_other && fp.status !== 'past');
+  const openStudent = isPrivate && cls.student_id
+    ? () => navigation.navigate('StudentDetail', { studentId: cls.student_id, studentName: cls.student?.name })
+    : null;
+
+  // Notes: the "Note" button floats at the foot; the Save bar of the
+  // attendance edits takes the foot when there are any.
+  const footBottom = Math.max(insets.bottom - 8, 14);
+  const bottomPad = footBottom + 60 + 38;
+
   return (
-    <SafeAreaView style={s.safe} edges={['top']}>
-      <TopBar onBack={() => navigation.goBack()} />
-
-      {/* ── Fixed: dark hero card (matches student-side ClassDetail) ── */}
-      <View style={s.heroCard}>
-        <HeroCardGradient />
-        <View style={s.heroTopRow}>
-          <Text style={s.heroDate}>{datePill}</Text>
-          {!!heroRight && (
-            <Text style={s.heroTeacher} numberOfLines={1} ellipsizeMode="tail">
-              {heroRight}
-            </Text>
-          )}
-        </View>
-        <View style={s.heroPills}>
-          <Pill>{isPrivate ? 'Private' : isCouple ? 'Couple' : 'Group'}</Pill>
-          {cls.recorded ? <Pill variant="rec">Recorded</Pill> : null}
-        </View>
-        <Text style={s.heroTitle} numberOfLines={3}>{title}</Text>
-        <View style={s.heroStatsRow}>
-          {cls.durationMin != null && (
-            <View style={[s.heroStat, s.heroStatDivider]}>
-              <Text style={s.heroStatN}>{String(cls.durationMin)}</Text>
-              <Text style={s.heroStatL}>Min</Text>
-            </View>
-          )}
-          <View style={[s.heroStat, !isCouple && s.heroStatDivider]}>
-            <Text style={s.heroStatN}>{String(focusCount)}</Text>
-            <Text style={s.heroStatL}>Focus</Text>
-          </View>
-          {!isCouple && (
-            <View style={s.heroStat}>
-              <Text style={s.heroStatN}>{attendedLabel}</Text>
-              <Text style={s.heroStatL}>Attended</Text>
-            </View>
-          )}
-        </View>
-      </View>
-
-      {/* ── Fixed: tab strip ── */}
-      <View style={s.tabsBar}>
-        <TabBtn
-          label="Summary"
-          active={tab === 'summary'}
-          onPress={() => setActiveTab('summary')}
-        />
-        {!isCouple && (
-          <TabBtn
-            label="Attendance"
-            active={tab === 'attendance'}
-            badge={mismatchCount > 0 ? mismatchCount : null}
-            onPress={() => setActiveTab('attendance')}
-          />
-        )}
-        <TabBtn
-          label="Notes"
-          active={tab === 'notes'}
-          badge={linkedNotes.length > 0 ? linkedNotes.length : null}
-          onPress={() => setActiveTab('notes')}
-        />
-      </View>
-
-      {/* ── Scrollable: tab content only ── */}
+    <DomeScreen>
       <ScrollView
-        style={s.scrollWrap}
-        contentContainerStyle={s.scroll}
+        contentContainerStyle={{ paddingBottom: bottomPad }}
         showsVerticalScrollIndicator={false}
       >
-        <View style={s.tabContent}>
-          {tab === 'summary' && (
-            <SummaryTab cls={cls} isProcessing={isProcessing} />
-          )}
-          {tab === 'attendance' && (
-            <AttendanceTab
-              attendeesWithStatus={attendeesWithStatus}
-              busyStudentId={busyStudentId}
-              onSetCoach={handleSetCoach}
-              onAdd={() => setStudentPickerOpen(true)}
-              isPrivate={isPrivate}
-            />
-          )}
-          {tab === 'notes' && (
-            <NotesTab
-              notes={linkedNotes}
-              onOpen={(n) => navigation.navigate('CoachNoteDetail', { noteId: n.id })}
-              onUnlink={handleUnlinkNote}
-              onLink={() => setNotePickerOpen(true)}
-            />
-          )}
+        <View style={s.topBar}>{back}</View>
+
+        <View style={s.header}>
+          <Text style={DomeText.meta}>{metaLine}</Text>
+          <Text style={s.title} numberOfLines={3}>{title}</Text>
         </View>
+
+        <View style={s.tabsWrap}>
+          <Segmented options={tabs} value={tab} onChange={setActiveTab} />
+        </View>
+
+        {tab === 'summary' && (
+          <SummaryTab
+            cls={cls}
+            isProcessing={isProcessing}
+            focusPoints={focusPoints}
+            focusCount={focusCount}
+            onOpenFocus={openStudent}
+          />
+        )}
+        {tab === 'attendance' && (
+          <AttendanceTab
+            attendeesWithStatus={attendeesWithStatus}
+            busyStudentId={busyStudentId}
+            onSetCoach={handleSetCoach}
+            onAdd={() => setStudentPickerOpen(true)}
+            isPrivate={isPrivate}
+            mismatchCount={mismatchCount}
+          />
+        )}
+        {tab === 'notes' && (
+          <NotesTab
+            notes={linkedNotes}
+            onOpen={(n) => navigation.navigate('CoachNoteDetail', { noteId: n.id })}
+            onUnlink={handleUnlinkNote}
+          />
+        )}
       </ScrollView>
 
-      {tab === 'attendance' && pendingCount > 0 && (
+      <LinearGradient
+        colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.9)', Dome.bg]}
+        locations={[0, 0.66, 1]}
+        style={s.fade}
+        pointerEvents="none"
+      />
+
+      {tab === 'attendance' && pendingCount > 0 ? (
         <SaveBar
+          bottom={footBottom}
           count={pendingCount}
           saving={savingAttendance}
           onDiscard={handleDiscardChanges}
           onSave={handleSaveChanges}
         />
-      )}
+      ) : tab === 'notes' ? (
+        <TouchableOpacity
+          style={[s.noteBtn, { bottom: footBottom }]}
+          onPress={() => setNotePickerOpen(true)}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Add a note to this lesson"
+        >
+          <Glass radius={30} style={s.noteBtnIn}>
+            <PlusIcon />
+            <Text style={s.noteBtnTxt}>Note</Text>
+          </Glass>
+        </TouchableOpacity>
+      ) : null}
 
       <StudentPickerModal
         visible={studentPickerOpen}
@@ -940,122 +812,109 @@ export default function CoachClassDetailScreen({ route, navigation }) {
         onSelect={handleLinkExistingNote}
         onCreateNew={handleCreateNoteForClass}
       />
-    </SafeAreaView>
+    </DomeScreen>
   );
 }
 
 // ─── Sub-components ─────────────────────────────────────────────────────────
 
-// The lesson while it loads: its hero, the tabs and a summary, as bones.
-const ON_DARK = { backgroundColor: 'rgba(255,255,255,0.14)' };
+// The lesson while it loads: its heading, the tabs and a summary, as bones.
+const BONE = { backgroundColor: 'rgba(255,255,255,0.08)' };
 function DetailBones() {
   return (
-    <View>
-      <View style={s.heroCard}>
-        <HeroCardGradient />
-        <Pulse style={{ gap: 12 }}>
-          <View style={s.heroTopRow}>
-            <Bone w={80} h={10} r={4} style={ON_DARK} />
-            <Bone w={70} h={10} r={4} style={ON_DARK} />
-          </View>
-          <View style={s.heroPills}>
-            <Bone w={58} h={20} r={10} style={ON_DARK} />
-            <Bone w={70} h={20} r={10} style={ON_DARK} />
-          </View>
-          <Bone w="78%" h={24} r={6} style={ON_DARK} />
-          <View style={[s.heroStatsRow, { justifyContent: 'space-around' }]}>
-            {[0, 1, 2].map((i) => <Bone key={i} w={34} h={26} r={5} style={ON_DARK} />)}
-          </View>
-        </Pulse>
+    <Pulse>
+      <View style={s.header}>
+        <View style={[BONE, { width: 170, height: 13, borderRadius: 4 }]} />
+        <View style={[BONE, { width: '82%', height: 28, borderRadius: 6, marginTop: 10 }]} />
+        <View style={[BONE, { width: '55%', height: 28, borderRadius: 6, marginTop: 6 }]} />
       </View>
-      <Pulse style={[s.tabsBar, { paddingTop: 12, paddingBottom: 12, justifyContent: 'space-around' }]}>
-        {[0, 1, 2].map((i) => <Bone key={i} w={70} h={12} r={4} />)}
-      </Pulse>
-      <Pulse style={[s.tabContent, { gap: 10 }]}>
-        <Bone w={70} h={9} r={3} style={{ marginBottom: 4 }} />
-        <Bone w="100%" h={12} r={4} />
-        <Bone w="96%" h={12} r={4} />
-        <Bone w="90%" h={12} r={4} />
-        <Bone w="62%" h={12} r={4} />
-      </Pulse>
-    </View>
+      <View style={s.tabsWrap}>
+        <View style={[BONE, { height: 48, borderRadius: 24 }]} />
+      </View>
+      <DomeCard tone="cool" style={[s.cardGutter, { marginTop: 16 }]} contentStyle={[s.summaryInner, { gap: 10, paddingBottom: 22 }]}>
+        <View style={[BONE, { width: '100%', height: 13, borderRadius: 4 }]} />
+        <View style={[BONE, { width: '95%', height: 13, borderRadius: 4 }]} />
+        <View style={[BONE, { width: '88%', height: 13, borderRadius: 4 }]} />
+        <View style={[BONE, { width: '70%', height: 13, borderRadius: 4 }]} />
+      </DomeCard>
+    </Pulse>
   );
 }
 
-function TopBar({ onBack }) {
+function SaveBar({ bottom, count, saving, onDiscard, onSave }) {
   return (
-    <View style={s.topBar}>
-      <TouchableOpacity style={s.iconBtn} onPress={onBack} activeOpacity={0.7}>
-        <Ionicons name="chevron-back" size={20} color={INK_950} />
-      </TouchableOpacity>
-      <View style={{ flex: 1 }} />
-    </View>
-  );
-}
-
-function SaveBar({ count, saving, onDiscard, onSave }) {
-  return (
-    <View style={s.saveBar} pointerEvents="box-none">
-      <View style={s.saveBarPill}>
+    <View style={[s.saveBar, { bottom }]} pointerEvents="box-none">
+      <Glass radius={30} style={s.saveBarPill}>
         <View style={s.saveBarText}>
-          <Text style={s.saveBarCount}>
+          <Text style={s.saveBarCount} numberOfLines={1}>
             {count} unsaved change{count > 1 ? 's' : ''}
           </Text>
-          <Text style={s.saveBarHint}>Tap save to apply.</Text>
+          <Text style={s.saveBarHint} numberOfLines={1}>Tap save to apply.</Text>
         </View>
         <TouchableOpacity
           onPress={onDiscard}
           disabled={saving}
           activeOpacity={0.7}
           style={s.saveBarDiscard}
-          hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+          accessibilityRole="button"
         >
           <Text style={s.saveBarDiscardText}>Discard</Text>
         </TouchableOpacity>
-        <TouchableOpacity
-          onPress={onSave}
-          disabled={saving}
-          activeOpacity={0.85}
-          style={[s.saveBarSave, saving && { opacity: 0.7 }]}
-        >
-          {saving ? (
-            <ActivityIndicator size="small" color={INK_950} />
-          ) : (
-            <Text style={s.saveBarSaveText}>Save changes</Text>
-          )}
-        </TouchableOpacity>
-      </View>
+        {saving ? (
+          <View style={s.saveBarBusy}><ActivityIndicator size="small" color={Dome.onGold} /></View>
+        ) : (
+          <GoldButton height={44} label="Save" onPress={onSave} style={{ flexShrink: 0 }} textStyle={{ fontSize: 15 }} />
+        )}
+      </Glass>
     </View>
   );
 }
 
-function TabBtn({ label, active, onPress, badge }) {
+function SectionHeadRow({ title, count }) {
   return (
-    <TouchableOpacity style={s.tab} onPress={onPress} activeOpacity={0.75}>
-      <Text
-        style={[s.tabText, active && s.tabTextActive]}
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.85}
-      >
-        {label}
-      </Text>
-      {badge != null ? (
-        <Text style={s.tabBadge}>{badge}</Text>
-      ) : (
-        <View style={{ height: 6 }} />
-      )}
-      {active ? <View style={s.tabUnderline} /> : <View style={{ height: 2 }} />}
-    </TouchableOpacity>
+    <View style={s.sectionHead}>
+      <Text style={DomeText.h2} numberOfLines={1}>{title}</Text>
+      {count != null ? <Text style={DomeText.meta}>{count}</Text> : null}
+    </View>
   );
 }
 
-function SummaryTab({ cls, isProcessing }) {
-  const hasSummary = !!cls.class_summary;
-  const hasPracticePoints = !!(cls.practice_point_1 || cls.practice_point_2);
-  const hasFocus = !!(cls.ai_primary_focus || cls.ai_secondary_focus);
+// One line in a list card: a title, and the arrow chip when it opens something.
+function ListRow({ text, onPress }) {
+  const body = (
+    <>
+      <Text style={s.listRowTxt} numberOfLines={onPress ? 1 : 3}>{text}</Text>
+      {onPress ? <View style={s.chip}><ArrowUpRight size={12} /></View> : null}
+    </>
+  );
+  return onPress ? (
+    <TouchableOpacity style={s.listRow} onPress={onPress} activeOpacity={0.7} accessibilityRole="button">{body}</TouchableOpacity>
+  ) : (
+    <View style={s.listRow}>{body}</View>
+  );
+}
 
-  if (!hasSummary && !hasPracticePoints && !hasFocus) {
+function ListCard({ items, onPress }) {
+  return (
+    <DomeCard tone="cool" style={s.cardGutter} contentStyle={s.listCardIn}>
+      {items.map((t, i) => (
+        <View key={`${i}-${t}`}>
+          {i > 0 ? <View style={s.listSep} /> : null}
+          <ListRow text={t} onPress={onPress} />
+        </View>
+      ))}
+    </DomeCard>
+  );
+}
+
+function SummaryTab({ cls, isProcessing, focusPoints, focusCount, onOpenFocus }) {
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  const hasSummary = !!cls.class_summary;
+  const practice = [cls.practice_point_1, cls.practice_point_2].filter(Boolean);
+  const areas = [cls.ai_primary_focus, cls.ai_secondary_focus].filter(Boolean);
+
+  if (!hasSummary && practice.length === 0 && areas.length === 0 && focusPoints.length === 0) {
     // A class that failed, or has sat "processing" for a day, says so and
     // gives a way to get it run again — instead of waiting forever.
     const failed = cls.status === 'error' || cls.status === 'failed';
@@ -1063,16 +922,16 @@ function SummaryTab({ cls, isProcessing }) {
     if (failed || stuck) {
       const mail = `mailto:hello@useinbetween.com?subject=${encodeURIComponent('Lesson not processed')}&body=${encodeURIComponent(`Lesson ${cls.id}`)}`;
       return (
-        <View>
-          <Text style={s.placeholder}>
+        <DomeCard tone="cool" style={[s.cardGutter, { marginTop: 16 }]} contentStyle={s.summaryInner}>
+          <Text style={DomeText.body}>
             {failed
               ? 'We couldn’t process this lesson. Its recording is kept: write to us and we’ll run it again.'
               : 'This lesson is taking much longer than usual to process. Write to us and we’ll look at it.'}
           </Text>
-          <TouchableOpacity onPress={() => Linking.openURL(mail).catch(() => {})} activeOpacity={0.7} style={{ marginTop: 10 }}>
-            <Text style={[s.placeholder, { color: '#8A6414', fontFamily: Fonts.semiBold }]}>Contact us</Text>
+          <TouchableOpacity onPress={() => Linking.openURL(mail).catch(() => {})} activeOpacity={0.6} style={s.readMore} accessibilityRole="link">
+            <Text style={[s.readMoreText, { color: Dome.gold }]}>Contact us</Text>
           </TouchableOpacity>
-        </View>
+        </DomeCard>
       );
     }
     return (
@@ -1086,45 +945,55 @@ function SummaryTab({ cls, isProcessing }) {
 
   return (
     <>
-      {hasSummary && (
-        <Section eyebrow="Summary">
-          <Text style={s.summaryText}>{cls.class_summary}</Text>
-        </Section>
-      )}
+      {hasSummary ? (
+        <DomeCard tone="cool" style={[s.cardGutter, { marginTop: 16 }]} contentStyle={s.summaryInner}>
+          {/* Measured once in full: a summary over four lines folds. */}
+          {!long && !open ? (
+            <Text
+              style={[DomeText.body, s.measure]}
+              onTextLayout={(e) => { if (e.nativeEvent.lines.length > 4) setLong(true); }}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            >
+              {cls.class_summary}
+            </Text>
+          ) : null}
+          <Text style={DomeText.body} numberOfLines={open ? undefined : 4}>{cls.class_summary}</Text>
+          {long ? (
+            <TouchableOpacity
+              onPress={() => setOpen((v) => !v)}
+              activeOpacity={0.6}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: open }}
+              style={s.readMore}
+            >
+              <Text style={s.readMoreText}>{open ? 'Show less' : 'Read more'}</Text>
+              <ChevronDown up={open} />
+            </TouchableOpacity>
+          ) : (
+            <View style={{ height: 14 }} />
+          )}
+        </DomeCard>
+      ) : null}
 
-      {hasPracticePoints && (
-        <Section eyebrow="Practice points">
-          {cls.practice_point_1 && (
-            <View style={s.practiceRow}>
-              <View style={s.practiceDot} />
-              <Text style={s.practiceText}>{cls.practice_point_1}</Text>
-            </View>
-          )}
-          {cls.practice_point_2 && (
-            <View style={s.practiceRow}>
-              <View style={s.practiceDot} />
-              <Text style={s.practiceText}>{cls.practice_point_2}</Text>
-            </View>
-          )}
-        </Section>
-      )}
+      {focusPoints.length > 0 ? (
+        <>
+          <SectionHeadRow title="Focus points" count={focusCount} />
+          <ListCard items={focusPoints.map((fp) => fp.name)} onPress={onOpenFocus} />
+        </>
+      ) : areas.length > 0 ? (
+        <>
+          <SectionHeadRow title="Focus areas" count={areas.length} />
+          <ListCard items={areas} />
+        </>
+      ) : null}
 
-      {hasFocus && (
-        <Section eyebrow="Focus areas">
-          {cls.ai_primary_focus && (
-            <View style={s.focusChip}>
-              <View style={[s.focusBullet, { backgroundColor: GOLD_500 }]} />
-              <Text style={s.focusText}>{cls.ai_primary_focus}</Text>
-            </View>
-          )}
-          {cls.ai_secondary_focus && (
-            <View style={s.focusChip}>
-              <View style={[s.focusBullet, { backgroundColor: GOLD_300 }]} />
-              <Text style={s.focusText}>{cls.ai_secondary_focus}</Text>
-            </View>
-          )}
-        </Section>
-      )}
+      {practice.length > 0 ? (
+        <>
+          <SectionHeadRow title="Practice points" count={practice.length} />
+          <ListCard items={practice} />
+        </>
+      ) : null}
     </>
   );
 }
@@ -1133,104 +1002,104 @@ function AttendanceTab({
   attendeesWithStatus,
   busyStudentId,
   onSetCoach,
-  onRemove,
   onAdd,
   isPrivate,
+  mismatchCount,
 }) {
   // A private lesson's roster is the one booked student: nobody to add.
   const lockedRoster = isPrivate;
+  const addBtn = (
+    <TouchableOpacity style={s.addBtn} onPress={onAdd} activeOpacity={0.75} accessibilityRole="button">
+      <PlusIcon size={17} />
+      <Text style={s.addBtnTxt}>Add student</Text>
+    </TouchableOpacity>
+  );
   if (attendeesWithStatus.length === 0) {
     return (
-      <View style={s.emptyState}>
+      <>
         <Text style={s.placeholder}>No students recorded for this lesson yet.</Text>
-        {!lockedRoster && (
-          <TouchableOpacity style={s.bigAddBtn} onPress={onAdd} activeOpacity={0.85}>
-            <Ionicons name="add" size={16} color="#fff" />
-            <Text style={s.bigAddBtnText}>Add a student</Text>
-          </TouchableOpacity>
-        )}
-      </View>
+        {!lockedRoster && addBtn}
+      </>
     );
   }
 
   return (
     <>
-      {attendeesWithStatus.map(({ att, status }) => (
-        <AttendanceRow
-          key={att.id}
-          att={att}
-          status={status}
-          onSetCoach={onSetCoach}
-          onRemove={onRemove}
-          busy={busyStudentId === att.id}
-          showRemove={!lockedRoster}
-        />
-      ))}
+      <DomeCard tone="cool" style={[s.cardGutter, { marginTop: 16 }]} contentStyle={s.attCardIn}>
+        {attendeesWithStatus.map(({ att, status }, i) => (
+          <View key={att.id}>
+            {i > 0 ? <View style={s.attSep} /> : null}
+            <AttendanceRow
+              att={att}
+              status={status}
+              onSetCoach={onSetCoach}
+              busy={busyStudentId === att.id}
+            />
+          </View>
+        ))}
+      </DomeCard>
 
-      <Text style={s.attHint}>
-        {isPrivate
-          ? 'Private lesson — attendance is locked to the booked student.'
-          : 'Tap Present or Absent to mark each student. Rows where your mark disagrees with the student’s reply are highlighted.'}
-      </Text>
+      {isPrivate ? (
+        <Text style={s.attHint}>Private lesson — attendance is locked to the booked student.</Text>
+      ) : mismatchCount > 0 ? (
+        <Text style={s.attHint}>
+          In red: your mark disagrees with what the dancer said.
+        </Text>
+      ) : null}
 
-      {!lockedRoster && (
-        <TouchableOpacity style={s.smallAddBtn} onPress={onAdd} activeOpacity={0.85}>
-          <Ionicons name="add" size={14} color={INK_950} />
-          <Text style={s.smallAddBtnText}>Add student</Text>
-        </TouchableOpacity>
-      )}
+      {!lockedRoster && addBtn}
     </>
   );
 }
 
-function NotesTab({ notes, onOpen, onUnlink, onLink }) {
+function NotesTab({ notes, onOpen, onUnlink }) {
+  if (notes.length === 0) {
+    return <Text style={s.placeholder}>No notes linked to this lesson yet.</Text>;
+  }
   return (
-    <>
-      <TouchableOpacity style={s.linkNoteBtn} onPress={onLink} activeOpacity={0.85}>
-        <Ionicons name="link-outline" size={16} color={INK_950} />
-        <Text style={s.linkNoteBtnText}>Link a note</Text>
-      </TouchableOpacity>
-      {notes.length === 0 ? (
-        <Text style={s.placeholder}>No notes linked to this lesson yet.</Text>
-      ) : (
-        notes.map(note => (
-          <View key={note.id} style={s.noteRow}>
-            <TouchableOpacity
-              style={{ flex: 1, minWidth: 0 }}
-              onPress={() => onOpen(note)}
-              activeOpacity={0.75}
-            >
-              <Text style={s.noteTitle} numberOfLines={1}>
-                {note.title || 'Untitled'}
-              </Text>
-              {note.content ? (
-                <Text style={s.notePreview} numberOfLines={2}>
-                  {note.content}
-                </Text>
-              ) : null}
-              <Text style={s.noteDate}>
-                {relativeDate(note.updated_at || note.created_at)}
-              </Text>
-            </TouchableOpacity>
+    <View style={s.notes}>
+      {notes.map(note => {
+        const clips = note.video_clips?.length || 0;
+        const text = note.title || note.content || 'Untitled';
+        const meta = [
+          noteWhen(note.updated_at || note.created_at),
+          clips ? `${clips} video${clips === 1 ? '' : 's'}` : null,
+        ].filter(Boolean).join(' · ');
+        return (
+          <DomeCard
+            key={note.id}
+            tone="cool"
+            style={s.cardGutter}
+            contentStyle={s.noteCardIn}
+            onPress={() => onOpen(note)}
+            accessibilityLabel={`${text}. ${meta}`}
+          >
+            <View style={s.noteBody}>
+              <Text style={s.noteText} numberOfLines={3}>{text}</Text>
+              <View style={s.noteMetaRow}>
+                {note.linkedStudent ? (
+                  note.linkedStudent.photoUrl ? (
+                    <Image source={{ uri: note.linkedStudent.photoUrl }} style={s.noteAv} />
+                  ) : (
+                    <Initials name={note.linkedStudent.name} size={24} fontSize={11} rim={0.14} />
+                  )
+                ) : null}
+                <Text style={s.noteMeta} numberOfLines={1}>{meta}</Text>
+              </View>
+            </View>
+            {/* Unlink: the note stays, only its tie to this lesson goes. */}
             <TouchableOpacity
               onPress={() => onUnlink(note)}
+              style={s.chip}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              style={{ paddingLeft: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="Unlink this note from the lesson"
             >
-              <Ionicons name="unlink-outline" size={18} color={FG_3} />
+              <Ionicons name="unlink-outline" size={14} color={Dome.fg1} />
             </TouchableOpacity>
-          </View>
-        ))
-      )}
-    </>
-  );
-}
-
-function Section({ eyebrow, children }) {
-  return (
-    <View style={s.section}>
-      <Text style={s.sectionEyebrow}>{eyebrow}</Text>
-      {children}
+          </DomeCard>
+        );
+      })}
     </View>
   );
 }
@@ -1238,577 +1107,99 @@ function Section({ eyebrow, children }) {
 // ─── Styles ─────────────────────────────────────────────────────────────────
 
 const s = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: INK_50 },
+  topBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: Dome.side, height: 44 },
+  header: { paddingHorizontal: Dome.textSide, paddingTop: 26 },
+  title: { ...DomeText.h1, marginTop: 6 },
+  tabsWrap: { paddingHorizontal: Dome.side, paddingTop: 24 },
+  cardGutter: { marginHorizontal: Dome.side },
 
-  // Top bar — large rounded-square buttons matching the mockup
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 18,
-    paddingTop: 8,
-    paddingBottom: 14,
+  summaryInner: { paddingTop: 21, paddingHorizontal: 23, paddingBottom: 9 },
+  measure: { position: 'absolute', opacity: 0, left: 23, right: 23, top: 21 },
+  readMore: {
+    alignSelf: 'flex-start', height: 44, marginLeft: -8, paddingHorizontal: 8,
+    flexDirection: 'row', alignItems: 'center', gap: 5,
   },
-  iconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOpacity: 0.06,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 6,
-    elevation: 2,
+  readMoreText: { fontFamily: Fonts.regular, fontSize: 14, color: Dome.link },
+  sectionHead: {
+    flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 10,
+    paddingHorizontal: Dome.textSide, paddingTop: 26, paddingBottom: 10,
   },
+  listCardIn: { paddingVertical: 5 },
+  listRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14, paddingLeft: 23, paddingRight: 17, minHeight: 58 },
+  listRowTxt: { flex: 1, fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  listSep: { height: 1, marginLeft: 23, backgroundColor: Dome.hairline },
+  chip: { width: 30, height: 30, borderRadius: 15, backgroundColor: CHIP, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
 
-  // Outer ScrollView wrapper. flex:1 makes it fill the space left under
-  // the fixed hero + tab strip so the inner content can scroll.
-  scrollWrap: {
-    flex: 1,
+  attCardIn: { paddingVertical: 5 },
+  attSep: { height: 1, marginLeft: 75, backgroundColor: Dome.hairline },
+  attHint: { ...DomeText.small, paddingHorizontal: Dome.textSide, paddingTop: 12 },
+  addBtn: {
+    marginTop: 14, marginHorizontal: Dome.side, height: 56, borderRadius: 28,
+    backgroundColor: Dome.ghostFill, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)',
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9,
   },
-  scroll: {
-    // Padded so the last attendance row never sits underneath the floating
-    // Save bar that pops up when there are unsaved changes.
-    paddingBottom: 120,
-  },
+  addBtnTxt: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
 
-  // ── Hero card (dark) — copied 1:1 from src/screens/ClassDetailScreen.js ──
-  heroCard: {
-    marginHorizontal: Spacing.side,
-    marginBottom: 4,
-    borderRadius: 18,
-    paddingHorizontal: 18,
-    paddingTop: 14,
-    paddingBottom: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(240,194,74,0.28)',
-    overflow: 'hidden',
-  },
-  heroTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    marginBottom: 6,
-  },
-  heroDate: {
-    fontFamily: Fonts.medium,
-    fontSize: 11,
-    color: 'rgba(255,255,255,0.55)',
-    letterSpacing: 0.2,
-  },
-  heroTeacher: {
-    flexShrink: 1,
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,
-    color: '#F6D27A',
-    letterSpacing: 0.2,
-    textAlign: 'right',
-  },
-  heroPills: {
-    flexDirection: 'row',
-    gap: 4,
-    marginBottom: 10,
-  },
-  heroTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 24,
-    color: '#FFFFFF',
-    letterSpacing: -0.6,
-    lineHeight: 28,
-    marginBottom: 14,
-  },
-  heroStatsRow: {
-    flexDirection: 'row',
-    paddingTop: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(255,255,255,0.10)',
-  },
-  heroStat: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 3,
-  },
-  heroStatDivider: {
-    borderRightWidth: StyleSheet.hairlineWidth,
-    borderRightColor: 'rgba(255,255,255,0.10)',
-  },
-  heroStatN: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 18,
-    color: '#FFFFFF',
-    letterSpacing: -0.36,
-    lineHeight: 20,
-  },
-  heroStatL: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 8.5,
-    color: 'rgba(255,255,255,0.55)',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-  },
+  notes: { gap: 10, marginTop: 16 },
+  noteCardIn: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingTop: 19, paddingBottom: 17, paddingLeft: 23, paddingRight: 17 },
+  noteBody: { flex: 1, minWidth: 0 },
+  noteText: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: Dome.fg1 },
+  noteMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 9 },
+  noteAv: { width: 24, height: 24, borderRadius: 12, backgroundColor: Dome.avatar },
+  noteMeta: { flexShrink: 1, fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
 
-  // ── Pills (inside hero) — copied from student-side ──
-  pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.14)',
+  fade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 130 },
+  noteBtn: {
+    position: 'absolute', left: Dome.side, height: 60, borderRadius: 30,
+    shadowColor: '#000', shadowOpacity: 0.55, shadowRadius: 17, shadowOffset: { width: 0, height: 14 },
   },
-  pillRec: {
-    backgroundColor: 'rgba(212,69,69,0.14)',
-    borderColor: 'rgba(212,69,69,0.34)',
-  },
-  pillRecDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#FF6B6B',
-  },
-  pillText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 8.5,
-    color: 'rgba(255,255,255,0.72)',
-    letterSpacing: 0.3,
-  },
-  pillTextRec: {
-    color: '#FF8C8C',
-  },
+  noteBtnIn: { height: 60, flexDirection: 'row', alignItems: 'center', gap: 9, paddingLeft: 20, paddingRight: 24 },
+  noteBtnTxt: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
 
-  // ── Tabs ──
-  tabsBar: {
-    flexDirection: 'row',
-    paddingHorizontal: Spacing.side,
-    borderBottomWidth: 1,
-    borderBottomColor: LINE,
-    marginBottom: 18,
-  },
-  tab: {
-    flex: 1,
-    alignItems: 'center',
-    paddingTop: 8,
-    paddingBottom: 0,
-    gap: 0,
-  },
-  tabText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 15,
-    color: FG_3,
-    letterSpacing: -0.2,
-  },
-  tabTextActive: {
-    fontFamily: Fonts.semiBold,
-    color: INK_950,
-  },
-  tabBadge: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,
-    color: '#C8732B',
-    letterSpacing: 0.2,
-    marginTop: 0,
-  },
-  tabUnderline: {
-    marginTop: 2,
-    height: 2,
-    width: 60,
-    borderRadius: 2,
-    backgroundColor: INK_950,
-  },
+  saveBar: { position: 'absolute', left: Dome.side, right: Dome.side },
+  saveBarPill: { height: 60, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 20, paddingRight: 8 },
+  saveBarText: { flex: 1, minWidth: 0 },
+  saveBarCount: { fontFamily: Fonts.medium, fontSize: 15, lineHeight: 19, color: Dome.fg1 },
+  saveBarHint: { fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 16, color: Dome.fg2 },
+  saveBarDiscard: { height: 44, paddingHorizontal: 10, justifyContent: 'center' },
+  saveBarDiscardText: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  saveBarBusy: { width: 84, height: 44, borderRadius: 22, backgroundColor: Dome.gold, alignItems: 'center', justifyContent: 'center' },
 
-  // ── Tab content ──
-  tabContent: {
-    paddingHorizontal: Spacing.side,
-  },
-
-  // Section blocks (Summary tab)
-  section: {
-    marginBottom: 24,
-  },
-  sectionEyebrow: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,
-    color: FG_2,
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-    marginBottom: 10,
-  },
-  summaryText: {
-    fontFamily: Fonts.regular,
-    fontSize: 15,
-    color: INK_950,
-    lineHeight: 24,
-  },
   placeholder: {
-    fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: FG_2,
-    fontStyle: 'italic',
-    lineHeight: 20,
-  },
-
-  // Practice points
-  practiceRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    paddingVertical: 8,
-    borderBottomWidth: 0.5,
-    borderBottomColor: LINE_2,
-  },
-  practiceDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: SUCCESS,
-    marginTop: 7,
-    flexShrink: 0,
-  },
-  practiceText: {
-    fontFamily: Fonts.regular,
-    fontSize: 14,
-    color: INK_950,
-    flex: 1,
-    lineHeight: 21,
-  },
-
-  // Focus chips
-  focusChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 8,
-    borderBottomWidth: 0.5,
-    borderBottomColor: LINE_2,
-  },
-  focusBullet: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  focusText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: INK_950,
-    flex: 1,
-  },
-
-  // Attendance tab
-  attHint: {
-    marginTop: 14,
-    paddingHorizontal: 4,
-    fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: FG_2,
-    lineHeight: 19,
-  },
-  smallAddBtn: {
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: 'rgba(232,181,48,0.20)',
-    marginTop: 14,
-  },
-  smallAddBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,
-    color: INK_950,
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-  },
-
-  emptyState: {
-    alignItems: 'center',
-    paddingVertical: 30,
-    gap: 12,
-  },
-  bigAddBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 999,
-    backgroundColor: INK_950,
-  },
-  bigAddBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: '#fff',
-    letterSpacing: 0.6,
-  },
-
-  // Notes tab
-  linkNoteBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.65)',
-    borderWidth: 1,
-    borderColor: LINE,
-    marginBottom: 12,
-  },
-  linkNoteBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 12,
-    color: INK_950,
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-  },
-  noteRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    backgroundColor: PAPER,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: LINE,
-    marginBottom: 8,
-    gap: 8,
-  },
-  noteTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: INK_950,
-    letterSpacing: -0.2,
-  },
-  notePreview: {
-    fontFamily: Fonts.regular,
-    fontSize: 12.5,
-    color: FG_2,
-    lineHeight: 18,
-    marginTop: 2,
-  },
-  noteDate: {
-    fontFamily: Fonts.medium,
-    fontSize: 10,
-    color: FG_3,
-    marginTop: 4,
-  },
-
-  errorWrap: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  errorText: {
-    fontFamily: Fonts.regular,
-    fontSize: 15,
-    color: FG_2,
-  },
-
-  // Floating "Save changes" bar that surfaces when the coach has staged
-  // attendance edits. Sits over the scroll area; tapping Save commits all
-  // edits to the server in one pass (and triggers FP cleanup for any row
-  // moved to Absent).
-  saveBar: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 24,
-    paddingHorizontal: 12,
-  },
-  saveBarPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: INK_950,
-    borderRadius: 18,
-    paddingLeft: 16,
-    paddingRight: 6,
-    paddingVertical: 8,
-    gap: 10,
-    shadowColor: '#000',
-    shadowOpacity: 0.25,
-    shadowOffset: { width: 0, height: 8 },
-    shadowRadius: 18,
-    elevation: 10,
-  },
-  saveBarText: {
-    flex: 1,
-    minWidth: 0,
-  },
-  saveBarCount: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: '#fff',
-    letterSpacing: -0.2,
-  },
-  saveBarHint: {
-    fontFamily: Fonts.medium,
-    fontSize: 11,
-    color: 'rgba(255,255,255,0.6)',
-    marginTop: 1,
-  },
-  saveBarDiscard: {
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-  },
-  saveBarDiscardText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.7)',
-    letterSpacing: 0.2,
-  },
-  saveBarSave: {
-    minWidth: 130,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: GOLD_500,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  saveBarSaveText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 12,
-    color: INK_950,
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
+    ...DomeText.bodySecondary,
+    textAlign: 'center',
+    paddingVertical: 32,
+    paddingHorizontal: Dome.textSide,
   },
 });
 
 const picker = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'flex-end',
-  },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
   sheet: {
-    backgroundColor: '#fff',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    maxHeight: '78%',
-    paddingBottom: 32,
-    paddingTop: 10,
+    backgroundColor: Dome.glassBottom,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: Dome.border,
+    maxHeight: '80%',
   },
-  handle: {
-    width: 36,
-    height: 4,
-    backgroundColor: 'rgba(17,12,17,0.12)',
-    borderRadius: 2,
-    alignSelf: 'center',
-    marginBottom: 8,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    paddingBottom: 14,
-    borderBottomWidth: 0.5,
-    borderBottomColor: LINE,
-  },
-  title: { fontFamily: Fonts.semiBold, fontSize: 16, color: INK_950 },
+  handle: { width: 36, height: 4, backgroundColor: 'rgba(255,255,255,0.22)', borderRadius: 2, alignSelf: 'center', marginTop: 10, marginBottom: 6 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: Dome.textSide, paddingRight: 12 },
+  title: { ...DomeText.h2, flexShrink: 1 },
+  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  createWrap: { paddingHorizontal: Dome.side, paddingTop: 8 },
   searchWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginHorizontal: 20,
-    marginTop: 14,
-    marginBottom: 8,
-    backgroundColor: 'rgba(46,46,46,0.04)',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    height: 44,
+    flexDirection: 'row', alignItems: 'center', gap: 9, height: 48,
+    marginHorizontal: Dome.side, marginTop: 10, marginBottom: 6, paddingHorizontal: 16,
   },
-  searchInput: {
-    flex: 1,
-    fontFamily: Fonts.medium,
-    fontSize: 14,
-    color: INK_950,
-    padding: 0,
-  },
+  searchInput: { flex: 1, height: 48, fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1, paddingVertical: 0 },
   item: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: 0.5,
-    borderBottomColor: LINE_2,
-    gap: 12,
+    flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 12,
+    borderBottomWidth: 1, borderBottomColor: Dome.rowLine,
   },
-  itemAvatar: {
-    width: 38, height: 38, borderRadius: 19,
-    backgroundColor: '#F0F0F0',
-  },
-  itemAvatarFallback: { alignItems: 'center', justifyContent: 'center' },
-  itemAvatarText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: INK_950,
-  },
-  itemName: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 15,
-    color: INK_950,
-  },
-  itemSub: {
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: FG_2,
-    marginTop: 1,
-  },
-  empty: {
-    fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: FG_2,
-    textAlign: 'center',
-    paddingVertical: 30,
-  },
-  createNew: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginHorizontal: 20,
-    marginTop: 14,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    backgroundColor: 'rgba(255,157,0,0.10)',
-    borderRadius: 14,
-  },
-  createNewText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: Colors.orange,
-  },
-  noteItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 14,
-    borderBottomWidth: 0.5,
-    borderBottomColor: LINE_2,
-    gap: 8,
-  },
-  noteTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: INK_950,
-  },
-  noteContent: {
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: FG_2,
-    marginTop: 3,
-    lineHeight: 17,
-  },
-  noteDate: {
-    fontFamily: Fonts.medium,
-    fontSize: 10,
-    color: FG_3,
-    marginTop: 4,
-  },
+  itemAvatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: Dome.avatar },
+  itemName: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  itemSub: { ...DomeText.small, marginTop: 2 },
+  empty: { ...DomeText.bodySecondary, textAlign: 'center', paddingTop: 28 },
 });

@@ -607,8 +607,11 @@ async function withdraw(admin: SupabaseClient, req: Request, b: Row, ip: string)
   // 6. Rows whose foreign keys would otherwise block deleting the account.
   note('couple requests', (await admin.from('couple_requests').delete()
     .or(`requester_id.eq.${childId},target_id.eq.${childId},proposed_leader_id.eq.${childId}`)).error)
-  note('couples', (await admin.from('couples').delete()
-    .or(`user_a_id.eq.${childId},user_b_id.eq.${childId},leader_user_id.eq.${childId}`)).error)
+  // Couples, as erase_user does (docs/DATA_PROTECTION.md §3): the couple ends
+  // like a split — the child's place is blanked and the partner keeps the
+  // lessons they took together and the couple's shared points. A guest
+  // couple's data goes 30 days later (purge_ended_guest_couples).
+  note('couples', (await admin.rpc('end_couples_of_erased_user', { p_user: childId })).error)
 
   // 7. The account; every remaining table cascades from it.
   const { error: delErr } = await admin.auth.admin.deleteUser(childId)

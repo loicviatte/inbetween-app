@@ -1,6 +1,7 @@
-// Every focus point the dancer can train (docs/design/all-focus-points.html):
-// one feed per side — what is active now, then what has been retired — in the
-// dark cards of the Train page, with the practice button on each one. A group
+// Every focus point the dancer can train (design DA-AllFocus): a pushed screen
+// back to Train — how many are left to train, the Solo | Couple | Group tabs,
+// then one feed per side: what is active now (a Dome card each, with its
+// practice button), then what has been retired (rows in one card). A group
 // lesson's focus points retire when the same coach's next group lesson goes
 // live, so the Group side shows the latest lesson per coach, then the rest.
 import React, { useState, useCallback, useEffect, useRef } from 'react';
@@ -12,13 +13,22 @@ import {
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
-import MaskedView from '@react-native-masked-view/masked-view';
-import Ionicons from '@expo/vector-icons/Ionicons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Fonts } from '../theme';
+import { Dome, DomeText, DomeType } from '../theme/dome';
+import {
+  DomeBackground,
+  DomeCard,
+  Glass,
+  BackPill,
+  GhostButton,
+  useDomeTop,
+  TopSheen,
+} from '../components/dome';
+import { PlayIcon, ReplayIcon, ArrowUpRight, Caret } from '../components/dome/icons';
 import {
   getAllFocusPointsBundle,
   getActiveSoloFocusPoints,
@@ -28,32 +38,34 @@ import {
   startTrainingSession,
 } from '../utils/algorithm';
 import { getActiveSession } from '../storage/activeSession';
+import { handleRunningSession } from '../utils/openFocusSession';
+import { backLabelFor } from '../utils/backLabel';
+import { isGuestCouple, canSeeCouplePoints } from '../utils/guestCouple';
 import { SkeletonBox } from '../components/Skeleton';
 import { StyleMenu, MENU_W } from '../components/StyleTitle';
 import { dayLabel } from '../utils/dates';
 import { categoryFromDances } from '../utils/danceCategory';
+import { getPartnerState, keptCouplePointsCount, undoRedirectFocus } from '../services/couple/guestPartner';
+import { takeRedirectToast, redirectToastText } from '../services/couple/redirectToast';
+import RedirectToast from '../components/couple/session/RedirectToast';
+import CoupleTeaserCard from '../components/couple/CoupleTeaserCard';
+import InviteGuestSheet from '../components/couple/InviteGuestSheet';
+import { getLessonReadiness } from '../storage/storage';
+import { supabase } from '../services/supabase/client';
+import { moreFocus } from '../services/focusLevels';
+import { BonusTag, BonusFrame, LockCard } from '../components/morefocus/BonusBits';
 
-const PAGE = '#F2F0EB';
-const INK = '#0A0A0A';
-const INK_62 = 'rgba(10,10,10,0.62)';
-const INK_65 = 'rgba(10,10,10,0.65)';
-const LINE = 'rgba(10,10,10,0.12)';
-const GOLD = '#E8B530';
-const GOLD_INK = '#8A6414';
-const SALMON = '#F6A192';
-const RED = '#A8412F';
-const NAVY = '#22314D';
-const SIDE = 20;
-const EDGE_FADE = 14;
+const SIDE = Dome.side;
+const BONE = 'rgba(255,255,255,0.08)';
 const CACHE_KEY = '@cache_all_focus_v2:'; // suffixed by dance category ('all' | 'latin' | 'ballroom')
 
-// Tone on the dark card, then on the white one of a retired focus point.
+// The tier word that opens a card's meta line ("Important · Private · Sat 5 Jul").
 const TIER = {
-  critical:   { label: 'Critical',   dark: SALMON, light: RED },
-  important:  { label: 'Important',  dark: GOLD,   light: GOLD_INK },
-  supporting: { label: 'Supporting', dark: GOLD,   light: GOLD_INK },
+  critical:   { label: 'Critical',   color: Dome.danger },
+  important:  { label: 'Important',  color: Dome.fg2 },
+  supporting: { label: 'Supporting', color: Dome.fg2 },
 };
-const NO_TIER = { label: 'Focus', dark: GOLD, light: GOLD_INK };
+const NO_TIER = { label: 'Focus', color: Dome.fg2 };
 
 const STYLE_OPTIONS = [
   { key: 'all', label: 'All styles' },
@@ -79,78 +91,188 @@ function sourceOf(item, kind) {
   return [head, when ? dayLabel(when) : null].filter(Boolean).join(' · ');
 }
 
-function Marker({ label, count, onLayout }) {
+// How many sessions an active point asks for, and how many are done. A retired
+// one (or a side that doesn't count them) has no target.
+function progressOf(item) {
+  const target = Number.isFinite(item._target) && item._target > 0 ? item._target : 0;
+  const done = target ? Math.min(item._done || 0, target) : 0;
+  return { target, done, complete: target > 0 && done >= target };
+}
+
+// The card's gold action, at DA-AllFocus's own padding (0 22 0 18) — the kit's
+// GoldButton pads 19/24.
+function GoldPill({ label, icon, onPress, disabled, accessibilityLabel }) {
   return (
-    <View style={s.mk} onLayout={onLayout}>
-      <Text style={s.mkT}>{label}</Text>
-      <View style={s.mkLine} />
-      <Text style={s.mkN}>{count}</Text>
+    <TouchableOpacity
+      onPress={onPress}
+      disabled={disabled}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || label}
+      style={[c.goldWrap, disabled && { opacity: 0.45 }]}
+    >
+      <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={c.gold}>
+        <TopSheen radius={24} opacity={0.5} />
+        {icon}
+        <Text style={c.goldT} numberOfLines={1}>{label}</Text>
+      </LinearGradient>
+    </TouchableOpacity>
+  );
+}
+
+// The Solo | Couple | Group tabs: a glass pill that hugs its tabs, the selected
+// one white (DA-AllFocus).
+function Tabs({ options, value, onChange }) {
+  return (
+    <Glass radius={24} style={s.seg} accessibilityRole="tablist">
+      {options.map((o) => {
+        const on = o.key === value;
+        return (
+          <TouchableOpacity
+            key={o.key}
+            onPress={() => onChange(o.key)}
+            activeOpacity={0.75}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            style={[s.segItem, on && s.segOn]}
+          >
+            <Text style={[s.segT, on && s.segTOn]} numberOfLines={1}>{o.label}</Text>
+          </TouchableOpacity>
+        );
+      })}
+    </Glass>
+  );
+}
+
+function Head({ title, count }) {
+  return (
+    <View style={s.head}>
+      <Text style={s.headT} numberOfLines={1}>{title}</Text>
+      <Text style={s.headN}>{count}</Text>
     </View>
   );
 }
 
-function FocusCard({ item, kind, past, live, busy, disabled, onPractice }) {
+// An active focus point: a warm card while it still asks for drills, a cool
+// one once it's trained (then the button turns to "Again").
+// Memo comparison for list rows: handlers are left out (they only capture the
+// row's own data), arrays compare by their items.
+function sameProps(a, b, ignore, arrays) {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => {
+    if (ignore.includes(k)) return true;
+    if (arrays.includes(k) && Array.isArray(a[k]) && Array.isArray(b[k])) {
+      return a[k].length === b[k].length && a[k].every((x, n) => x === b[k][n]);
+    }
+    return a[k] === b[k];
+  });
+}
+
+// meta: the line above the name, when the caller words it itself.
+// bonus (More focus points): the "Bonus" word, a lighter border; quiet: a bonus
+// card after the first one still to train — cool, its Start now outlined
+// (DX-More-ListBonus).
+const FocusCard = React.memo(function FocusCard({ item, kind, live, busy, disabled, onPractice, meta, bonus = false, quiet = false }) {
   const tier = TIER[item.tier] || NO_TIER;
-  const tone = past ? tier.light : tier.dark;
-  // Only the active set knows how many sessions each point asks for; a retired
-  // one has no count worth showing.
-  const target = !past && Number.isFinite(item._target) && item._target > 0 ? item._target : 0;
-  const done = target ? Math.min(item._done || 0, target) : 0;
-  const complete = target > 0 && done >= target;
-  const label = live ? 'Resume' : past ? 'Again' : 'Practice';
-  const ghost = past || complete;
-  const ink = past ? INK : ghost ? '#FFFFFF' : INK;
+  const { target, done, complete } = progressOf(item);
+  const ghost = (complete || quiet) && !live;
+  const label = live ? 'Resume' : complete && !live ? 'Again' : 'Start now';
+  const spinner = <ActivityIndicator size="small" color={ghost ? Dome.fg1 : Dome.onGold} style={c.spin} />;
 
   return (
-    <View style={[c.card, { backgroundColor: kind === 'solo' ? INK : NAVY }, past && c.cardPast]}>
-      <View style={c.cb}>
-        <View style={c.tag}>
-          <View style={[c.dot, { backgroundColor: tone }]} />
-          <Text style={[c.tagT, { color: tone }]}>{tier.label}</Text>
-        </View>
-        <Text style={[c.src, past && c.srcPast]} numberOfLines={1}>{sourceOf(item, kind)}</Text>
-      </View>
-
-      <Text style={[c.name, past && c.namePast]}>{item.name}</Text>
+    <DomeCard tone={ghost ? 'cool' : 'warm'} style={c.card} contentStyle={c.inner}>
+      {bonus ? <BonusFrame /> : null}
+      {bonus ? <BonusTag /> : null}
+      {meta ? (
+        <Text style={c.meta} numberOfLines={1}>{meta}</Text>
+      ) : (
+        <Text style={c.meta} numberOfLines={1}>
+          <Text style={{ color: tier.color }}>{tier.label}</Text>
+          {` · ${sourceOf(item, kind)}`}
+        </Text>
+      )}
+      <Text style={c.name} numberOfLines={2}>{item.name}</Text>
       {!!item.subtitle && (
-        <Text style={[c.cue, past && c.cuePast]} numberOfLines={4}>{item.subtitle}</Text>
+        <Text style={c.cue} numberOfLines={2}>{item.subtitle}</Text>
       )}
 
       <View style={[c.foot, !target && c.footEnd]}>
         {target > 0 && (
-          <>
-            <View style={c.tk}>
-              {Array.from({ length: target }).map((_, i) => (
-                <View key={i} style={[c.seg, i < done && c.segOn]} />
-              ))}
+          <View style={c.steps}>
+            <View style={c.track}>
+              {done > 0 && (
+                <LinearGradient
+                  colors={['rgba(232,181,48,0.10)', Dome.gold, Dome.goldSoft]}
+                  locations={[0, 0.6, 1]}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  style={[c.fill, { width: `${(done / target) * 100}%` }]}
+                />
+              )}
             </View>
-            <Text style={c.count}>{done} of {target}</Text>
-          </>
+            <Text style={[c.count, complete && c.countDone]} numberOfLines={1}>
+              {complete ? `Trained · ${done} of ${target}` : `${done} of ${target} drilled`}
+            </Text>
+          </View>
         )}
-        <TouchableOpacity
-          style={[c.go, complete && c.goDone, past && c.goPast, disabled && !busy && c.goIdle]}
-          activeOpacity={0.85}
-          disabled={disabled}
-          onPress={() => onPractice(item)}
-          accessibilityRole="button"
-          accessibilityLabel={`${label} ${item.name}`}
-        >
-          {busy
-            ? <ActivityIndicator size="small" color={ink} style={c.spin} />
-            : <Ionicons name="play" size={11} color={ink} />}
-          <Text style={[c.goT, { color: ink }, past && c.goTPast]}>{label}</Text>
-        </TouchableOpacity>
+        {ghost ? (
+          <GhostButton
+            label={label}
+            icon={busy ? spinner : complete ? <ReplayIcon /> : <PlayIcon color={Dome.fg1} />}
+            onPress={() => onPractice(item)}
+            disabled={disabled}
+            style={c.ghost}
+            accessibilityLabel={`${label} ${bonus ? 'bonus focus point ' : ''}${item.name}${complete ? `, ${bonus ? 'bonus ' : ''}done, ${done} of ${target}` : ''}`}
+          />
+        ) : (
+          <GoldPill
+            label={label}
+            icon={busy ? spinner : <PlayIcon />}
+            onPress={() => onPractice(item)}
+            disabled={disabled}
+            accessibilityLabel={`${label} ${bonus ? 'bonus focus point ' : ''}${item.name}`}
+          />
+        )}
       </View>
-    </View>
+    </DomeCard>
+  );
+}, (a, b) => sameProps(a, b, ['onPractice'], []));
+
+// A retired focus point: one row of the Past card, still trainable.
+function PastRow({ item, kind, first, live, busy, disabled, onPractice }) {
+  const label = live ? 'Resume' : 'Again';
+  return (
+    <>
+      {!first && <View style={c.rowLine} />}
+      <TouchableOpacity
+        style={[c.row, disabled && !busy && c.rowIdle]}
+        activeOpacity={0.7}
+        disabled={disabled}
+        onPress={() => onPractice(item)}
+        accessibilityRole="button"
+        accessibilityLabel={`${label} ${item.name}, ${sourceOf(item, kind)}`}
+      >
+        <View style={c.rowText}>
+          <Text style={c.rowName} numberOfLines={1}>{item.name}</Text>
+          <Text style={c.rowMeta} numberOfLines={1}>{sourceOf(item, kind)}</Text>
+        </View>
+        <View style={c.rowGo}>
+          {busy
+            ? <ActivityIndicator size="small" color={Dome.fg1} style={c.spin} />
+            : <ArrowUpRight size={12} />}
+        </View>
+      </TouchableOpacity>
+    </>
   );
 }
 
 function FeedSkeleton() {
   return (
     <View style={s.skel}>
-      <SkeletonBox width={120} height={10} borderRadius={3} style={s.skelMk} />
+      <SkeletonBox width={90} height={14} borderRadius={4} style={s.skelMk} />
       {[0, 1, 2].map((i) => (
-        <SkeletonBox key={i} width="100%" height={i === 0 ? 184 : 168} borderRadius={20} style={s.skelCard} />
+        <SkeletonBox key={i} width="100%" height={i === 0 ? 196 : 180} borderRadius={Dome.radiusCard} style={s.skelCard} />
       ))}
     </View>
   );
@@ -158,6 +280,7 @@ function FeedSkeleton() {
 
 export default function AllFocusPointsScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
+  const top = useDomeTop();
   // Open on the same Latin/Ballroom style the user is viewing in Train. Train
   // passes its active `category` ('latin' | 'ballroom' | null) as a route param;
   // null (single-style or no filter) maps to 'all'.
@@ -189,12 +312,90 @@ export default function AllFocusPointsScreen({ navigation, route }) {
   const scrollRef = useRef(null);
   const wantPast = useRef(route?.params?.view === 'past');
   const [pastAt, setPastAt] = useState(null);
+  // A guest partner (no account yet): the couple's focus points stay hidden —
+  // the Couple side shows only how many wait, and the way to invite them.
+  const [guest, setGuest] = useState(null); // { firstName, role, inviteCode, kept } | null
+  const [inviteOpen, setInviteOpen] = useState(false);
+  // DP-NotForMe-Done: back from a session whose "?" sent the point away — it
+  // leaves the list at once (before the reload lands) and a toast offers Undo.
+  const [redirected, setRedirected] = useState(null); // { focusPointId, name, choice, … } | null
+  const [toastOn, setToastOn] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  const [reload, setReload] = useState(0);
+  // More focus points (Solo side): the readiness' cycle — the bonus unlocked
+  // (full rows, fetched by id) or how many still wait locked. A server
+  // without the feature has neither: the list reads as before.
+  const [moreR, setMoreR] = useState(null);
+  const [bonusRows, setBonusRows] = useState([]);
+  // DEV only (src/dev/DevMoreFocus): the screen's data handed in, nothing fetched.
+  const preview = __DEV__ ? route?.params?.preview : null;
+
+  useFocusEffect(useCallback(() => {
+    const r = takeRedirectToast();
+    if (r) { setRedirected(r); setToastOn(true); }
+  }, []));
+
+  async function handleUndo() {
+    if (!redirected || undoing) return;
+    setUndoing(true);
+    try {
+      await undoRedirectFocus(redirected.focusPointId);
+      setRedirected(null);
+      setToastOn(false);
+      setReload((n) => n + 1); // the point comes back
+    } catch {
+      // Leave the toast up: the dancer can try again.
+    } finally {
+      setUndoing(false);
+    }
+  }
+
+  useFocusEffect(useCallback(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const p = await getPartnerState();
+        if (p?.kind !== 'guest') { if (alive) setGuest(null); return; }
+        const kept = await keptCouplePointsCount(p.coupleId);
+        if (alive) setGuest({ firstName: p.firstName, role: p.role, inviteCode: p.inviteCode, kept });
+      } catch { if (alive) setGuest(null); }
+    })();
+    return () => { alive = false; };
+  }, []));
 
   useFocusEffect(useCallback(() => {
     let active = true;
     let freshPainted = false; // fresh network result already on screen → don't let the cache clobber it
     const cat = filter === 'all' ? null : filter;
     const key = CACHE_KEY + (cat || 'all');
+
+    if (preview) {
+      setSolo(preview.solo || []);
+      setCouplePts([]);
+      setGroup([]);
+      setCouple(null);
+      setDanceStyle(preview.danceStyle ?? null);
+      setPast(preview.past || []);
+      setPastGroup([]);
+      setPastLoading(false);
+      setMoreR(preview.readiness || null);
+      setBonusRows(preview.bonusRows || []);
+      setLoading(false);
+      return () => { active = false; };
+    }
+
+    // The cycle's bonus / locked count (read only; nothing without a cycle).
+    getLessonReadiness(null, cat).then(async (r) => {
+      if (!active) return;
+      setMoreR(r || null);
+      const m = moreFocus(r);
+      if (!m.plus || !m.bonus.length) { setBonusRows([]); return; }
+      const ids = m.bonus.map((x) => x.focusPointId);
+      const { data } = await supabase.from('focus_points').select('*').in('id', ids);
+      if (!active) return;
+      const byId = new Map((data || []).map((row) => [row.id, row]));
+      setBonusRows(m.bonus.map((x) => byId.get(x.focusPointId) || { id: x.focusPointId, name: x.name }));
+    }).catch(() => { if (active) { setMoreR(null); setBonusRows([]); } });
 
     const apply = (b) => {
       setSolo(b.solo || []);
@@ -256,20 +457,36 @@ export default function AllFocusPointsScreen({ navigation, route }) {
     });
 
     return () => { active = false; };
-  }, [filter]));
+  }, [filter, reload]));
 
   // ── Derived ──
   // Train knows whether the dancer's styles and their couple's add up to both.
   const showDanceFilter = danceStyle === 'Latin & Ballroom' || !!route?.params?.canSwitch;
   const tabs = [{ key: 'solo', label: 'Solo' }];
-  if (couple) tabs.push({ key: 'couple', label: 'Couple' });
+  // A guest partner: the bundle may still report the couple (flagged isGuest),
+  // but its shared points are hidden — the Couple side is the teaser + invite,
+  // never an empty list. Without the guest's details, no Couple tab.
+  const guestPartner = !!guest || isGuestCouple(couple);
+  const linkedCouple = couple && !guestPartner && canSeeCouplePoints(couple) ? couple : null;
+  const guestTeaser = guestPartner && guest?.kept > 0 ? guest : null;
+  if (linkedCouple || guestTeaser) tabs.push({ key: 'couple', label: 'Couple' });
   tabs.push({ key: 'group', label: 'Group' });
-  const activeTab = (tab === 'couple' && !couple) ? 'solo' : tab;
-  const list = activeTab === 'solo' ? solo : activeTab === 'couple' ? couplePts : group;
+  const activeTab = (tab === 'couple' && !linkedCouple && !guestTeaser) ? 'solo' : tab;
+  const goneId = redirected?.focusPointId || null;
+  const sideList = activeTab === 'solo' ? solo : activeTab === 'couple' ? (linkedCouple ? couplePts : []) : group;
+  const list = goneId ? sideList.filter((x) => x.id !== goneId) : sideList;
   // Couple focus points have no retired list here: that side shows its active set.
   const pastList = activeTab === 'solo' ? past : activeTab === 'group' ? pastGroup : [];
   const styleLabel = STYLE_OPTIONS.find((o) => o.key === filter)?.label || 'All styles';
   const liveId = getActiveSession()?.focusPointId || null;
+  const more = moreFocus(activeTab === 'solo' ? moreR : null);
+  const bonusList = more.plus
+    ? bonusRows.filter((x) => x.id !== goneId).map((x) => {
+      const b = more.bonus.find((y) => y.focusPointId === x.id);
+      return { ...x, _target: b?.target ?? 2, _done: b?.done ?? 0 };
+    })
+    : [];
+  const firstOpenBonus = bonusList.find((x) => !progressOf(x).complete)?.id;
 
   useEffect(() => {
     if (!wantPast.current || loading || pastLoading || activeTab !== 'solo') return;
@@ -287,24 +504,14 @@ export default function AllFocusPointsScreen({ navigation, route }) {
   async function handlePractice(item) {
     if (startingId || !item?.id) return;
 
-    // A session is already running — resume it rather than starting a second one.
-    const session = getActiveSession();
-    if (session) {
-      navigation.navigate('FocusSession', {
-        focusPointId: session.focusPointId,
-        sessionId: session.sessionId,
-        rank: session.rank,
-        sessionCount: session.sessionCount,
-        couple: session.couple,
-        coupleId: session.coupleId,
-      });
-      return;
-    }
+    // A session is already running: its own point resumes it, any other says
+    // to finish it first (the same everywhere — utils/openFocusSession).
+    if (handleRunningSession(navigation, item.id)) return;
 
     setStartingId(item.id);
     try {
       const sessionId = await startTrainingSession(item.id, null);
-      if (activeTab === 'couple' && couple) {
+      if (activeTab === 'couple' && linkedCouple) {
         // Couple FP: pass the full row + couple params, exactly like the Train
         // couple card — acquireCoupleLock inside FocusSession is the atomic gate.
         navigation.navigate('FocusSession', {
@@ -314,15 +521,18 @@ export default function AllFocusPointsScreen({ navigation, route }) {
           rank: 0,
           sessionCount: 0,
           couple: true,
-          coupleId: couple.coupleId,
+          coupleId: linkedCouple.coupleId,
         });
       } else {
         const count = await getSessionCountForFocus(item.id);
+        // A bonus point opens as one ("Bonus focus"), like from Train.
+        const isBonus = Array.isArray(bonusRows) && bonusRows.some((r) => r.id === item.id);
         navigation.navigate('FocusSession', {
           focusPointId: item.id,
           sessionId,
-          rank: 0,
+          rank: isBonus ? -1 : 0,
           sessionCount: count,
+          ...(isBonus ? { bonus: true } : {}),
         });
       }
     } finally {
@@ -330,98 +540,164 @@ export default function AllFocusPointsScreen({ navigation, route }) {
     }
   }
 
-  const card = (item, isPast) => (
-    <FocusCard
-      key={item.id}
-      item={item}
-      kind={activeTab}
-      past={isPast}
-      live={item.id === liveId}
-      busy={item.id === startingId}
-      disabled={!!startingId}
-      onPractice={handlePractice}
-    />
+  const rowProps = (item) => ({
+    item,
+    kind: activeTab,
+    live: item.id === liveId,
+    busy: item.id === startingId,
+    disabled: !!startingId,
+    onPractice: handlePractice,
+  });
+
+  // The hero: what is still left to train on this side, beside the counts.
+  const left = list.filter((item) => !progressOf(item).complete).length;
+  // With the bonus unlocked, the hero counts the bonus still to train.
+  const bonusLeft = bonusList.filter((item) => !progressOf(item).complete).length;
+  const heroN = bonusList.length ? bonusLeft : left;
+  const hasPast = activeTab !== 'couple';
+
+  const topBar = (
+    <View style={s.top}>
+      <BackPill label={backLabelFor(navigation, route, 'Train')} onPress={() => navigation.goBack()} />
+      {showDanceFilter && (
+        <TouchableOpacity
+          ref={styleBtnRef}
+          onPress={openStyles}
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel={`Style: ${styleLabel}. Change style`}
+        >
+          <Glass style={s.style}>
+            <Text style={s.styleT} numberOfLines={1}>{styleLabel}</Text>
+            <Caret />
+          </Glass>
+        </TouchableOpacity>
+      )}
+    </View>
   );
 
   return (
     <View style={s.page}>
-      <SafeAreaView style={s.page} edges={['top', 'left', 'right']}>
-        <View style={s.top}>
-          <TouchableOpacity
-            style={s.back}
-            onPress={() => navigation.goBack()}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-          >
-            <Ionicons name="chevron-back" size={19} color={INK} />
-          </TouchableOpacity>
-          <Text style={s.h1} numberOfLines={1}>Focus points</Text>
-          {showDanceFilter && (
-            <TouchableOpacity
-              ref={styleBtnRef}
-              style={s.style}
-              onPress={openStyles}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityLabel={`${styleLabel}. Change style`}
-            >
-              <Text style={s.styleT}>{styleLabel}</Text>
-              <Ionicons name="chevron-down" size={12} color={INK} />
-            </TouchableOpacity>
-          )}
-        </View>
-
-        <View style={s.tabs}>
-          {tabs.map((t) => {
-            const on = activeTab === t.key;
-            return (
-              <TouchableOpacity
-                key={t.key}
-                style={[s.tab, on && s.tabOn]}
-                activeOpacity={0.7}
-                onPress={() => setTab(t.key)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: on }}
-              >
-                <Text style={[s.tabT, on && s.tabTOn]}>{t.label}</Text>
-              </TouchableOpacity>
-            );
-          })}
-          {!loading && <Text style={s.count}>{list.length} active</Text>}
-        </View>
-
-        {loading ? (
+      <DomeBackground />
+      {loading ? (
+        <View style={[s.flex, { paddingTop: top }]}>
+          {topBar}
           <FeedSkeleton />
-        ) : (
-          <MaskedView
-            style={s.page}
-            maskElement={
-              <View style={s.page}>
-                <LinearGradient colors={['transparent', '#000']} style={{ height: EDGE_FADE }} />
-                <View style={s.maskFill} />
-                <LinearGradient colors={['#000', 'rgba(0,0,0,0.5)', 'transparent']} locations={[0, 0.55, 1]} style={{ height: 34 }} />
-              </View>
-            }
+        </View>
+      ) : (
+        <ScrollView
+          ref={scrollRef}
+          style={s.flex}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingTop: top, paddingBottom: Math.max(124, insets.bottom + 30) }}
+        >
+          {topBar}
+          <View
+            style={s.hero}
+            accessible
+            accessibilityLabel={`${heroN} ${bonusList.length ? 'bonus' : 'focus points'} left to train, ${list.length} active${hasPast ? `, ${pastList.length} past` : ''}`}
           >
-            <ScrollView
-              ref={scrollRef}
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={[s.feed, { paddingBottom: insets.bottom + 30 }]}
-            >
-              <Marker label="Active now" count={list.length} />
-              {list.length
-                ? list.map((item) => card(item, false))
-                : <Text style={s.none}>{EMPTY[activeTab]}</Text>}
-
-              {pastList.length > 0 && (
-                <Marker label="Past" count={pastList.length} onLayout={(e) => setPastAt(e.nativeEvent.layout.y)} />
+            <View>
+              <Text style={s.heroN}>{heroN}</Text>
+              <Text style={s.heroL}>{bonusList.length ? 'bonus to train' : 'left to train'}</Text>
+            </View>
+            <View style={s.tally}>
+              <View style={s.tallyRow}>
+                <Text style={s.tallyN}>{list.length}</Text>
+                <Text style={s.tallyL}>active</Text>
+              </View>
+              {hasPast && (
+                <>
+                  <View style={s.tallyLine} />
+                  <View style={s.tallyRow}>
+                    <Text style={s.tallyN}>{pastLoading ? '–' : pastList.length}</Text>
+                    <Text style={s.tallyL}>past</Text>
+                  </View>
+                </>
               )}
-              {pastList.map((item) => card(item, true))}
-            </ScrollView>
-          </MaskedView>
-        )}
-      </SafeAreaView>
+            </View>
+          </View>
+
+          <View style={s.tabsRow}>
+            <Tabs options={tabs} value={activeTab} onChange={setTab} />
+          </View>
+
+          {bonusList.length > 0 && (
+            <>
+              <Head title="Bonus" count={bonusList.length} />
+              <View style={s.cards}>
+                {bonusList.map((item) => {
+                  const when = item.class_inputs?.created_at || item.created_at;
+                  return (
+                    <FocusCard
+                      key={item.id}
+                      {...rowProps(item)}
+                      bonus
+                      quiet={item.id !== firstOpenBonus}
+                      meta={when ? dayLabel(when) : 'Bonus'}
+                    />
+                  );
+                })}
+              </View>
+            </>
+          )}
+
+          <Head title="Active" count={list.length} />
+          {activeTab === 'couple' && guestTeaser ? (
+            <CoupleTeaserCard
+              count={guestTeaser.kept}
+              firstName={guestTeaser.firstName}
+              onInvite={() => setInviteOpen(true)}
+              style={list.length ? s.teaser : null}
+            />
+          ) : null}
+          {activeTab === 'couple' && guestTeaser && !list.length ? null : list.length ? (
+            <View style={s.cards}>
+              {list.map((item) => <FocusCard key={item.id} {...rowProps(item)} />)}
+            </View>
+          ) : (
+            <Text style={s.none}>{EMPTY[activeTab]}</Text>
+          )}
+          {more.lockedCount > 0 && !more.plus ? (
+            <LockCard lockedCount={more.lockedCount} baseCount={more.baseCount || list.length} />
+          ) : null}
+
+          {pastList.length > 0 && (
+            <View onLayout={(e) => setPastAt(e.nativeEvent.layout.y)}>
+              <Head title="Past" count={pastList.length} />
+            </View>
+          )}
+          {pastList.length > 0 && (
+            <DomeCard tone="cool" style={s.pastCard} contentStyle={s.pastInner}>
+              {pastList.map((item, i) => <PastRow key={item.id} {...rowProps(item)} first={i === 0} />)}
+            </DomeCard>
+          )}
+        </ScrollView>
+      )}
+
+      {/* The page fades into the ground under the home indicator (DA-AllFocus). */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(5,7,11,0)', 'rgba(5,7,11,0.9)', Dome.bg]}
+        locations={[0, 0.7, 1]}
+        style={s.bottomFade}
+      />
+
+      <InviteGuestSheet
+        visible={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        firstName={guest?.firstName}
+        role={guest?.role}
+        inviteCode={guest?.inviteCode}
+      />
+
+      <RedirectToast
+        visible={toastOn && !!redirected}
+        text={redirected ? redirectToastText(redirected) : ''}
+        onUndo={handleUndo}
+        undoing={undoing}
+        onHide={() => setToastOn(false)}
+      />
 
       <StyleMenu
         at={styleMenu}
@@ -434,84 +710,95 @@ export default function AllFocusPointsScreen({ navigation, route }) {
   );
 }
 
-// ─── Card (the Train page's focus card, in a list) ────────────────────────────
+// ─── Cards ────────────────────────────────────────────────────────────────────
 const c = StyleSheet.create({
-  card: { borderRadius: 20, paddingVertical: 16, paddingHorizontal: 17, gap: 11 },
-  cardPast: {
-    backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: 'rgba(10,10,10,0.08)',
-    paddingVertical: 14, paddingHorizontal: 16, gap: 8,
-  },
+  card: { marginHorizontal: SIDE },
+  // +1 on every side: the design's 1px card border sits outside its padding.
+  inner: { paddingTop: 21, paddingBottom: 19, paddingLeft: 23, paddingRight: 19 },
+  meta: DomeText.meta,
+  name: { ...DomeText.cardTitle, marginTop: 4 },
+  cue: { ...DomeText.bodySecondary, marginTop: 6, paddingRight: 6 },
 
-  cb: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  tag: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  dot: { width: 6, height: 6, borderRadius: 3 },
-  tagT: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.33, textTransform: 'uppercase' },
-  src: { flex: 1, minWidth: 0, textAlign: 'right', fontFamily: Fonts.regular, fontSize: 10.5, color: 'rgba(255,255,255,0.62)' },
-  srcPast: { color: 'rgba(10,10,10,0.68)' },
-
-  name: { fontFamily: Fonts.bold, fontSize: 24, letterSpacing: -0.91, lineHeight: 25.5, color: '#FFFFFF' },
-  namePast: { fontSize: 19, letterSpacing: -0.72, lineHeight: 21, color: INK },
-  cue: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18.5, color: 'rgba(255,255,255,0.72)' },
-  cuePast: { fontSize: 12.5, lineHeight: 17.75, color: INK_65 },
-
-  foot: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  foot: { marginTop: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   footEnd: { justifyContent: 'flex-end' },
-  tk: { flex: 1, minWidth: 0, flexDirection: 'row', gap: 4 },
-  seg: { flex: 1, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.22)' },
-  segOn: { backgroundColor: GOLD },
-  count: { fontFamily: Fonts.regular, fontSize: 11, color: 'rgba(255,255,255,0.75)', fontVariant: ['tabular-nums'] },
+  steps: { flexShrink: 1, minWidth: 0, gap: 9 },
+  track: { width: 92, height: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.16)', overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: 1 },
+  count: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.link, fontVariant: ['tabular-nums'] },
+  countDone: { color: Dome.fg2 },
+  spin: { width: 14, height: 14, transform: [{ scale: 0.7 }] },
 
-  go: {
-    height: 36, paddingHorizontal: 17, borderRadius: 999, backgroundColor: GOLD,
-    flexDirection: 'row', alignItems: 'center', gap: 7,
+  goldWrap: {
+    height: 48, borderRadius: 24, flexShrink: 0,
+    shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 1, shadowOffset: { width: 0, height: 1 },
   },
-  goDone: { backgroundColor: 'transparent', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
-  goPast: {
-    height: 32, paddingHorizontal: 14, backgroundColor: 'transparent',
-    borderWidth: 1, borderColor: 'rgba(10,10,10,0.16)',
+  gold: { height: 48, borderRadius: 24, paddingLeft: 18, paddingRight: 22, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  goldRim: { ...StyleSheet.absoluteFillObject, borderRadius: 24, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.5)' },
+  goldT: { fontFamily: Fonts.semiBold, fontSize: 16, color: Dome.onGold },
+  ghost: { paddingLeft: 17, paddingRight: 20, borderColor: 'rgba(255,255,255,0.42)', flexShrink: 0 },
+
+  rowLine: { height: 1, marginLeft: 22, backgroundColor: Dome.hairline },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 44, paddingVertical: 14, paddingLeft: 22, paddingRight: 16 },
+  rowIdle: { opacity: 0.5 },
+  rowText: { flex: 1, minWidth: 0 },
+  rowName: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  rowMeta: { ...DomeText.meta, marginTop: 3 },
+  rowGo: {
+    width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.10)',
+    alignItems: 'center', justifyContent: 'center',
   },
-  goIdle: { opacity: 0.5 },
-  goT: { fontFamily: Fonts.semiBold, fontSize: 13.5, letterSpacing: -0.1 },
-  goTPast: { fontSize: 12.5 },
-  spin: { width: 11, height: 11, transform: [{ scale: 0.6 }] },
 });
 
 // ─── Screen ───────────────────────────────────────────────────────────────────
 const s = StyleSheet.create({
-  page: { flex: 1, backgroundColor: PAGE },
+  page: { flex: 1, backgroundColor: Dome.bg },
+  flex: { flex: 1 },
 
-  top: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingTop: 6, paddingHorizontal: SIDE },
-  back: {
-    width: 36, height: 36, borderRadius: 11, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center',
-    shadowColor: INK, shadowOpacity: 0.07, shadowOffset: { width: 0, height: 1 }, shadowRadius: 2, elevation: 1,
+  top: {
+    height: 44, paddingHorizontal: SIDE,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
   },
-  h1: { flex: 1, minWidth: 0, fontFamily: Fonts.bold, fontSize: 26, letterSpacing: -1.04, color: INK },
-  style: {
-    height: 32, paddingHorizontal: 12, borderRadius: 999, backgroundColor: '#FFFFFF',
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    shadowColor: INK, shadowOpacity: 0.07, shadowOffset: { width: 0, height: 1 }, shadowRadius: 2, elevation: 1,
+  style: { height: 44, paddingLeft: 16, paddingRight: 14, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  styleT: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
+
+  hero: {
+    flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16,
+    paddingTop: 30, paddingBottom: 6, paddingLeft: Dome.textSide, paddingRight: 24,
   },
-  styleT: { fontFamily: Fonts.semiBold, fontSize: 12.5, letterSpacing: -0.1, color: INK },
+  heroN: { fontFamily: DomeType.numeric, fontSize: 84, lineHeight: 100, marginTop: -4, marginBottom: -20, letterSpacing: -4, color: Dome.fg1 },
+  heroL: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, letterSpacing: 0.3, color: Dome.fg2, marginTop: 4, marginLeft: 5 },
+  tally: { gap: 10, paddingBottom: 0 },
+  tallyRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'flex-end', gap: 8 },
+  tallyN: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 30, color: Dome.fg1, fontVariant: ['tabular-nums'] },
+  tallyL: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  tallyLine: { height: 1, backgroundColor: 'rgba(255,255,255,0.16)' },
 
-  tabs: {
-    flexDirection: 'row', alignItems: 'flex-end', gap: 22, marginTop: 16, marginHorizontal: SIDE,
-    borderBottomWidth: 1, borderBottomColor: LINE,
+  tabsRow: { flexDirection: 'row', paddingTop: 24, paddingHorizontal: SIDE },
+  seg: { height: 48, paddingHorizontal: 5, flexDirection: 'row', alignItems: 'center', gap: 2 },
+  segItem: { height: 38, borderRadius: 19, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
+  segOn: { backgroundColor: '#FFFFFF', paddingHorizontal: 20 },
+  segT: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  segTOn: { fontFamily: Fonts.semiBold, color: '#000000' },
+
+  head: {
+    flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between',
+    paddingTop: 26, paddingBottom: 10, paddingHorizontal: Dome.textSide,
   },
-  tab: { paddingBottom: 9, marginBottom: -1, borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  tabOn: { borderBottomColor: GOLD },
-  tabT: { fontFamily: Fonts.semiBold, fontSize: 15, letterSpacing: -0.3, color: INK_65 },
-  tabTOn: { color: INK },
-  count: { marginLeft: 'auto', paddingBottom: 11, fontFamily: Fonts.regular, fontSize: 11.5, color: INK_65 },
+  headT: { fontFamily: Fonts.medium, fontSize: 17, color: Dome.fg1 },
+  headN: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
+  cards: { gap: 10 },
+  teaser: { marginBottom: 10 },
+  none: { ...DomeText.bodySecondary, marginHorizontal: Dome.textSide },
 
-  maskFill: { flex: 1, backgroundColor: '#000' },
-  feed: { paddingHorizontal: SIDE, gap: 10 },
-  mk: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingTop: 20, paddingBottom: 2, paddingHorizontal: 2 },
-  mkT: { fontFamily: Fonts.semiBold, fontSize: 9.5, letterSpacing: 1.6, textTransform: 'uppercase', color: INK_62 },
-  mkLine: { flex: 1, height: 1, backgroundColor: LINE },
-  mkN: { fontFamily: Fonts.bold, fontSize: 12, color: INK, fontVariant: ['tabular-nums'] },
-  none: { marginTop: 4, marginHorizontal: 2, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: INK_62 },
+  pastCard: { marginHorizontal: SIDE },
+  pastInner: { paddingVertical: 6, paddingHorizontal: 1 },
 
-  skel: { paddingHorizontal: SIDE, paddingTop: 22 },
-  skelMk: { marginBottom: 12, backgroundColor: 'rgba(10,10,10,0.08)' },
-  skelCard: { marginBottom: 10, backgroundColor: 'rgba(10,10,10,0.07)' },
+  bottomFade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 120 },
+
+  skel: { paddingHorizontal: SIDE, paddingTop: 30 },
+  skelMk: { marginBottom: 14, marginLeft: 6, backgroundColor: BONE },
+  skelCard: { marginBottom: 10, backgroundColor: BONE },
 });
+
+// The dev previews (src/dev/DevCoupleLinks) compose the screen from its parts.
+export { Tabs as AllFocusTabs, Head as AllFocusHead, FocusCard as AllFocusCard, s as allFocusStyles };

@@ -3,17 +3,14 @@ import {
   View,
   Text,
   TouchableOpacity,
-  Modal,
-  Pressable,
   TextInput,
   ScrollView,
   ActivityIndicator,
   StyleSheet,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Colors, Fonts } from '../theme';
+import { Dome } from '../theme/dome';
 import { listStudios, createStudio } from '../storage/studioStorage';
 import BottomSheet from './BottomSheet';
 import { filterStudios, hasExactMatch } from '../utils/studioMatch';
@@ -28,13 +25,19 @@ import { filterStudios, hasExactMatch } from '../utils/studioMatch';
 //   onChange(s)    — fires when a studio is picked / created
 //   allowCreate    — show a "+ Create '<typed>'" affordance when no exact match
 //   placeholder    — text shown in the closed field
+//   dome           — the dark redesign's look (student Settings); the default
+//                    light look stays for the coach screens
 
 export default function StudioPicker({
   value,
   onChange,
   allowCreate = false,
   placeholder = 'Select your studio',
+  dome = false,
 }) {
+  // Icon / spinner ink for the two looks.
+  const ink = dome ? Dome.fg1 : Colors.black;
+  const ink2 = dome ? Dome.fg2 : Colors.secondary;
   const [open, setOpen] = useState(false);
   const [studios, setStudios] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -86,42 +89,42 @@ export default function StudioPicker({
   return (
     <View>
       <TouchableOpacity
-        style={s.field}
+        style={[s.field, dome && d.field]}
         onPress={() => setOpen(true)}
         activeOpacity={0.75}
       >
-        <Text style={[s.fieldText, !value && s.fieldPlaceholder]} numberOfLines={1}>
+        <Text style={[s.fieldText, dome && d.fieldText, !value && (dome ? d.fieldPlaceholder : s.fieldPlaceholder)]} numberOfLines={1}>
           {value?.name || placeholder}
         </Text>
-        <Ionicons name="chevron-down" size={16} color={Colors.secondary} />
+        <Ionicons name="chevron-down" size={16} color={ink2} />
       </TouchableOpacity>
 
-      <BottomSheet visible={open} onClose={() => setOpen(false)} sheetStyle={s.sheet} avoidKeyboard>
-              <View style={s.handle} />
-              <Text style={s.sheetTitle}>Choose your studio</Text>
+      <BottomSheet visible={open} onClose={() => setOpen(false)} sheetStyle={[s.sheet, dome && d.sheet]} avoidKeyboard dome={dome}>
+              <View style={[s.handle, dome && d.handle]} />
+              <Text style={[s.sheetTitle, dome && d.sheetTitle]}>Choose your studio</Text>
 
-              <View style={s.searchWrap}>
-                <Ionicons name="search" size={16} color={Colors.secondary} style={s.searchIcon} />
+              <View style={[s.searchWrap, dome && d.searchWrap]}>
+                <Ionicons name="search" size={16} color={ink2} style={s.searchIcon} />
                 <TextInput
-                  style={s.searchInput}
+                  style={[s.searchInput, dome && d.searchInput]}
                   value={query}
                   onChangeText={setQuery}
                   placeholder="Search by name…"
-                  placeholderTextColor="rgba(17,12,17,0.3)"
+                  placeholderTextColor={dome ? Dome.muted : 'rgba(17,12,17,0.3)'}
                   autoCorrect={false}
                   autoCapitalize="words"
                   autoFocus
                 />
                 {!!query && (
                   <TouchableOpacity onPress={() => setQuery('')} hitSlop={8} style={s.searchClear}>
-                    <Ionicons name="close-circle" size={16} color={Colors.secondary} />
+                    <Ionicons name="close-circle" size={16} color={ink2} />
                   </TouchableOpacity>
                 )}
               </View>
 
               {loading ? (
                 <View style={s.loadingWrap}>
-                  <ActivityIndicator color={Colors.black} />
+                  <ActivityIndicator color={ink} />
                 </View>
               ) : (
                 <ScrollView
@@ -134,34 +137,34 @@ export default function StudioPicker({
                     return (
                       <TouchableOpacity
                         key={studio.id}
-                        style={[s.row, selected && s.rowSelected]}
+                        style={[s.row, dome && d.row, selected && (dome ? d.rowSelected : s.rowSelected)]}
                         onPress={() => handlePick(studio)}
                         activeOpacity={0.7}
                       >
-                        <Text style={[s.rowText, selected && s.rowTextSelected]} numberOfLines={1}>
+                        <Text style={[s.rowText, dome && d.rowText, selected && s.rowTextSelected]} numberOfLines={1}>
                           {studio.name}
                         </Text>
-                        {selected && <Ionicons name="checkmark" size={18} color={Colors.black} />}
+                        {selected && <Ionicons name="checkmark" size={18} color={dome ? Dome.gold : Colors.black} />}
                       </TouchableOpacity>
                     );
                   })}
 
                   {matches.length === 0 && trimmed.length > 0 && !showCreate && (
-                    <Text style={s.empty}>No studios match "{trimmed}".</Text>
+                    <Text style={[s.empty, dome && d.empty]}>No studios match "{trimmed}".</Text>
                   )}
 
                   {showCreate && (
                     <TouchableOpacity
-                      style={s.createRow}
+                      style={[s.createRow, dome && d.createRow]}
                       onPress={handleCreate}
                       disabled={creating}
                       activeOpacity={0.7}
                     >
                       {creating
-                        ? <ActivityIndicator color={Colors.black} size="small" />
+                        ? <ActivityIndicator color={ink} size="small" />
                         : <>
-                            <Ionicons name="add" size={18} color={Colors.black} />
-                            <Text style={s.createRowText} numberOfLines={1}>
+                            <Ionicons name="add" size={18} color={ink} />
+                            <Text style={[s.createRowText, dome && d.createRowText]} numberOfLines={1}>
                               Create "{trimmed}"
                             </Text>
                           </>
@@ -169,12 +172,12 @@ export default function StudioPicker({
                     </TouchableOpacity>
                   )}
 
-                  {!!error && <Text style={s.error}>{error}</Text>}
+                  {!!error && <Text style={[s.error, dome && d.error]}>{error}</Text>}
                 </ScrollView>
               )}
 
-              <TouchableOpacity style={s.close} onPress={() => setOpen(false)} activeOpacity={0.7}>
-                <Text style={s.closeText}>Close</Text>
+              <TouchableOpacity style={s.close} onPress={() => setOpen(false)} activeOpacity={0.7} accessibilityRole="button">
+                <Text style={[s.closeText, dome && d.closeText]}>Close</Text>
               </TouchableOpacity>
       </BottomSheet>
     </View>
@@ -320,4 +323,24 @@ const s = StyleSheet.create({
     fontSize: 14,
     color: Colors.secondary,
   },
+});
+
+// The dark redesign (dome): the same shapes on the Dome surfaces.
+const d = StyleSheet.create({
+  field: { backgroundColor: Dome.ghostFill, borderWidth: 1, borderColor: Dome.border, borderRadius: 16, paddingHorizontal: 16, minHeight: 52 },
+  fieldText: { fontSize: 16, color: Dome.fg1 },
+  fieldPlaceholder: { color: Dome.muted },
+  sheet: { backgroundColor: Dome.glassBottom, borderTopLeftRadius: Dome.radiusCard, borderTopRightRadius: Dome.radiusCard, borderWidth: 1, borderBottomWidth: 0, borderColor: Dome.border },
+  handle: { backgroundColor: 'rgba(255,255,255,0.22)' },
+  sheetTitle: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  searchWrap: { backgroundColor: Dome.ghostFill, borderColor: Dome.border, borderRadius: 16 },
+  searchInput: { fontSize: 16, color: Dome.fg1 },
+  row: { backgroundColor: 'rgba(255,255,255,0.04)', borderWidth: 1, borderColor: Dome.rowLine, borderRadius: 16, minHeight: 50 },
+  rowSelected: { backgroundColor: Dome.goldWash, borderColor: Dome.gold },
+  rowText: { fontSize: 16, color: Dome.fg1 },
+  empty: { fontSize: 14, color: Dome.fg2 },
+  createRow: { borderColor: Dome.ghostBorder, borderRadius: 16 },
+  createRowText: { fontSize: 15, color: Dome.fg1 },
+  error: { fontSize: 13.5, color: Dome.danger },
+  closeText: { fontSize: 15, color: Dome.link },
 });

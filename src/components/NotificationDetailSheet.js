@@ -8,7 +8,9 @@ import {
   Alert,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Colors, Fonts } from '../theme';
+import { Dome } from '../theme/dome';
 import { dayLabel } from '../utils/dates';
 
 const ATTENDANCE_TYPES = new Set(['attendance_check', 'group_class_attendance']);
@@ -26,6 +28,15 @@ const TYPE_LABELS = {
   sync_reminder:          { label: 'Sync',      color: Colors.orange },
 };
 
+// The same labels on the dark sheet, in Dome's status colours.
+const DOME_TYPE_COLORS = {
+  coach_request_accepted: Dome.success,
+  coach_request_declined: Dome.danger,
+  focus_point_rejected:   Dome.danger,
+  merge_request:          Dome.info,
+  merge_request_student:  Dome.info,
+};
+
 function formatDate(dateStr) {
   if (!dateStr) return '';
   const d = new Date(dateStr);
@@ -33,33 +44,57 @@ function formatDate(dateStr) {
   return dayLabel(d);
 }
 
-export default function NotificationDetailSheet({ notif, priorAttendance, onClose, onAttendanceChange }) {
+// dome: the dark redesign (the dancer's Notifications); without it, the light
+// sheet as before (the coach's).
+export default function NotificationDetailSheet({ notif, priorAttendance, onClose, onAttendanceChange, dome = false }) {
   if (!notif) return null;
 
   const isAttendance = ATTENDANCE_TYPES.has(notif.type);
 
   return (
     <View style={s.overlay}>
-      <TouchableOpacity style={s.backdrop} activeOpacity={1} onPress={onClose} />
-      <View style={s.sheet}>
-        <View style={s.handle} />
+      <TouchableOpacity style={s.backdrop} activeOpacity={1} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
+      <View style={[s.sheet, dome && d.sheet]}>
+        <View style={[s.handle, dome && d.handle]} />
         {isAttendance ? (
           <AttendanceEditView
             notif={notif}
             priorAttendance={priorAttendance}
             onChange={onAttendanceChange}
             onClose={onClose}
+            dome={dome}
           />
         ) : (
-          <ReadOnlyView notif={notif} onClose={onClose} />
+          <ReadOnlyView notif={notif} onClose={onClose} dome={dome} />
         )}
       </View>
     </View>
   );
 }
 
-function ReadOnlyView({ notif, onClose }) {
+// The dark sheet's main button: Dome's gold pill.
+function GoldPill({ label, onPress, disabled, style, children }) {
+  return (
+    <TouchableOpacity style={[d.goldBtn, style]} onPress={onPress} disabled={disabled} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel={label}>
+      <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={d.goldFill}>
+        {children || <Text style={d.goldText}>{label}</Text>}
+      </LinearGradient>
+    </TouchableOpacity>
+  );
+}
+
+function ReadOnlyView({ notif, onClose, dome }) {
   const config = TYPE_LABELS[notif.type] ?? { label: 'Notification', color: Colors.secondary };
+  if (dome) {
+    return (
+      <View>
+        <Text style={[d.category, { color: DOME_TYPE_COLORS[notif.type] || Dome.gold }]}>{config.label}</Text>
+        <Text style={d.title}>{notif.title}</Text>
+        {!!notif.body && <Text style={d.body}>{notif.body}</Text>}
+        <GoldPill label="Got it" onPress={onClose} style={{ marginTop: 12 }} />
+      </View>
+    );
+  }
   return (
     <View>
       <Text style={[s.category, { color: config.color }]}>{config.label}</Text>
@@ -72,7 +107,7 @@ function ReadOnlyView({ notif, onClose }) {
   );
 }
 
-function AttendanceEditView({ notif, priorAttendance, onChange, onClose }) {
+function AttendanceEditView({ notif, priorAttendance, onChange, onClose, dome }) {
   const [submitting, setSubmitting] = useState(false);
   const [pendingAnswer, setPendingAnswer] = useState(null);
   const coachName = notif.data?.coach_name ?? 'your coach';
@@ -113,19 +148,19 @@ function AttendanceEditView({ notif, priorAttendance, onChange, onClose }) {
 
   return (
     <View>
-      <Text style={[s.category, { color: Colors.orange }]}>Attendance</Text>
-      <Text style={s.title}>Were you at {coachName}'s group lesson?</Text>
-      {!!classDate && <Text style={s.date}>{formatDate(classDate)}</Text>}
+      <Text style={[s.category, { color: Colors.orange }, dome && d.category, dome && { color: Dome.gold }]}>Attendance</Text>
+      <Text style={[s.title, dome && d.title]}>Were you at {coachName}'s group lesson?</Text>
+      {!!classDate && <Text style={[s.date, dome && d.date]}>{formatDate(classDate)}</Text>}
 
       {hasPrior && (
         <View style={s.priorRow}>
           <Ionicons
             name={priorAttendance ? 'checkmark-circle' : 'close-circle'}
             size={16}
-            color={priorAttendance ? '#34C759' : '#9A9A9A'}
+            color={priorAttendance ? (dome ? Dome.success : '#34C759') : (dome ? Dome.muted : '#9A9A9A')}
           />
-          <Text style={s.priorText}>
-            You said: <Text style={s.priorBold}>{priorAttendance ? 'Yes, I was there' : 'No, I wasn’t'}</Text>
+          <Text style={[s.priorText, dome && d.priorText]}>
+            You said: <Text style={[s.priorBold, dome && d.priorBold]}>{priorAttendance ? 'Yes, I was there' : 'No, I wasn’t'}</Text>
           </Text>
         </View>
       )}
@@ -137,6 +172,7 @@ function AttendanceEditView({ notif, priorAttendance, onChange, onClose }) {
           loading={submitting && pendingAnswer === true}
           disabled={submitting}
           onPress={() => handleTap(true)}
+          dome={dome}
         />
         <AnswerButton
           label="No, I wasn't"
@@ -145,20 +181,37 @@ function AttendanceEditView({ notif, priorAttendance, onChange, onClose }) {
           disabled={submitting}
           onPress={() => handleTap(false)}
           secondary
+          dome={dome}
         />
       </View>
 
-      <TouchableOpacity onPress={onClose} disabled={submitting} style={s.cancelBtn} activeOpacity={0.7}>
-        <Text style={s.cancelText}>Close</Text>
+      <TouchableOpacity onPress={onClose} disabled={submitting} style={[s.cancelBtn, dome && d.cancelBtn]} activeOpacity={0.7} accessibilityRole="button">
+        <Text style={[s.cancelText, dome && d.cancelText]}>Close</Text>
       </TouchableOpacity>
     </View>
   );
 }
 
-function AnswerButton({ label, isCurrent, loading, disabled, onPress, secondary }) {
+function AnswerButton({ label, isCurrent, loading, disabled, onPress, secondary, dome }) {
+  const dim = isCurrent ? { opacity: 0.4 } : null;
+  if (dome) {
+    const inner = loading ? (
+      <ActivityIndicator color={secondary ? Dome.fg1 : Dome.onGold} />
+    ) : (
+      <View style={s.btnInner}>
+        <Text style={secondary ? d.ghostText : d.goldText}>{label}</Text>
+        {isCurrent && <Text style={[secondary ? d.ghostText : d.goldText, s.currentTag]}>· current</Text>}
+      </View>
+    );
+    if (!secondary) return <GoldPill label={label} onPress={onPress} disabled={disabled} style={dim}>{inner}</GoldPill>;
+    return (
+      <TouchableOpacity style={[d.ghostBtn, dim]} onPress={onPress} disabled={disabled} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={label}>
+        {inner}
+      </TouchableOpacity>
+    );
+  }
   const baseStyle = secondary ? s.btnSecondary : s.btnPrimary;
   const baseTextStyle = secondary ? s.btnSecondaryText : s.btnPrimaryText;
-  const dim = isCurrent ? { opacity: 0.4 } : null;
   return (
     <TouchableOpacity
       style={[s.btn, baseStyle, dim]}
@@ -298,4 +351,39 @@ const s = StyleSheet.create({
     fontSize: 15,
     color: Colors.white,
   },
+});
+
+// The dark redesign, layered over `s` when `dome` is on.
+const d = StyleSheet.create({
+  sheet: {
+    backgroundColor: Dome.glassBottom,
+    borderTopLeftRadius: Dome.radiusCard,
+    borderTopRightRadius: Dome.radiusCard,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: Dome.border,
+    paddingBottom: 40,
+  },
+  handle: { width: 36, height: 4, backgroundColor: 'rgba(255,255,255,0.25)' },
+  category: { fontFamily: Fonts.medium, fontSize: 13.5, letterSpacing: 0, textTransform: 'none' },
+  title: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, letterSpacing: -0.2, color: Dome.fg1 },
+  date: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  body: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: Dome.fg2, marginTop: 4, marginBottom: 24 },
+  priorText: { fontSize: 15, color: Dome.fg2 },
+  priorBold: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  goldBtn: { height: 52, borderRadius: 26 },
+  goldFill: { flex: 1, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
+  goldText: { fontFamily: Fonts.semiBold, fontSize: 16, color: Dome.onGold },
+  ghostBtn: {
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Dome.ghostFill,
+    borderWidth: 1,
+    borderColor: Dome.ghostBorder,
+  },
+  ghostText: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
+  cancelBtn: { minHeight: 44, justifyContent: 'center' },
+  cancelText: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
 });

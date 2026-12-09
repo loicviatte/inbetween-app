@@ -22,24 +22,24 @@ export const Colors = {
   card: '#F5F5F5',
 };
 
-// The whole app is set in Syne, the typeface of useinbetween.com. Five weights,
-// named after what they are — the values are the TTFs' PostScript names, so they
-// resolve the same whether the font is embedded natively or registered at
-// runtime. Syne has no Light cut: `regular` is the lightest there is.
+// The whole app is set in Outfit (the Dome redesign, 2026-12; Syne before).
+// Weights are named after what they are — the values are the TTFs' PostScript
+// names, so they resolve the same whether the font is embedded natively or
+// registered at runtime (App.js). Big numbers use Michroma: DomeType.numeric.
 export const Fonts = {
-  regular: 'Syne-Regular',
-  medium: 'Syne-Medium',
-  semiBold: 'Syne-SemiBold',
-  bold: 'Syne-Bold',
-  extraBold: 'Syne-ExtraBold',
+  regular: 'Outfit-Regular',
+  medium: 'Outfit-Medium',
+  semiBold: 'Outfit-SemiBold',
+  bold: 'Outfit-Bold',
+  extraBold: 'Outfit-ExtraBold',
 };
 
 // Legacy Typography shim — used by LogScreen and LogModal
 export const Typography = {
-  largeHeading: { fontFamily: 'Syne-SemiBold', fontSize: 24, color: '#0D0D12' },
-  sectionTitle: { fontFamily: 'Syne-SemiBold', fontSize: 18, color: 'rgba(0,0,0,0.75)' },
-  body: { fontFamily: 'Syne-Regular', fontSize: 14, color: '#0D0D12' },
-  secondary: { fontFamily: 'Syne-Regular', fontSize: 12, color: '#818898' },
+  largeHeading: { fontFamily: 'Outfit-SemiBold', fontSize: 24, color: '#0D0D12' },
+  sectionTitle: { fontFamily: 'Outfit-SemiBold', fontSize: 18, color: 'rgba(0,0,0,0.75)' },
+  body: { fontFamily: 'Outfit-Regular', fontSize: 14, color: '#0D0D12' },
+  secondary: { fontFamily: 'Outfit-Regular', fontSize: 12, color: '#818898' },
 };
 
 export const Spacing = {

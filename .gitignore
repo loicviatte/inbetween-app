@@ -61,3 +61,4 @@ play-service-account.json
 
 # design-plugin working state, local to a machine
 .impeccable/
+.test-build/

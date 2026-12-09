@@ -19,10 +19,15 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import TabHeader, { useIsParentAccount } from '../components/TabHeader';
 import StyleTitle from '../components/StyleTitle';
 import AccountSheet from '../components/AccountSheet';
-import { useTabBarSpace } from '../components/CustomTabBar';
+import { useDomeTabBarSpace } from '../components/dome/DomeTabBar';
+import { DomeBackground, DomeCard, Glass, BackPill, GoldButton, GhostButton, SectionHead, Initials, useDomeTop } from '../components/dome';
+import Svg, { Circle, Path } from 'react-native-svg';
+import { ArrowUpRight } from '../components/dome/icons';
+import { Dome, DomeType, DomeText } from '../theme/dome';
 import MaskedView from '@react-native-masked-view/masked-view';
 import PullLogo, { usePullRefresh } from '../components/PullLogo';
 import { categoryFromStyle } from '../utils/danceCategory';
+import { isGuestCouple } from '../utils/guestCouple';
 import { saveUserPreferences, getAccountUser, clearSubjectCache, invalidateCache } from '../storage/storage';
 import { isGuardian, listChildren, setActiveChild } from '../storage/guardianStorage';
 import { createChildAccount } from '../services/childAccount';
@@ -31,12 +36,11 @@ import ProfileDashboard from '../components/ProfileDashboard';
 import ChildPhoneCard from '../components/ChildPhoneCard';
 import { logOutWithChecks } from '../services/logout';
 import { HEALTH_CONSENT, healthConsentState, giveHealthConsent, withdrawHealthConsent } from '../services/healthConsent';
-import { isAdminEmail } from '../services/featureFlags';
 import ProfileSkeleton from '../components/ProfileSkeleton';
 import StudioPicker from '../components/StudioPicker';
 import { useFocusEffect } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Colors, Fonts, Spacing } from '../theme';
+import { Fonts } from '../theme';
 import {
   getUser,
   saveUserProfile,
@@ -51,6 +55,10 @@ import {
 import { supabase } from '../services/supabase/client';
 import QuestionDetailSheet from '../components/QuestionDetailSheet';
 import BottomSheet from '../components/BottomSheet';
+import PartnerSection, { NoPartnerRow, GuestPartnerRow, LinkedPartnerRow } from '../components/couple/PartnerSection';
+import { DancePartnerSheet, AddGuestSheet, partnerCodeKind, PARTNER_CODE_HINT } from '../components/couple/GuestPartnerSheets';
+import InviteGuestSheet from '../components/couple/InviteGuestSheet';
+import { GUEST_LIVE, getPartnerState, addGuestPartner, normalizeInviteCode } from '../services/couple/guestPartner';
 import { useProfile } from '../context/ProfileContext';
 import {
   getMyCouple,
@@ -70,7 +78,7 @@ import {
 } from '../storage/coupleStorage';
 
 // Stats content padding, and the soft fade where it meets the header.
-const CONTENT_TOP = 2;
+const CONTENT_TOP = 0;
 const CONTENT_BOTTOM = 30;
 const EDGE_FADE = 14;
 const AVATAR_KEY = '@profile_photo';
@@ -89,34 +97,108 @@ function withTimeout(promise, fallback, ms = FETCH_TIMEOUT) {
   ]);
 }
 
-// ─── Section label with rule line (Coaches / Statistics tabs) ─────────────────
-function SecLabel({ text, right, plain }) {
+// The Settings sheets' choices.
+const STYLE_CHOICES = [
+  { key: 'Latin', label: 'Latin', sub: 'Cha-cha, samba, rumba, paso doble, jive' },
+  { key: 'Ballroom', label: 'Ballroom', sub: 'Waltz, tango, Viennese waltz, foxtrot, quickstep' },
+  { key: 'Latin & Ballroom', label: 'Both', sub: 'Ten dance. Switch between them on any screen.' },
+];
+const GOAL_CHOICES = [60, 90, 120, 150, 180, 240];
+
+// ─── Section title (Links / Settings) ─────────────────────────────────────────
+function SecLabel({ text, right }) {
+  return <SectionHead title={text} count={right || null} style={lk.sec} />;
+}
+
+// The designs' own line icons (19pt, 1.9 stroke) for the rows that have one.
+function LineIcon({ d, children, size = 19, color = Dome.fg1, strokeWidth = 1.9 }) {
   return (
-    <View style={row.secLabel}>
-      <Text style={[row.secLabelText, plain && row.secLabelTextPlain]}>{text}</Text>
-      <View style={row.secLabelRule} />
-      {!!right && <Text style={row.secLabelRight}>{right}</Text>}
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+      {d ? <Path d={d} /> : null}
+      {children}
+    </Svg>
+  );
+}
+const ICONS = {
+  style: <LineIcon d="M12 7.5v6M12 9.5l-4.5 2.5M12 9.5l4.5-2M12 13.5l-3.5 6.5M12 13.5l4 2.5v4"><Circle cx="12" cy="5" r="2" /></LineIcon>,
+  bell: <LineIcon d="M6 9a6 6 0 1 1 12 0c0 6.5 2.5 8 2.5 8h-17S6 15.5 6 9ZM10 20.5a2.2 2.2 0 0 0 4 0" />,
+  heart: <LineIcon d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.3a4.3 4.3 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z" />,
+  partner: <LineIcon d="M3 19c.6-3.1 3-4.9 6-4.9s5.4 1.8 6 4.9M16 5.6a3.1 3.1 0 0 1 0 5.8M18 14.6c1.6.8 2.7 2.3 3 4.4"><Circle cx="9" cy="8.5" r="3.2" /></LineIcon>,
+};
+const initialsOf = (name) => (name || '').split(' ').filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '·';
+
+// The round "open" mark of the designs: an arrow on a faint disc.
+function OpenMark({ chevron = false }) {
+  return (
+    <View style={lk.openMark} pointerEvents="none">
+      {chevron
+        ? <Ionicons name="chevron-forward" size={15} color={Dome.fg1} />
+        : <ArrowUpRight size={12} />}
     </View>
   );
 }
 
-// ─── Coach row inside the Coaches tab (tappable → coach-link modal) ───────────
+// One card holding a list of rows, a hairline between them. `inset` starts the
+// line after a row's icon.
+function Group({ children, inset = 20, style }) {
+  const items = React.Children.toArray(children);
+  return (
+    <DomeCard tone="cool" style={[lk.group, style]} contentStyle={lk.groupIn}>
+      {items.map((c, i) => (
+        <React.Fragment key={c.key ?? i}>
+          {i > 0 ? <View style={[lk.line, { marginLeft: inset, marginRight: inset === 20 ? 20 : 0 }]} /> : null}
+          {c}
+        </React.Fragment>
+      ))}
+    </DomeCard>
+  );
+}
+
+// A person row of the Links view: avatar, name, a grey line, the open mark.
+function LinkRow({ avatar, title, sub, muted, dot, linked, add, onPress, label }) {
+  return (
+    <TouchableOpacity
+      style={lk.row}
+      onPress={onPress}
+      activeOpacity={0.75}
+      accessibilityRole="button"
+      accessibilityLabel={label || [title, sub].filter(Boolean).join('. ')}
+    >
+      {avatar}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={[lk.name, muted && lk.nameMuted]} numberOfLines={2}>{title}</Text>
+        {!!sub && <Text style={lk.sub} numberOfLines={2}>{sub}</Text>}
+      </View>
+      {dot ? <View style={lk.dot} /> : null}
+      {add ? <LineIcon size={20} d="M12 5v14M5 12h14" /> : <OpenMark chevron={!linked} />}
+    </TouchableOpacity>
+  );
+}
+
+// The empty / pending avatar: a dark disc with a glyph.
+function GlyphAvatar({ icon, node, text }) {
+  return (
+    <View style={lk.glyph}>
+      {node || (icon ? <Ionicons name={icon} size={19} color={Dome.fg1} /> : <Text style={lk.glyphTxt}>{text}</Text>)}
+    </View>
+  );
+}
+
+// ─── Coach row inside the Links view (tappable → coach-link modal) ────────────
 function CoachListRow({ category, coach, onPress }) {
   const isPending = !!coach?.pending;
   const muted = !coach || isPending;
-  const initials = coach?.name?.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '+';
   const name = isPending ? 'Waiting to accept…' : (coach?.name || 'Add teacher');
   return (
-    <TouchableOpacity style={row.card} onPress={onPress} activeOpacity={0.75}>
-      <View style={[row.init, muted && row.initAdd]}>
-        <Text style={[row.initTxt, muted && row.initTxtAdd]}>{initials}</Text>
-      </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={row.role}>{`${category || 'Coach'} · Coach`}</Text>
-        <Text style={[row.name, muted && row.nameMuted]} numberOfLines={1}>{name}</Text>
-      </View>
-      <Ionicons name="chevron-forward" size={16} color="rgba(10,10,10,0.3)" />
-    </TouchableOpacity>
+    <LinkRow
+      avatar={muted ? <GlyphAvatar icon={isPending ? 'time-outline' : 'add'} /> : <GlyphAvatar text={initialsOf(coach?.name)} />}
+      title={name}
+      sub={`${category || 'Coach'} · Coach`}
+      muted={muted}
+      linked={!muted}
+      add={!coach}
+      onPress={onPress}
+    />
   );
 }
 
@@ -127,11 +209,7 @@ function CoachSlot({ label, coach, code, onCodeChange, linking, linkError, onAdd
       {!!label && <Text style={coachStyles.slotLabel}>{label}</Text>}
       {coach ? (
         <View style={coachStyles.linkedRow}>
-          <View style={coachStyles.coachAvatar}>
-            <Text style={coachStyles.coachInitials}>
-              {coach.name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || '?'}
-            </Text>
-          </View>
+          <Initials name={coach.name} size={44} />
           <View style={coachStyles.coachInfo}>
             <Text style={coachStyles.coachName}>{coach.name}</Text>
             {coach.pending
@@ -139,8 +217,16 @@ function CoachSlot({ label, coach, code, onCodeChange, linking, linkError, onAdd
               : (!!coach.studio?.name && <Text style={coachStyles.coachStudio}>{coach.studio.name}</Text>)
             }
           </View>
-          <TouchableOpacity onPress={onUnlink} activeOpacity={0.6} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <Ionicons name="close" size={18} color={Colors.secondary} />
+          <TouchableOpacity
+            onPress={onUnlink}
+            activeOpacity={0.6}
+            style={coachStyles.unlinkBtn}
+            accessibilityRole="button"
+            accessibilityLabel={`Remove ${coach.name || 'coach'}`}
+          >
+            <Glass radius={18} shadow={false} style={coachStyles.unlinkIn}>
+              <Ionicons name="close" size={18} color={Dome.fg1} />
+            </Glass>
           </TouchableOpacity>
         </View>
       ) : (
@@ -151,22 +237,11 @@ function CoachSlot({ label, coach, code, onCodeChange, linking, linkError, onAdd
               value={code}
               onChangeText={onCodeChange}
               placeholder="Invite code"
-              placeholderTextColor="rgba(13,13,18,0.25)"
+              placeholderTextColor={Dome.muted}
               autoCapitalize="characters"
               autoCorrect={false}
-              maxLength={8}
-            />
-            <TouchableOpacity
-              style={[coachStyles.addBtn, (!code?.trim() || linking) && coachStyles.addBtnDisabled]}
-              onPress={onAdd}
-              disabled={linking || !code?.trim()}
-              activeOpacity={0.85}
-            >
-              {linking
-                ? <ActivityIndicator color={Colors.white} size="small" />
-                : <Ionicons name="arrow-forward" size={16} color={Colors.white} />
-              }
-            </TouchableOpacity>
+              maxLength={8} keyboardAppearance="dark" />
+            <CodeGo disabled={!code?.trim() || linking} busy={linking} onPress={onAdd} />
           </View>
           {!!linkError && <Text style={coachStyles.linkError}>{linkError}</Text>}
         </View>
@@ -175,7 +250,26 @@ function CoachSlot({ label, coach, code, onCodeChange, linking, linkError, onAdd
   );
 }
 
-// ─── Partner row inside the Coaches tab (tappable → partner modal) ────────────
+// The gold round "go" button beside a code field.
+function CodeGo({ disabled, busy, onPress }) {
+  return (
+    <TouchableOpacity
+      style={[coachStyles.addBtn, disabled && coachStyles.addBtnDisabled]}
+      onPress={onPress}
+      disabled={disabled}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+      accessibilityLabel="Send code"
+    >
+      {busy
+        ? <ActivityIndicator color={Dome.onGold} size="small" />
+        : <Ionicons name="arrow-forward" size={18} color={Dome.onGold} />
+      }
+    </TouchableOpacity>
+  );
+}
+
+// ─── Partner row inside the Links view (tappable → partner modal) ─────────────
 // While a request is in flight, the row reads as clearly *pending* (clock, not a
 // "+"), with a label that names the exact stage — so a dancer can't mistake it
 // for an "Add partner" affordance and kick off a second link. `actionNeeded`
@@ -196,30 +290,27 @@ function PartnerListRow({ couple, incoming, outgoing, onPress }) {
   else if (incoming) name = `${(incoming.requesterName || 'Someone').split(' ')[0]} wants to pair`;
   else if (outgoing?.status === 'awaiting_validation') name = 'Confirm to pair';
   else if (outgoing) name = `Waiting for ${(outgoing.targetName || 'partner').split(' ')[0]}…`;
-  else name = 'Add partner';
+  else name = 'No partner yet';
 
-  const initials = paired
-    ? (partnerName?.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase() || 'P')
-    : null;
+  const sub = paired
+    ? 'Partner'
+    : pending
+      ? (actionNeeded ? 'Partner · your turn' : 'Partner · pending')
+      : 'Link a partner to train as a couple';
 
   return (
-    <TouchableOpacity style={row.card} onPress={onPress} activeOpacity={0.75}>
-      <View style={[row.init, !paired && row.initAdd]}>
-        {paired ? (
-          <Text style={row.initTxt}>{initials}</Text>
-        ) : pending ? (
-          <Ionicons name="time-outline" size={18} color="rgba(10,10,10,0.55)" />
-        ) : (
-          <Text style={[row.initTxt, row.initTxtAdd]}>+</Text>
-        )}
-      </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={row.role}>{pending ? (actionNeeded ? 'Partner · your turn' : 'Partner · pending') : 'Partner'}</Text>
-        <Text style={[row.name, !paired && row.nameMuted]} numberOfLines={1}>{name}</Text>
-      </View>
-      {actionNeeded ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#E8B530', marginRight: 8 }} /> : null}
-      <Ionicons name="chevron-forward" size={16} color="rgba(10,10,10,0.3)" />
-    </TouchableOpacity>
+    <LinkRow
+      avatar={paired
+        ? <GlyphAvatar text={initialsOf(partnerName || 'P')} />
+        : pending ? <GlyphAvatar icon="time-outline" /> : <GlyphAvatar node={ICONS.partner} />}
+      title={name}
+      sub={sub}
+      muted={!paired && !pending}
+      dot={actionNeeded}
+      linked={paired}
+      add={!paired && !pending}
+      onPress={onPress}
+    />
   );
 }
 
@@ -230,23 +321,18 @@ function PartnerListRow({ couple, incoming, outgoing, onPress }) {
 function CoupleCoachStatusRow({ category, coach, onPress }) {
   const linked = !!coach;
   const name = coach?.name || null;
-  const initials = name ? name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase() : null;
   const display = linked ? (name || 'Linked') : 'Add couple coach';
   return (
-    <TouchableOpacity style={row.card} onPress={onPress} activeOpacity={0.75}>
-      <View style={[row.init, !linked && row.initAdd]}>
-        {linked
-          ? (initials
-              ? <Text style={row.initTxt}>{initials}</Text>
-              : <Ionicons name="checkmark" size={16} color="#0A0A0A" />)
-          : <Text style={[row.initTxt, row.initTxtAdd]}>+</Text>}
-      </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={row.role}>{`${category} · Couple coach`}</Text>
-        <Text style={[row.name, !linked && row.nameMuted]} numberOfLines={1}>{display}</Text>
-      </View>
-      <Ionicons name="chevron-forward" size={16} color="rgba(10,10,10,0.3)" />
-    </TouchableOpacity>
+    <LinkRow
+      avatar={linked
+        ? (name ? <GlyphAvatar text={initialsOf(name)} /> : <GlyphAvatar icon="checkmark" />)
+        : <GlyphAvatar icon="add" />}
+      title={display}
+      sub={`${category} · Couple coach`}
+      muted={!linked}
+      linked={linked}
+      onPress={onPress}
+    />
   );
 }
 
@@ -280,7 +366,7 @@ function CoupleCoachSheet({ category, couple, onDesignate, onClose }) {
       <Text style={em.title}>{label} couple coach</Text>
       {isLinked && (
         <View style={ccm.linkedRow}>
-          <Ionicons name="checkmark-circle" size={18} color="#22a861" />
+          <Ionicons name="checkmark-circle" size={18} color={Dome.success} />
           <Text style={ccm.linkedTxt} numberOfLines={1}>
             {linkedName ? `Linked · ${linkedName}` : 'Linked'}
           </Text>
@@ -293,18 +379,17 @@ function CoupleCoachSheet({ category, couple, onDesignate, onClose }) {
           value={code}
           onChangeText={(t) => setCode(t.toUpperCase())}
           placeholder="Coach code"
-          placeholderTextColor="rgba(13,13,18,0.25)"
+          placeholderTextColor={Dome.muted}
           autoCapitalize="characters"
           autoCorrect={false}
-          maxLength={8}
-        />
+          maxLength={8} keyboardAppearance="dark" />
         <TouchableOpacity
           style={[pm.addBtn, (!code.trim() || busy) && { opacity: 0.5 }]}
           disabled={!code.trim() || busy}
           onPress={submit}
           activeOpacity={0.85}
         >
-          {busy ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="arrow-forward" size={16} color="#fff" />}
+          {busy ? <ActivityIndicator color={Dome.onGold} size="small" /> : <Ionicons name="arrow-forward" size={18} color={Dome.onGold} />}
         </TouchableOpacity>
       </View>
       {!!err && <Text style={pm.err}>{err}</Text>}
@@ -369,7 +454,7 @@ function CoupleEditSheet({ mode, couple, myUserId, myName, partnerName, onPropos
       )}
       {canSend && (
         <View style={cc.notice}>
-          <Ionicons name="information-circle-outline" size={16} color="#A8801A" />
+          <Ionicons name="information-circle-outline" size={16} color={Dome.gold} />
           <Text style={cc.noticeTxt}>{partnerName} must approve this before it takes effect.</Text>
         </View>
       )}
@@ -380,7 +465,7 @@ function CoupleEditSheet({ mode, couple, myUserId, myName, partnerName, onPropos
         onPress={submit}
         activeOpacity={0.85}
       >
-        {busy ? <ActivityIndicator color="#fff" size="small" /> : <Text style={pm.primaryTxt}>Send for approval</Text>}
+        {busy ? <ActivityIndicator color={Dome.onGold} size="small" /> : <Text style={pm.primaryTxt}>Send for approval</Text>}
       </TouchableOpacity>
     </>
   );
@@ -420,7 +505,7 @@ function CoupleReviewSheet({ couple, partnerName, onRespond, onClose }) {
         </View>
       </View>
       <TouchableOpacity style={[pm.primaryBtn, busy && { opacity: 0.6 }]} disabled={busy} onPress={() => respond(true)} activeOpacity={0.85}>
-        {busy ? <ActivityIndicator color="#fff" size="small" /> : <Text style={pm.primaryTxt}>Approve</Text>}
+        {busy ? <ActivityIndicator color={Dome.onGold} size="small" /> : <Text style={pm.primaryTxt}>Approve</Text>}
       </TouchableOpacity>
       <TouchableOpacity style={pm.linkBtn} disabled={busy} onPress={() => respond(false)} activeOpacity={0.7}>
         <Text style={pm.linkTxt}>Decline</Text>
@@ -508,7 +593,7 @@ function AddChildModal({ visible, onClose, onCreated }) {
               <Text style={ac.label}>NAME</Text>
               <View style={ac.field}>
                 <TextInput style={ac.input} value={name} onChangeText={setName} placeholder="Noah"
-                  placeholderTextColor="rgba(10,10,10,0.42)" autoCapitalize="words" autoFocus />
+                  placeholderTextColor={Dome.muted} autoCapitalize="words" autoFocus keyboardAppearance="dark" />
               </View>
               <Text style={ac.label}>DANCE STYLE</Text>
               <View style={ac.styles}>
@@ -530,7 +615,7 @@ function AddChildModal({ visible, onClose, onCreated }) {
               <Text style={ac.label}>MOBILE NUMBER</Text>
               <View style={ac.field}>
                 <TextInput style={ac.input} value={phone} onChangeText={setPhone} placeholder="+44 7700 900123"
-                  placeholderTextColor="rgba(10,10,10,0.42)" keyboardType="phone-pad" autoFocus />
+                  placeholderTextColor={Dome.muted} keyboardType="phone-pad" autoFocus keyboardAppearance="dark" />
               </View>
               {!!err && <Text style={ac.err}>{err}</Text>}
               {cta('Text me a code', sendCode, phoneOk)}
@@ -544,8 +629,8 @@ function AddChildModal({ visible, onClose, onCreated }) {
               <Text style={ac.label}>6-DIGIT CODE</Text>
               <View style={ac.field}>
                 <TextInput style={ac.input} value={code} onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="123456" placeholderTextColor="rgba(10,10,10,0.42)" keyboardType="number-pad"
-                  textContentType="oneTimeCode" autoFocus />
+                  placeholder="123456" placeholderTextColor={Dome.muted} keyboardType="number-pad"
+                  textContentType="oneTimeCode" autoFocus keyboardAppearance="dark" />
               </View>
               {!!err && <Text style={ac.err}>{err}</Text>}
               {cta('Verify', verifyCode, /^[0-9]{6}$/.test(code))}
@@ -567,7 +652,7 @@ function AddChildModal({ visible, onClose, onCreated }) {
                   onPress={() => setChecks(checks.map((c, k) => (k === i ? !c : c)))}
                   activeOpacity={0.85} accessibilityRole="checkbox" accessibilityState={{ checked: checks[i] }}>
                   <View style={[ac.box, checks[i] && ac.boxOn]}>
-                    {checks[i] ? <Ionicons name="checkmark" size={14} color="#141311" /> : null}
+                    {checks[i] ? <Ionicons name="checkmark" size={14} color={Dome.onGold} /> : null}
                   </View>
                   <Text style={ac.checkT}>{line}</Text>
                 </TouchableOpacity>
@@ -586,16 +671,28 @@ function AddChildModal({ visible, onClose, onCreated }) {
   );
 }
 
-function SettingRow({ icon, label, value, onPress, isLast }) {
+// A Settings row of the Dome design: icon disc, label, value, open mark.
+function SettingRow({ icon, label, value, onPress, danger, accessibilityRole = 'button', accessibilityState, disabled, right }) {
   return (
     <TouchableOpacity
-      style={[set.row, !isLast && set.rowBorder]}
+      style={set.row}
       onPress={onPress}
+      disabled={disabled}
       activeOpacity={0.7}
+      accessibilityRole={accessibilityRole}
+      accessibilityState={accessibilityState}
+      accessibilityLabel={value ? `${label}: ${value}` : label}
     >
-      <Text style={set.label} numberOfLines={1}>{label}</Text>
-      {!!value && <Text style={set.value}>{value}</Text>}
-      <Ionicons name="chevron-forward" size={15} color="#767061" />
+      {icon ? (
+        <View style={set.icon}>
+          {ICONS[icon] || <Ionicons name={icon} size={19} color={danger ? Dome.danger : Dome.fg1} />}
+        </View>
+      ) : null}
+      <Text style={[set.label, danger && set.labelDanger]} numberOfLines={2}>{label}</Text>
+      <View style={set.right}>
+        {!!value && <Text style={set.value} numberOfLines={1}>{value}</Text>}
+        {right || <OpenMark />}
+      </View>
     </TouchableOpacity>
   );
 }
@@ -648,7 +745,7 @@ function PartnerModal({
         <Text style={pm.lead}>You accepted — waiting for <Text style={pm.bold}>{incoming.requesterName}</Text> to confirm.</Text>
         <Text style={pm.pMeta}>{styles}  ·  {leads} leads</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 16 }}>
-          <ActivityIndicator size="small" />
+          <ActivityIndicator size="small" color={Dome.fg2} />
           <Text style={[pm.pMeta, { marginLeft: 8 }]}>Waiting for {pFirst}’s confirmation…</Text>
         </View>
         <TouchableOpacity style={pm.linkBtn} onPress={onDecline} activeOpacity={0.7}><Text style={pm.linkTxt}>Cancel</Text></TouchableOpacity>
@@ -674,7 +771,7 @@ function PartnerModal({
           style={[pm.primaryBtn, (linking || (!doesLatin && !doesBallroom) || !leaderId) && { opacity: 0.5 }]}
           disabled={linking || (!doesLatin && !doesBallroom) || !leaderId}
           onPress={() => onAccept({ doesLatin, doesBallroom, leaderId })} activeOpacity={0.85}>
-          {linking ? <ActivityIndicator color="#fff" size="small" /> : <Text style={pm.primaryTxt}>Accept</Text>}
+          {linking ? <ActivityIndicator color={Dome.onGold} size="small" /> : <Text style={pm.primaryTxt}>Accept</Text>}
         </TouchableOpacity>
         <TouchableOpacity style={pm.linkBtn} onPress={onDecline} activeOpacity={0.7}><Text style={pm.linkTxt}>Decline</Text></TouchableOpacity>
       </View>
@@ -710,7 +807,7 @@ function PartnerModal({
           <View style={pm.summaryRow}>
             <Text style={pm.summaryLabel}>Lead</Text>
             <View style={pm.leadBadge}>
-              <Ionicons name="star" size={11} color="#A8801A" />
+              <Ionicons name="star" size={11} color={Dome.gold} />
               <Text style={pm.leadTxt}>{iLead ? 'You lead' : `${pFirst} leads`}</Text>
             </View>
           </View>
@@ -718,7 +815,7 @@ function PartnerModal({
 
         {!!error && <Text style={pm.err}>{error}</Text>}
         <TouchableOpacity style={[pm.primaryBtn, linking && { opacity: 0.6 }]} disabled={linking} onPress={onValidate} activeOpacity={0.85}>
-          {linking ? <ActivityIndicator color="#fff" size="small" /> : <Text style={pm.primaryTxt}>Confirm &amp; pair</Text>}
+          {linking ? <ActivityIndicator color={Dome.onGold} size="small" /> : <Text style={pm.primaryTxt}>Confirm &amp; pair</Text>}
         </TouchableOpacity>
         <TouchableOpacity style={pm.linkBtn} onPress={onCancel} activeOpacity={0.7}><Text style={pm.linkTxt}>Not now</Text></TouchableOpacity>
       </View>
@@ -740,10 +837,10 @@ function PartnerModal({
         <Text style={pm.lead}>Enter your partner's invite code to pair up.</Text>
         <View style={pm.inputRow}>
           <TextInput style={pm.input} value={code} onChangeText={onCodeChange} placeholder="Invite code"
-            placeholderTextColor="rgba(13,13,18,0.25)" autoCapitalize="characters" autoCorrect={false} maxLength={8} />
+            placeholderTextColor={Dome.muted} autoCapitalize="characters" autoCorrect={false} maxLength={40} keyboardAppearance="dark" />
           <TouchableOpacity style={[pm.addBtn, (!code?.trim() || linking) && { opacity: 0.5 }]} disabled={!code?.trim() || linking}
             onPress={onRequest} activeOpacity={0.85}>
-            {linking ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="arrow-forward" size={16} color="#fff" />}
+            {linking ? <ActivityIndicator color={Dome.onGold} size="small" /> : <Ionicons name="arrow-forward" size={18} color={Dome.onGold} />}
           </TouchableOpacity>
         </View>
         {!!error && <Text style={pm.err}>{error}</Text>}
@@ -752,7 +849,7 @@ function PartnerModal({
   }
 
   return (
-    <BottomSheet visible={visible} onClose={onClose} sheetStyle={em.sheet} avoidKeyboard>
+    <BottomSheet visible={visible} onClose={onClose} sheetStyle={em.sheet} avoidKeyboard dome>
       <View style={em.handle} />
       <Text style={em.title}>Dance partner</Text>
       {body}
@@ -764,7 +861,8 @@ function PartnerModal({
 }
 
 export default function StatsScreen({ navigation, route }) {
-  const { setAvatarUri, setInitials } = useProfile();
+  const domeTop = useDomeTop();
+  const { setAvatarUri, setInitials, avatarUri, initials: profileInitials } = useProfile();
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const [isLoading, setIsLoading] = useState(true);
   const hasLoadedRef = useRef(false);
@@ -773,6 +871,7 @@ export default function StatsScreen({ navigation, route }) {
   // Which style the dashboard is showing. Seeded from the profile, then the
   // scope control drives it — it does NOT write back to the profile.
   const [dashCategory, setDashCategory] = useState(null);
+  const lastTrainCatRef = useRef(null);
   // Solo | Couple scope of the Stats dashboard — lifted here so the header can
   // name the dancer, or the pair.
   const [dashMode, setDashMode] = useState('solo');
@@ -785,7 +884,7 @@ export default function StatsScreen({ navigation, route }) {
     scrollToTop: () => contentScrollRef.current?.scrollTo({ y: 0, animated: true }),
   });
   const isParent = useIsParentAccount();
-  const tabBarSpace = useTabBarSpace();
+  const tabBarSpace = useDomeTabBarSpace();
   // Settings holds nothing a refresh would change: no pull there.
   const canPull = activeTab !== 'settings';
   const contentScrollRef = useRef(null);
@@ -816,6 +915,7 @@ export default function StatsScreen({ navigation, route }) {
     navigation.setParams({ open: undefined, category: undefined });
     const t = setTimeout(() => {
       if (open === 'studio') openStudioModal();
+      if (open === 'goal') openGoalModal();
       if (open === 'coach') {
         setCoachModal({ category: user?.dance_style === 'Latin & Ballroom' ? (cat === 'ballroom' ? 'ballroom' : 'latin') : null });
       }
@@ -849,8 +949,6 @@ export default function StatsScreen({ navigation, route }) {
   const [coachCode, setCoachCode] = useState('');
   const [coachLinking, setCoachLinking] = useState(false);
   const [coachLinkError, setCoachLinkError] = useState('');
-  const [pendingReviews, setPendingReviews] = useState(0);
-  const [isTrainer, setIsTrainer] = useState(false);
   const [latinCoach, setLatinCoach] = useState(null);
   const [ballroomCoach, setBallroomCoach] = useState(null);
   const [latinCode, setLatinCode] = useState('');
@@ -873,6 +971,37 @@ export default function StatsScreen({ navigation, route }) {
   const [partnerLinking, setPartnerLinking] = useState(false);
   const [partnerError, setPartnerError] = useState('');
   const [myPartnerCode, setMyPartnerCode] = useState('');
+  // A partner without the app, added as a guest (services/couple/guestPartner;
+  // stays { kind: 'none' } until GUEST_LIVE).
+  const [guestPartner, setGuestPartner] = useState(null); // { firstName, role, inviteCode, coupleId } | null
+  const [guestAddOpen, setGuestAddOpen] = useState(false);
+  const [guestBusy, setGuestBusy] = useState(false);
+  const [guestError, setGuestError] = useState('');
+  const [guestInviteOpen, setGuestInviteOpen] = useState(false);
+  const [guestInviteGuest, setGuestInviteGuest] = useState(null); // the guest row's { firstName, inviteCode }
+
+  async function loadGuestPartner() {
+    try {
+      const p = await getPartnerState();
+      setGuestPartner(p?.kind === 'guest' ? p : null);
+    } catch { /* keep what we show */ }
+  }
+  const coupleLooksGuest = isGuestCouple(couple);
+  useEffect(() => { if (activeTab === 'links' || coupleLooksGuest) loadGuestPartner(); }, [activeTab, coupleLooksGuest]);
+
+  async function handleAddGuest(firstName, role) {
+    if (isParent) return; // the sheet is never offered to a parent's account
+    setGuestBusy(true);
+    setGuestError('');
+    try {
+      await addGuestPartner(firstName, role);
+      await loadGuestPartner();
+      setGuestAddOpen(false);
+    } catch (e) {
+      setGuestError(e?.message || 'Could not add your partner.');
+    }
+    setGuestBusy(false);
+  }
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -908,22 +1037,6 @@ export default function StatsScreen({ navigation, route }) {
     const outgoingReq = ok ? (b.outgoingRequest ?? null) : undefined;
     const myCode = b.inviteCode ?? '';
 
-    // Trainer-only: count pending reviews
-    const trainerEmail = session?.user?.email;
-    if (isAdminEmail(trainerEmail)) {
-      setIsTrainer(true);
-      try {
-        const { count: pendingCount } = await supabase
-          .from('ai_training_candidates')
-          .select('id', { count: 'exact' })
-          .eq('reviewed', false);
-        setPendingReviews(pendingCount ?? 0);
-      } catch {}
-    } else {
-      setIsTrainer(false);
-      setPendingReviews(0);
-    }
-
     // A cold/slow backend can return null on the very first load (before any
     // cache exists) → the hero would show "Your Name". Retry getUser once
     // before settling for the placeholder.
@@ -932,6 +1045,14 @@ export default function StatsScreen({ navigation, route }) {
       resolvedUser = await withTimeout(getUser(), null);
     }
     if (resolvedUser) setUser(resolvedUser); // don't blank a cached user on a failed fetch
+    // A 2-style dancer's dashboard follows Train's style: seeded from it, and
+    // moved again whenever Train's toggle changed since the last load (a pick
+    // made here in between is kept until then).
+    if ((resolvedUser || user)?.dance_style === 'Latin & Ballroom'
+      && (trainCat === 'latin' || trainCat === 'ballroom') && trainCat !== lastTrainCatRef.current) {
+      lastTrainCatRef.current = trainCat;
+      setDashCategory(trainCat);
+    }
     if (resolvedUser?.name) {
       const ini = resolvedUser.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
       setInitials(ini);
@@ -972,6 +1093,10 @@ export default function StatsScreen({ navigation, route }) {
       AsyncStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify({
         user: resolvedUser ?? prevCache.user ?? null,
         myCoach: coachData ?? prevCache.myCoach ?? null,
+        // A 2-style dancer's per-style coaches, so a cold reopen names them
+        // at once (not "Add coach" until the bundle lands).
+        latinCoach: latinCoachData,
+        ballroomCoach: ballroomCoachData,
         couple: coupleData !== undefined ? coupleData : (prevCache.couple ?? null),
         // The avatar is cached too, so a cold reopen paints it instantly
         // instead of waiting on the (cold-start-slow) bundle.
@@ -996,6 +1121,13 @@ export default function StatsScreen({ navigation, route }) {
             const c = JSON.parse(raw);
             setUser(c.user);
             setMyCoach(c.myCoach ?? null);
+            // Paint the cached page on Train's style already (load() keeps it in step).
+            if (c.user?.dance_style === 'Latin & Ballroom') {
+              const tc = await AsyncStorage.getItem('train_category_filter').catch(() => null);
+              if (tc === 'latin' || tc === 'ballroom') { lastTrainCatRef.current = tc; setDashCategory(tc); }
+            }
+            if (c.latinCoach !== undefined) setLatinCoach(c.latinCoach);
+            if (c.ballroomCoach !== undefined) setBallroomCoach(c.ballroomCoach);
             if (c.avatar) setPhotoUri(c.avatar);            // photo instantly — don't wait on load()
             if (c.couple !== undefined) setCouple(c.couple); // show partnership instantly from cache
             setIsLoading(false);
@@ -1287,12 +1419,27 @@ export default function StatsScreen({ navigation, route }) {
   }
 
   // ── Partner pairing handlers ──
-  async function handleRequestPartner() {
+  // The partner field takes their 6-character app code (a pairing request) or
+  // a guest invite (THEO-4K7Q2X: the invite landing, then "Join").
+  async function handleRequestPartner(kindArg, codeArg) {
     if (!partnerCode.trim()) return;
+    const kind = kindArg || partnerCodeKind(partnerCode);
+    if (!kind) { setPartnerError(PARTNER_CODE_HINT); return; }
+    if (kind === 'guest') {
+      if (isParent) { setPartnerError('A parent’s account can’t join a couple. Your child joins with the code on their own account.'); return; }
+      const code = codeArg || normalizeInviteCode(partnerCode);
+      setPartnerError('');
+      setPartnerModalVisible(false);
+      setPartnerCode('');
+      // After the sheet's Modal is gone: iOS drops a screen presented while a
+      // Modal is still being dismissed.
+      setTimeout(() => navigation.navigate('InviteLinked', { code }), 500);
+      return;
+    }
     setPartnerLinking(true);
     setPartnerError('');
     try {
-      await requestPartnerByCode(partnerCode);
+      await requestPartnerByCode(codeArg || partnerCode.trim().toUpperCase());
       setPartnerCode('');
       setPartnerOutgoing(await getOutgoingPartnerRequest().catch(() => null));
     } catch (e) {
@@ -1423,7 +1570,12 @@ export default function StatsScreen({ navigation, route }) {
 
   const isDual = user?.dance_style === 'Latin & Ballroom';
 
-  const paired = !!couple;
+  // A couple whose partner has no account (a guest) is not a linked partner:
+  // no "Partner" row, no couple settings to propose to nobody — the guest row
+  // with Invite. The bundle says so (couple.isGuest / couple.guest); a couple
+  // without a partner id is one too.
+  const guestCouple = coupleLooksGuest;
+  const paired = !!couple && !guestCouple;
 
 
 
@@ -1431,7 +1583,9 @@ export default function StatsScreen({ navigation, route }) {
 
   // Partnership rectangle rows — dance types + leader/follower, plus pending state
   const myFirst = user?.name ? user.name.split(' ')[0] : 'You';
-  const partnerFirst = couple?.partner?.name ? couple.partner.name.split(' ')[0] : 'Partner';
+  const partnerFirst = guestCouple
+    ? ((couple?.guest?.firstName || couple?.guest?.first_name || guestPartner?.firstName || '').split(' ')[0] || 'Partner')
+    : (couple?.partner?.name ? couple.partner.name.split(' ')[0] : 'Partner');
   const stylesLabel = couple
     ? ([couple.doesLatin && 'Latin', couple.doesBallroom && 'Ballroom'].filter(Boolean).join(' & ') || '—')
     : '—';
@@ -1456,56 +1610,38 @@ export default function StatsScreen({ navigation, route }) {
   }
 
   return (
-    <View style={{ flex: 1 }}>
-      <LinearGradient
-        colors={['#F7F6F3', '#F4EFDC', '#F9DF9B']}
-        locations={[0, 0.55, 1]}
-        start={{ x: 0.1, y: 0 }}
-        end={{ x: 0.95, y: 1 }}
-        style={StyleSheet.absoluteFillObject}
-      />
-      <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+    <View style={{ flex: 1, backgroundColor: Dome.bg }}>
+      <DomeBackground />
+      <SafeAreaView style={[styles.safe, { paddingTop: domeTop }]} edges={['left', 'right']}>
         <Animated.View style={{ flex: 1, opacity: fadeAnim }}>
-          <TabHeader
-            navigation={navigation}
-            style={styles.header}
-            hideChildNudge={activeTab === 'settings'}
-            lead={(
-              <StyleTitle
-                label={dashCat === 'ballroom' ? 'Ballroom' : 'Latin'}
-                category={dashCat}
-                canSwitch={user?.dance_style === 'Latin & Ballroom'}
-                onSelect={setDashCategory}
-                sub={headerSub}
+          {/* Stats: the tab's top bar, whose Links and Settings buttons open the
+              other two views (PROFILE { tab }). Links and Settings: a way back. */}
+          <View style={styles.header}>
+            {activeTab === 'stats' ? (
+              <TabHeader
+                navigation={navigation}
+                dome
+                lead={(
+                  <StyleTitle
+                    dark
+                    label={dashCat === 'ballroom' ? 'Ballroom' : 'Latin'}
+                    category={dashCat}
+                    canSwitch={user?.dance_style === 'Latin & Ballroom'}
+                    onSelect={setDashCategory}
+                    sub={headerSub}
+                  />
+                )}
               />
-            )}
-            right={(
-              <View style={styles.heroActs}>
-                <TouchableOpacity
-                  style={[styles.heroActBtn, activeTab === 'links' && styles.heroActOn]}
-                  onPress={() => setActiveTab(activeTab === 'links' ? 'stats' : 'links')}
-                  accessibilityRole="button"
-                  accessibilityLabel="Links: your coach and partner"
-                >
-                  <Ionicons name="link-outline" size={18} color={activeTab === 'links' ? '#FFFFFF' : '#141311'} />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.heroActBtn, activeTab === 'settings' && styles.heroActOn]}
-                  onPress={() => setActiveTab(activeTab === 'settings' ? 'stats' : 'settings')}
-                  accessibilityRole="button"
-                  accessibilityLabel="Settings"
-                >
-                  <Ionicons name="options-outline" size={18} color={activeTab === 'settings' ? '#FFFFFF' : '#141311'} />
-                </TouchableOpacity>
+            ) : (
+              <View style={styles.backRow}>
+                <BackPill label="Stats" onPress={() => setActiveTab('stats')} />
               </View>
             )}
-          />
+          </View>
 
           {/* ── Per-tab scrollable content ── The cards dissolve as they slide
               under the header and behind the floating tab bar: a real alpha
-              mask, since the page behind is a gradient, not a flat colour. The
-              mask starts EDGE_FADE above its slot and the content starts
-              EDGE_FADE lower, so at rest nothing sits in the fade. */}
+              mask, since the page behind is a gradient, not a flat colour. */}
           {/* Pull to refresh draws the InBetween mark in the gap the pull opens,
               behind the content (iOS; Android keeps its native spinner). */}
           {pull.ios && canPull ? (
@@ -1516,7 +1652,7 @@ export default function StatsScreen({ navigation, route }) {
             </View>
           ) : null}
           <MaskedView
-            style={[styles.content, { marginTop: -EDGE_FADE }]}
+            style={styles.content}
             maskElement={
               <View style={{ flex: 1 }}>
                 <LinearGradient colors={['transparent', '#000']} style={{ height: EDGE_FADE }} />
@@ -1532,66 +1668,102 @@ export default function StatsScreen({ navigation, route }) {
           <ScrollView
             ref={contentScrollRef}
             style={styles.content}
-            contentContainerStyle={[styles.contentInner, { paddingTop: CONTENT_TOP + EDGE_FADE, paddingBottom: CONTENT_BOTTOM + tabBarSpace }]}
+            contentContainerStyle={[styles.contentInner, { paddingTop: CONTENT_TOP, paddingBottom: CONTENT_BOTTOM + tabBarSpace }]}
             showsVerticalScrollIndicator={false}
             overScrollMode="never"
             {...(canPull ? pull.scrollProps : null)}
             refreshControl={pull.ios || !canPull ? undefined : (
-              <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={['#E8B530']} />
+              <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={Dome.gold} colors={[Dome.gold]} />
             )}
           >
             {activeTab === 'links' && (
               <View style={styles.tabBody}>
-                <SecLabel text="Your coach" />
-                {isDual ? (
-                  <>
+                <Text style={styles.pageTitle}>Your links</Text>
+
+                <SecLabel text={isDual ? 'Coaches' : 'Coach'} />
+                <Group inset={74}>
+                  {isDual ? [
                     <CoachListRow
+                      key="latin"
                       category="Latin"
                       coach={latinCoach}
                       onPress={() => setCoachModal({ category: 'latin' })}
-                    />
+                    />,
                     <CoachListRow
+                      key="ballroom"
                       category="Ballroom"
                       coach={ballroomCoach}
                       onPress={() => setCoachModal({ category: 'ballroom' })}
+                    />,
+                  ] : (
+                    <CoachListRow
+                      category={user?.dance_style || 'Coach'}
+                      coach={myCoach}
+                      onPress={() => setCoachModal({ category: null })}
                     />
-                  </>
-                ) : (
-                  <CoachListRow
-                    category={user?.dance_style || 'Coach'}
-                    coach={myCoach}
-                    onPress={() => setCoachModal({ category: null })}
-                  />
-                )}
+                  )}
+                </Group>
 
-                <SecLabel text="Partnership" />
-                <PartnerListRow
-                  couple={couple}
-                  incoming={partnerIncoming}
-                  outgoing={partnerOutgoing}
-                  onPress={() => { setPartnerError(''); setPartnerModalVisible(true); }}
-                />
+                {(() => {
+                  const pending = !couple && (!!partnerIncoming || !!partnerOutgoing);
+                  const g = couple?.guest || {};
+                  const guest = guestCouple
+                    ? {
+                      firstName: g.firstName || g.first_name || guestPartner?.firstName || (couple.partner?.name !== 'Partner' ? couple.partner?.name : null),
+                      role: g.role || guestPartner?.role || null,
+                      inviteCode: g.inviteCode || g.invite_code || guestPartner?.inviteCode || null,
+                    }
+                    : (!couple && !pending ? guestPartner : null);
+                  const openPartner = () => { setPartnerError(''); setPartnerModalVisible(true); };
+                  return (
+                    <PartnerSection count={paired || guest ? 1 : 0}>
+                      {paired ? (
+                        <LinkedPartnerRow
+                          name={couple.partner?.name}
+                          since={couple.createdAt}
+                          styles={[couple.doesLatin && 'Latin', couple.doesBallroom && 'Ballroom'].filter(Boolean).join(' & ')}
+                          onPress={openPartner}
+                        />
+                      ) : pending ? (
+                        <PartnerListRow
+                          couple={null}
+                          incoming={partnerIncoming}
+                          outgoing={partnerOutgoing}
+                          onPress={openPartner}
+                        />
+                      ) : guest ? (
+                        <GuestPartnerRow
+                          firstName={guest.firstName}
+                          role={guest.role}
+                          onInvite={() => { setGuestInviteGuest(guest); setGuestInviteOpen(true); }}
+                        />
+                      ) : (
+                        <NoPartnerRow onPress={openPartner} />
+                      )}
+                    </PartnerSection>
+                  );
+                })()}
 
                 {paired && (
                   <>
                     {hasPendingChange && pendingChangeMine && (
                       <View style={cc.waitBanner}>
-                        <Ionicons name="time-outline" size={16} color="#A8801A" />
+                        <Ionicons name="time-outline" size={18} color={Dome.gold} />
                         <Text style={cc.waitTxt} numberOfLines={2}>Waiting for {partnerFirst} to approve your change.</Text>
-                        <TouchableOpacity onPress={handleCancelCoupleChange} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                        <TouchableOpacity onPress={handleCancelCoupleChange} style={cc.waitCancelBtn} accessibilityRole="button">
                           <Text style={cc.waitCancel}>Cancel</Text>
                         </TouchableOpacity>
                       </View>
                     )}
                     {hasPendingChange && !pendingChangeMine && (
-                      <TouchableOpacity style={cc.reviewBanner} onPress={() => setCoupleReviewVisible(true)} activeOpacity={0.85}>
-                        <Ionicons name="people-circle-outline" size={18} color="#2E4670" />
+                      <TouchableOpacity style={cc.reviewBanner} onPress={() => setCoupleReviewVisible(true)} activeOpacity={0.85} accessibilityRole="button">
+                        <Ionicons name="people-circle-outline" size={20} color={Dome.blueSoft} />
                         <Text style={cc.reviewTxt} numberOfLines={2}>{partnerFirst} proposed a change</Text>
                         <View style={cc.reviewBtn}><Text style={cc.reviewBtnTxt}>Review</Text></View>
                       </TouchableOpacity>
                     )}
 
-                    <View style={[set.card, { marginTop: 4 }]}>
+                    <Group inset={74} style={{ marginTop: 12 }}>
                       <SettingRow
                         icon="musical-notes-outline"
                         label="Dance types"
@@ -1605,31 +1777,32 @@ export default function StatsScreen({ navigation, route }) {
                         icon="swap-horizontal-outline"
                         label="Roles"
                         value={rolesLabel}
-                        isLast
                         onPress={() => {
                           if (hasPendingChange) { Alert.alert('Change pending', 'A change is already awaiting approval. Resolve it first.'); return; }
                           setCoupleEditModal('roles');
                         }}
                       />
-                    </View>
+                    </Group>
 
                     {(couple.doesLatin || couple.doesBallroom) && (
                       <>
                         <SecLabel text="Couple coaches" />
-                        {couple.doesLatin && (
-                          <CoupleCoachStatusRow
-                            category="Latin"
-                            coach={couple.latinCoupleCoach}
-                            onPress={() => setCoupleCoachModal({ category: 'latin' })}
-                          />
-                        )}
-                        {couple.doesBallroom && (
-                          <CoupleCoachStatusRow
-                            category="Ballroom"
-                            coach={couple.ballroomCoupleCoach}
-                            onPress={() => setCoupleCoachModal({ category: 'ballroom' })}
-                          />
-                        )}
+                        <Group inset={74}>
+                          {couple.doesLatin && (
+                            <CoupleCoachStatusRow
+                              category="Latin"
+                              coach={couple.latinCoupleCoach}
+                              onPress={() => setCoupleCoachModal({ category: 'latin' })}
+                            />
+                          )}
+                          {couple.doesBallroom && (
+                            <CoupleCoachStatusRow
+                              category="Ballroom"
+                              coach={couple.ballroomCoupleCoach}
+                              onPress={() => setCoupleCoachModal({ category: 'ballroom' })}
+                            />
+                          )}
+                        </Group>
                       </>
                     )}
                   </>
@@ -1638,7 +1811,7 @@ export default function StatsScreen({ navigation, route }) {
             )}
 
             {activeTab === 'stats' && (
-              <View style={styles.tabBody}>
+              <View>
                 <ProfileDashboard
                   user={user}
                   category={dashCat}
@@ -1652,133 +1825,113 @@ export default function StatsScreen({ navigation, route }) {
 
             {activeTab === 'settings' && (
               <View style={styles.tabBody}>
+                {/* Account — name, email and photo, the sheet the avatar opens. */}
+                <TouchableOpacity
+                  style={styles.account}
+                  onPress={openEdit}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Account: ${me?.name || 'your account'}${me?.email ? `, ${me.email}` : ''}. Edit name, email and photo`}
+                >
+                  {avatarUri ? (
+                    <Image source={{ uri: avatarUri }} style={styles.accountPhoto} />
+                  ) : (
+                    <Glass radius={30} style={styles.accountPhoto}>
+                      <Text style={styles.accountInitials}>
+                        {profileInitials || (me?.name || '').split(' ').filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || 'ME'}
+                      </Text>
+                    </Glass>
+                  )}
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.accountName} numberOfLines={2}>{me?.name || 'Account'}</Text>
+                    <Text style={styles.accountSub} numberOfLines={1}>
+                      {me?.email || (account ? 'Your account — not your child’s' : 'Name, email and photo')}
+                    </Text>
+                    {account && me?.email ? <Text style={styles.accountSub} numberOfLines={1}>Your account — not your child’s</Text> : null}
+                  </View>
+                  <Glass radius={20} style={styles.editPill}>
+                    <LineIcon size={15} strokeWidth={2} d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5zM14.5 6l3 3" />
+                    <Text style={styles.editPillTxt}>Edit</Text>
+                  </Glass>
+                </TouchableOpacity>
+
                 {/* A parent account whose child wasn't created (sign-up cut short) can still add one. */}
                 {isParent && children.length === 0 && (
                   <>
                     <SecLabel text="Your child" />
                     <Text style={styles.noChildText}>Your child’s profile isn’t set up yet. Add them to start following their training.</Text>
-                    <TouchableOpacity style={styles.addChildBtn} onPress={() => setAddChild(true)} activeOpacity={0.8}>
-                      <Ionicons name="add" size={16} color="#8F6410" />
-                      <Text style={styles.addChildText}>Add a child</Text>
-                    </TouchableOpacity>
+                    <GhostButton label="Add a child" icon="add" full onPress={() => setAddChild(true)} style={styles.addChildBtn} />
                   </>
                 )}
                 {children.length > 0 && (
                   <>
                     <SecLabel text={children.length > 1 ? 'Children' : 'Your child'} />
-                    <View style={set.card}>
-                      {children.map((c, i) => (
-                        <TouchableOpacity
+                    <Group inset={74}>
+                      {children.map((c) => (
+                        <SettingRow
                           key={c.id}
-                          style={[set.row, i < children.length - 1 && set.rowBorder]}
+                          icon="person-outline"
+                          label={c.name}
+                          value={c.active ? 'Following' : c.danceStyle || ''}
                           onPress={() => switchChild(c.id)}
-                          activeOpacity={0.7}
                           accessibilityRole="radio"
                           accessibilityState={{ selected: c.active }}
-                        >
-                          <Text style={set.label}>{c.name}</Text>
-                          <Text style={set.value}>{c.active ? 'Following' : c.danceStyle || ''}</Text>
-                          <Ionicons name={c.active ? 'checkmark-circle' : 'ellipse-outline'}
-                            size={17} color={c.active ? '#8F6410' : '#B9B3A5'} />
-                        </TouchableOpacity>
+                          right={(
+                            <Ionicons name={c.active ? 'checkmark-circle' : 'ellipse-outline'}
+                              size={22} color={c.active ? Dome.gold : Dome.muted} />
+                          )}
+                        />
                       ))}
-                    </View>
+                    </Group>
                     {/* Each child's own phone, right under whom you follow. */}
                     <View style={{ marginTop: 12 }}>
                       {children.map((c) => <ChildPhoneCard key={`phone-${c.id}`} child={c} />)}
                     </View>
-                    <TouchableOpacity style={styles.addChildBtn} onPress={() => setAddChild(true)} activeOpacity={0.8}>
-                      <Ionicons name="add" size={16} color="#8F6410" />
-                      <Text style={styles.addChildText}>Add a child</Text>
-                    </TouchableOpacity>
+                    <GhostButton label="Add a child" icon="add" full onPress={() => setAddChild(true)} style={styles.addChildBtn} />
 
                     {/* always here, never behind a menu: withdrawing is a right */}
                     <SecLabel text="Permission" />
-                    <View style={set.card}>
-                      {children.map((c, i) => (
-                        <TouchableOpacity
+                    <Group inset={74}>
+                      {children.map((c) => (
+                        <SettingRow
                           key={`withdraw-${c.id}`}
-                          style={[set.row, i < children.length - 1 && set.rowBorder]}
+                          icon="trash-outline"
+                          danger
+                          label={withdrawing === c.id ? 'Deleting…' : 'Withdraw permission and delete all data'}
+                          value={children.length > 1 ? c.name : null}
                           onPress={() => confirmWithdraw(c)}
                           disabled={withdrawing === c.id}
-                          activeOpacity={0.7}
-                          accessibilityRole="button"
-                        >
-                          <View style={{ flex: 1, minWidth: 0 }}>
-                            <Text style={styles.withdrawText}>
-                              {withdrawing === c.id ? 'Deleting…' : 'Withdraw permission and delete all data'}
-                            </Text>
-                            {children.length > 1 && <Text style={styles.withdrawSub}>{c.name}</Text>}
-                          </View>
-                        </TouchableOpacity>
+                          right={<View />}
+                        />
                       ))}
-                    </View>
+                    </Group>
                   </>
                 )}
 
-                <SecLabel text="Account" />
-                <View style={set.card}>
-                  <SettingRow label={me?.name || 'Account'}
-                    value={account ? 'Your account — not your child’s' : 'Name, email and photo'}
-                    onPress={openEdit} isLast />
-                </View>
+                <Group inset={74} style={{ marginTop: 12 }}>
+                  <SettingRow icon="style" label="Dance style" value={user?.dance_style} onPress={openStyleModal} />
+                  <SettingRow icon="flag-outline" label="Weekly goal" value={`${user?.weekly_goal_minutes ?? 60} min`} onPress={openGoalModal} />
+                  <SettingRow icon="business-outline" label="Dance studio" value={user?.studio?.name} onPress={openStudioModal} />
+                </Group>
 
-                <SecLabel text="Training" />
-                <View style={set.card}>
-                  <SettingRow label="Dance style" value={user?.dance_style} onPress={openStyleModal} />
-                  <SettingRow label="Weekly goal" value={`${user?.weekly_goal_minutes ?? 60} min`} onPress={openGoalModal} />
-                  <SettingRow label="Dance studio" value={user?.studio?.name} onPress={openStudioModal} isLast />
-                </View>
-
-                <SecLabel text="Notifications" />
-                <View style={set.card}>
+                <Group inset={74} style={{ marginTop: 12 }}>
                   <SettingRow
-                    label="Notification settings"
+                    icon="bell"
+                    label="Notifications"
                     value="From your coach, lessons, delivery"
                     onPress={() => navigation.navigate('NotificationSettings', { coachName: myCoach?.name || latinCoach?.name || ballroomCoach?.name || null })}
-                    isLast
                   />
-                </View>
+                  {!isParent && (
+                    <SettingRow
+                      icon="heart"
+                      label="Health data in lessons"
+                      value={healthState === 'withdrawn' ? 'Withdrawn' : healthState === 'given' ? 'Given' : 'Not given'}
+                      onPress={toggleHealthConsent}
+                    />
+                  )}
+                </Group>
 
-                {!isParent && (
-                  <>
-                    <SecLabel text="Permission" />
-                    <View style={set.card}>
-                      <SettingRow
-                        label="Health data in lessons"
-                        value={healthState === 'withdrawn' ? 'Withdrawn' : healthState === 'given' ? 'Given' : 'Not given'}
-                        onPress={toggleHealthConsent}
-                        isLast
-                      />
-                    </View>
-                  </>
-                )}
-
-                {isTrainer && pendingReviews > 0 && (
-                  <TouchableOpacity
-                    style={styles.trainerReviewBtn}
-                    onPress={() => navigation.navigate('TrainerReview')}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.trainerReviewText}>
-                      {`🧠 ${pendingReviews} focus point${pendingReviews === 1 ? '' : 's'} to review`}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-
-                {isTrainer && (
-                  <TouchableOpacity
-                    style={styles.trainerStudentsBtn}
-                    onPress={() => navigation.navigate('TrainerStudents')}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.trainerStudentsText}>
-                      {'📊  Students & scores'}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-
-                <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.7}>
+                <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.7} accessibilityRole="button">
                   <Text style={styles.logoutText}>Log out</Text>
                 </TouchableOpacity>
               </View>
@@ -1788,6 +1941,7 @@ export default function StatsScreen({ navigation, route }) {
 
           {/* Account (photo, name, email) — the same sheet the header avatar opens. */}
           <AccountSheet
+            dome
             visible={accountOpen}
             onClose={() => setAccountOpen(false)}
             onSaved={({ name }) => {
@@ -1797,81 +1951,101 @@ export default function StatsScreen({ navigation, route }) {
           />
 
           {/* Dance style / Weekly goal / Dance studio — one sheet, focused per mode */}
-          <BottomSheet visible={!!profileModal} onClose={() => setProfileModal(null)} sheetStyle={em.sheet} avoidKeyboard>
+          <BottomSheet visible={!!profileModal} onClose={() => setProfileModal(null)} sheetStyle={em.sheet} avoidKeyboard dome>
                   <View style={em.handle} />
 
                   {profileModal === 'style' && (
                     <>
-                      <Text style={em.title}>Dance style</Text>
-                      <View style={em.field}>
-                        <View style={em.pillRow}>
-                          {['Latin', 'Ballroom', 'Latin & Ballroom'].map((s) => (
-                            <TouchableOpacity
-                              key={s}
-                              style={[em.pill, editStyle === s && em.pillActive]}
-                              onPress={() => setEditStyle(s)}
-                              activeOpacity={0.75}
+                      <Text style={em.h1}>Dance style</Text>
+                      <Text style={em.lead}>Your focus points and stats follow the style you pick.</Text>
+                      <View style={em.radios} accessibilityRole="radiogroup">
+                        {STYLE_CHOICES.map((c) => {
+                          const on = editStyle === c.key;
+                          return (
+                            <DomeCard
+                              key={c.key}
+                              tone={on ? 'warm' : 'cool'}
+                              radius={26}
+                              style={[em.radio, on && em.radioOn]}
+                              contentStyle={em.radioIn}
+                              onPress={() => setEditStyle(c.key)}
+                              accessibilityRole="radio"
+                              accessibilityLabel={`${c.label}. ${c.sub}${on ? '. Selected' : ''}`}
                             >
-                              <Text style={[em.pillText, editStyle === s && em.pillTextActive]}>{s}</Text>
-                            </TouchableOpacity>
-                          ))}
-                        </View>
+                              <View style={{ flex: 1 }}>
+                                <Text style={em.radioLabel}>{c.label}</Text>
+                                <Text style={em.radioSub}>{c.sub}</Text>
+                              </View>
+                              {on ? (
+                                <View style={em.tickOn}><LineIcon size={13} color="#000000" strokeWidth={3.2} d="M5 12.5l4.5 4.5L19 7.5" /></View>
+                              ) : (
+                                <View style={em.tickOff} />
+                              )}
+                            </DomeCard>
+                          );
+                        })}
                       </View>
-                      <TouchableOpacity style={em.saveBtn} onPress={handleSaveStyle} activeOpacity={0.88} disabled={saving || !editStyle}>
-                        <Text style={em.saveBtnText}>{saving ? 'Saving…' : 'Save'}</Text>
-                      </TouchableOpacity>
+                      <GoldButton label={saving ? 'Saving…' : 'Save'} full height={58} onPress={handleSaveStyle} disabled={saving || !editStyle} />
                     </>
                   )}
 
-                  {profileModal === 'goal' && (
-                    <>
-                      <Text style={em.title}>Weekly goal</Text>
-                      <View style={em.field}>
-                        <View style={em.pillRow}>
-                          {[60, 90, 120, 150, 180, 240].map((g) => (
-                            <TouchableOpacity
-                              key={g}
-                              style={[em.pill, editGoal === g && em.pillActive]}
-                              onPress={() => setEditGoal(g)}
-                              activeOpacity={0.75}
-                            >
-                              <Text style={[em.pillText, editGoal === g && em.pillTextActive]}>{g} min</Text>
-                            </TouchableOpacity>
-                          ))}
+                  {profileModal === 'goal' && (() => {
+                    const less = [...GOAL_CHOICES].reverse().find((g) => g < editGoal);
+                    const more = GOAL_CHOICES.find((g) => g > editGoal);
+                    return (
+                      <>
+                        <Text style={em.h1}>Weekly goal</Text>
+                        <Text style={em.lead}>The minutes you want to train each week.</Text>
+                        <View style={em.stepper}>
+                          <TouchableOpacity
+                            onPress={() => less != null && setEditGoal(less)}
+                            disabled={less == null}
+                            activeOpacity={0.75}
+                            accessibilityRole="button"
+                            accessibilityLabel="Less"
+                            style={less == null && { opacity: 0.35 }}
+                          >
+                            <Glass radius={30} style={em.stepBtn}><Text style={em.stepSign}>−</Text></Glass>
+                          </TouchableOpacity>
+                          <Text style={em.stepNum} allowFontScaling={false} accessibilityLiveRegion="polite">{editGoal}</Text>
+                          <TouchableOpacity
+                            onPress={() => more != null && setEditGoal(more)}
+                            disabled={more == null}
+                            activeOpacity={0.75}
+                            accessibilityRole="button"
+                            accessibilityLabel="More"
+                            style={more == null && { opacity: 0.35 }}
+                          >
+                            <Glass radius={30} style={em.stepBtn}><Text style={em.stepSign}>+</Text></Glass>
+                          </TouchableOpacity>
                         </View>
-                      </View>
-                      <Text style={em.studioNote}>
-                        Minutes of practice a week. Your dashboard compares this week against it.
-                      </Text>
-                      <TouchableOpacity style={em.saveBtn} onPress={handleSaveGoal} activeOpacity={0.88} disabled={saving}>
-                        <Text style={em.saveBtnText}>{saving ? 'Saving…' : 'Save'}</Text>
-                      </TouchableOpacity>
-                    </>
-                  )}
+                        <Text style={em.stepUnit}>minutes a week</Text>
+                        <GoldButton label={saving ? 'Saving…' : 'Save'} full height={58} onPress={handleSaveGoal} disabled={saving} style={{ marginTop: 32 }} />
+                      </>
+                    );
+                  })()}
 
                   {profileModal === 'studio' && (
                     <>
-                      <Text style={em.title}>Dance studio</Text>
-                      <View style={em.field}>
-                        <Text style={em.fieldLabel}>Main studio</Text>
-                        <StudioPicker value={editStudio} onChange={setEditStudio} />
-                      </View>
-                      <Text style={em.studioNote}>
+                      <Text style={em.h1}>Dance studio</Text>
+                      <Text style={em.lead}>
                         Changing your studio removes access to your current studio's group classes.
                       </Text>
-                      <TouchableOpacity style={em.saveBtn} onPress={handleSaveStudio} activeOpacity={0.88} disabled={saving}>
-                        <Text style={em.saveBtnText}>{saving ? 'Saving…' : 'Save'}</Text>
-                      </TouchableOpacity>
+                      <View style={[em.field, { marginTop: 22 }]}>
+                        <Text style={em.fieldLabel}>Main studio</Text>
+                        <StudioPicker value={editStudio} onChange={setEditStudio} dome />
+                      </View>
+                      <GoldButton label={saving ? 'Saving…' : 'Save'} full height={58} onPress={handleSaveStudio} disabled={saving} />
                     </>
                   )}
 
-                  <TouchableOpacity style={em.cancelBtn} onPress={() => setProfileModal(null)} activeOpacity={0.7}>
+                  <TouchableOpacity style={em.cancelBtn} onPress={() => setProfileModal(null)} activeOpacity={0.7} accessibilityRole="button">
                     <Text style={em.cancelBtnText}>Cancel</Text>
                   </TouchableOpacity>
           </BottomSheet>
 
           {/* Coach Linking Modal — opens when tapping a teacher slot */}
-          <BottomSheet visible={!!coachModal} onClose={() => setCoachModal(null)} sheetStyle={em.sheet} avoidKeyboard>
+          <BottomSheet visible={!!coachModal} onClose={() => setCoachModal(null)} sheetStyle={em.sheet} avoidKeyboard dome>
                   <View style={em.handle} />
                   <Text style={em.title}>
                     {coachModal?.category === 'latin' ? 'Latin Teacher'
@@ -1917,7 +2091,7 @@ export default function StatsScreen({ navigation, route }) {
           </BottomSheet>
 
           {/* Couple-coach Modal — opens when tapping a couple-coach row */}
-          <BottomSheet visible={!!coupleCoachModal} onClose={() => setCoupleCoachModal(null)} sheetStyle={em.sheet} avoidKeyboard>
+          <BottomSheet visible={!!coupleCoachModal} onClose={() => setCoupleCoachModal(null)} sheetStyle={em.sheet} avoidKeyboard dome>
                   <View style={em.handle} />
                   {coupleCoachModal && (
                     <CoupleCoachSheet
@@ -1933,7 +2107,7 @@ export default function StatsScreen({ navigation, route }) {
           </BottomSheet>
 
           {/* Couple change Modal — propose new dance types / leader (partner-approved) */}
-          <BottomSheet visible={!!coupleEditModal} onClose={() => setCoupleEditModal(null)} sheetStyle={em.sheet} avoidKeyboard>
+          <BottomSheet visible={!!coupleEditModal} onClose={() => setCoupleEditModal(null)} sheetStyle={em.sheet} avoidKeyboard dome>
                   <View style={em.handle} />
                   {coupleEditModal && couple && (
                     <CoupleEditSheet
@@ -1952,7 +2126,7 @@ export default function StatsScreen({ navigation, route }) {
           </BottomSheet>
 
           {/* Couple change review Modal — partner approves / declines a staged change */}
-          <BottomSheet visible={coupleReviewVisible} onClose={() => setCoupleReviewVisible(false)} sheetStyle={em.sheet} avoidKeyboard>
+          <BottomSheet visible={coupleReviewVisible} onClose={() => setCoupleReviewVisible(false)} sheetStyle={em.sheet} avoidKeyboard dome>
                   <View style={em.handle} />
                   {coupleReviewVisible && couple?.pendingChange && (
                     <CoupleReviewSheet
@@ -1967,9 +2141,43 @@ export default function StatsScreen({ navigation, route }) {
                   </TouchableOpacity>
           </BottomSheet>
 
-          {/* ── Partner pairing modal ── */}
+          {/* ── Partner: no partner yet → their code / your code / add a guest ── */}
+          <DancePartnerSheet
+            visible={partnerModalVisible && !couple && !partnerIncoming && !partnerOutgoing}
+            onClose={() => setPartnerModalVisible(false)}
+            code={partnerCode}
+            onCodeChange={(t) => setPartnerCode(t.toUpperCase())}
+            onRequest={handleRequestPartner}
+            linking={partnerLinking}
+            error={partnerError}
+            myCode={myPartnerCode}
+            // a parent's account never adds a guest (it would pair the parent)
+            showGuest={GUEST_LIVE && !isParent}
+            onAddGuest={() => {
+              setPartnerModalVisible(false);
+              setGuestError('');
+              // After the first sheet's Modal is gone: iOS drops a Modal
+              // presented while another is still being dismissed.
+              setTimeout(() => setGuestAddOpen(true), 500);
+            }}
+          />
+          <AddGuestSheet
+            visible={guestAddOpen}
+            onClose={() => setGuestAddOpen(false)}
+            onAdd={handleAddGuest}
+            busy={guestBusy}
+            error={guestError}
+          />
+          <InviteGuestSheet
+            visible={guestInviteOpen}
+            onClose={() => setGuestInviteOpen(false)}
+            firstName={(guestInviteGuest || guestPartner)?.firstName}
+            inviteCode={(guestInviteGuest || guestPartner)?.inviteCode}
+          />
+
+          {/* ── Partner pairing modal (a request in flight, or paired) ── */}
           <PartnerModal
-            visible={partnerModalVisible}
+            visible={partnerModalVisible && (!!couple || !!partnerIncoming || !!partnerOutgoing)}
             onClose={() => setPartnerModalVisible(false)}
             couple={couple}
             incoming={partnerIncoming}
@@ -2017,213 +2225,127 @@ export default function StatsScreen({ navigation, route }) {
   );
 }
 
+// The dark sheet surface every sheet of this screen sits on.
+const SHEET = {
+  backgroundColor: Dome.glassBottom,
+  borderTopLeftRadius: Dome.radiusCard,
+  borderTopRightRadius: Dome.radiusCard,
+  borderWidth: 1,
+  borderBottomWidth: 0,
+  borderColor: Dome.border,
+};
+// A dark text field.
+const FIELD = {
+  backgroundColor: Dome.ghostFill,
+  borderWidth: 1,
+  borderColor: Dome.border,
+  borderRadius: 16,
+};
+// The gold pill (a solid stand-in for GoldButton where a spinner sits inside).
+const GOLD_PILL = {
+  backgroundColor: Dome.gold,
+  borderRadius: 999,
+  alignItems: 'center',
+  justifyContent: 'center',
+};
+
 const ac = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(10,10,10,0.45)', justifyContent: 'center', paddingHorizontal: 26 },
-  sheet: { backgroundColor: '#FFFFFF', borderRadius: 22, padding: 22 },
-  title: { fontFamily: Fonts.extraBold, fontSize: 21, letterSpacing: -0.5, color: '#141311' },
-  sub: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: '#6B6656', marginTop: 6 },
-  label: { fontFamily: Fonts.medium, fontSize: 10.5, letterSpacing: 1.4, color: '#6B6656', marginTop: 20, marginBottom: 8 },
-  field: { borderWidth: 1, borderColor: 'rgba(20,19,17,0.14)', borderRadius: 12, height: 50, paddingHorizontal: 14, justifyContent: 'center' },
-  input: { fontFamily: Fonts.regular, fontSize: 15.5, color: '#141311', padding: 0 },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', paddingHorizontal: 20 },
+  sheet: { backgroundColor: Dome.glassBottom, borderRadius: Dome.radiusCard, borderWidth: 1, borderColor: Dome.border, padding: 22 },
+  title: { fontFamily: Fonts.medium, fontSize: 24, lineHeight: 29, letterSpacing: -0.3, color: Dome.fg1 },
+  sub: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, marginTop: 6 },
+  label: { fontFamily: Fonts.medium, fontSize: 13, letterSpacing: 0.6, color: Dome.fg2, marginTop: 20, marginBottom: 8 },
+  field: { ...FIELD, height: 52, paddingHorizontal: 16, justifyContent: 'center' },
+  input: { fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg1, padding: 0 },
   styles: { flexDirection: 'row', gap: 8 },
-  chip: { flex: 1, borderWidth: 1, borderColor: 'rgba(20,19,17,0.14)', borderRadius: 999, paddingVertical: 11, alignItems: 'center' },
-  chipOn: { borderWidth: 2, borderColor: '#E2AA20', paddingVertical: 10 },
-  chipT: { fontFamily: Fonts.regular, fontSize: 13, color: '#141311' },
-  chipTOn: { fontFamily: Fonts.semiBold },
-  err: { fontFamily: Fonts.medium, fontSize: 13, lineHeight: 18, color: '#A3281B', marginTop: 14 },
-  save: { marginTop: 22, height: 52, borderRadius: 999, backgroundColor: '#E2AA20', alignItems: 'center', justifyContent: 'center' },
+  chip: { flex: 1, borderWidth: 1, borderColor: Dome.border, backgroundColor: Dome.ghostFill, borderRadius: 999, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  chipOn: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
+  chipT: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  chipTOn: { fontFamily: Fonts.semiBold, color: '#000000' },
+  err: { fontFamily: Fonts.medium, fontSize: 13.5, lineHeight: 18, color: Dome.danger, marginTop: 14 },
+  save: { ...GOLD_PILL, marginTop: 22, height: 52 },
   saveOff: { opacity: 0.4 },
-  saveT: { fontFamily: Fonts.semiBold, fontSize: 15.5, color: '#141311' },
-  cancel: { marginTop: 10, alignSelf: 'center', padding: 8 },
-  cancelT: { fontFamily: Fonts.regular, fontSize: 13.5, color: '#6B6656' },
+  saveT: { fontFamily: Fonts.semiBold, fontSize: 16, color: Dome.onGold },
+  cancel: { marginTop: 10, alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
+  cancelT: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
   scroll: { maxHeight: 540 },
   labelGap: { marginTop: 22 },
   bullet: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 9,
-    borderBottomWidth: 1, borderBottomColor: 'rgba(20,19,17,0.07)' },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#E2AA20', marginTop: 7 },
-  bulletT: { flex: 1, fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: '#141311' },
-  check: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, borderRadius: 12, borderWidth: 1,
-    borderColor: 'rgba(20,19,17,0.14)', paddingVertical: 13, paddingHorizontal: 13, marginBottom: 8 },
-  checkOn: { borderWidth: 2, borderColor: '#E2AA20', paddingVertical: 12, paddingHorizontal: 12 },
-  box: { width: 20, height: 20, borderRadius: 5, borderWidth: 1.5, borderColor: 'rgba(20,19,17,0.30)',
-    alignItems: 'center', justifyContent: 'center', marginTop: 1 },
-  boxOn: { backgroundColor: '#E2AA20', borderColor: '#E2AA20' },
-  checkT: { flex: 1, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: '#141311' },
-  linkT: { fontFamily: Fonts.semiBold, fontSize: 13.5, color: '#8F6410' },
+    borderBottomWidth: 1, borderBottomColor: Dome.rowLine },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Dome.gold, marginTop: 8 },
+  bulletT: { flex: 1, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg1 },
+  check: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, borderRadius: 16, borderWidth: 1,
+    borderColor: Dome.border, backgroundColor: Dome.ghostFill, paddingVertical: 13, paddingHorizontal: 13, marginBottom: 8 },
+  checkOn: { borderColor: Dome.gold, backgroundColor: Dome.goldWash },
+  box: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: Dome.muted,
+    alignItems: 'center', justifyContent: 'center', marginTop: 0 },
+  boxOn: { backgroundColor: Dome.gold, borderColor: Dome.gold },
+  checkT: { flex: 1, fontFamily: Fonts.regular, fontSize: 14.5, lineHeight: 20, color: Dome.fg1 },
+  linkT: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.gold },
 });
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: 'transparent' },
-  addChildBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    marginTop: 10, paddingVertical: 12 },
-  addChildText: { fontFamily: Fonts.semiBold, fontSize: 13.5, color: '#8F6410' },
-  noChildText: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: '#6B6656', paddingHorizontal: 4, marginBottom: 2 },
-  withdrawText: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: '#A3281B' },
-  withdrawSub: { fontFamily: Fonts.regular, fontSize: 12.5, color: '#6B6656', marginTop: 2 },
+  addChildBtn: { marginHorizontal: Dome.side, marginTop: 12 },
+  noChildText: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, paddingHorizontal: Dome.textSide, marginBottom: 2 },
 
-  // Same header rhythm as Train, so switching tabs doesn't shift it.
-  // paddingBottom leaves room for the content's top fade to start below the buttons.
-  header: { paddingTop: 6, paddingBottom: EDGE_FADE },
+  // The content starts right under the bar, as in the designs. Every view opens
+  // with at least 18pt of padding, so at rest nothing sits in the top fade.
+  header: {},
+  backRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: Dome.side, height: 44 },
   // Zero-height anchor under the header: the mark hangs in the pulled gap.
   pullLogoAnchor: { height: 0, zIndex: 0 },
   pullLogo: { position: 'absolute', top: 16, left: 0, right: 0, alignItems: 'center' },
 
   content: { flex: 1 },
   contentInner: {
-    paddingHorizontal: Spacing.side,
     paddingTop: CONTENT_TOP,
-    // Tuned so the visible gap between Log out and the floating tab bar is
-    // ~2× the marginTop above Log out (≈ 36 px).
     paddingBottom: CONTENT_BOTTOM,
     gap: 0,
   },
 
-  heroActs: { flexDirection: 'row', gap: 8, flex: 0 },
-  heroActBtn: {
-    width: 36, height: 36, borderRadius: 18,
-    alignItems: 'center', justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#282214', shadowOpacity: 0.10, shadowOffset: { width: 0, height: 4 }, shadowRadius: 10,
-    elevation: 2,
-  },
-  heroActOn: { backgroundColor: '#141311' },
-
   // ── Tab body — content column inside the per-tab scroll ──
   tabBody: { paddingTop: 4 },
+  pageTitle: { ...DomeText.h1, paddingHorizontal: Dome.textSide, paddingTop: 22 },
 
-  // ── Logout — red pill, sits at the end of the scroll, just above the
-  // floating tab bar.
+  // ── Settings ▸ account ──
+  account: { flexDirection: 'row', alignItems: 'center', gap: 13, marginTop: 24, marginBottom: 10, marginLeft: Dome.textSide, marginRight: Dome.side, minHeight: 60 },
+  accountPhoto: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
+  accountInitials: { fontFamily: Fonts.medium, fontSize: 20, color: Dome.fg1 },
+  accountName: { fontFamily: Fonts.medium, fontSize: 23, lineHeight: 27, letterSpacing: -0.3, color: Dome.fg1 },
+  accountSub: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, color: Dome.fg2, marginTop: 2 },
+  editPill: { height: 40, paddingLeft: 11, paddingRight: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  editPillTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
+
+  // ── Logout — red outline pill at the end of the scroll ──
   logoutBtn: {
-    alignSelf: 'stretch',
+    marginHorizontal: Dome.side,
+    marginTop: 28,
+    height: 56,
+    borderRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 22,
-    minHeight: 44,
-    paddingHorizontal: 18,
-    backgroundColor: 'transparent',
+    backgroundColor: 'rgba(255,107,94,0.05)',
     borderWidth: 1,
-    borderColor: 'rgba(163,40,27,0.42)',
-    borderRadius: 12,
+    borderColor: '#FF6B5E',
   },
-  logoutText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14.5,
-    color: '#A3281B',          // 3.5:1 -> 7.2:1
-    letterSpacing: 0,
-  },
-
-
-  // ── Trainer-only ──
-  trainerReviewBtn: {
-    alignSelf: 'center',
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#FF9D00',
-    backgroundColor: 'rgba(255,157,0,0.06)',
-  },
-  trainerReviewText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: '#FF9D00',
-  },
-  trainerStudentsBtn: {
-    alignSelf: 'center',
-    marginTop: 10,
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.12)',
-    backgroundColor: 'rgba(0,0,0,0.035)',
-  },
-  trainerStudentsText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: '#141414',
-  },
+  logoutText: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
 });
 
-// ─── Coach / Partner rows + section labels (Coaches tab) ──────────────────────
-const row = StyleSheet.create({
-  secLabel: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 4,
-    marginTop: 24,
-    marginBottom: 10,
-  },
-  secLabelText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11.5,
-    color: '#7F5A0B',          // 3.6:1 -> 5.3:1
-    letterSpacing: 1.6,
-    textTransform: 'uppercase',
-  },
-  secLabelTextPlain: {
-    color: '#0A0A0A',
-    textTransform: 'none',
-    letterSpacing: 0,
-    fontSize: 12.5,
-  },
-  secLabelRule: { flex: 1, height: 1, backgroundColor: 'rgba(20,19,17,0.10)' },
-  secLabelRight: {
-    fontFamily: Fonts.regular,
-    fontSize: 10,
-    color: 'rgba(10,10,10,0.45)',
-    letterSpacing: 0.4,
-  },
-
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    minHeight: 62,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-    marginBottom: 12,
-  },
-  init: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: '#E2AA20',
-    borderWidth: 1,
-    borderColor: '#A87A10',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  initAdd: {
-    backgroundColor: '#F4F2EC',
-    borderStyle: 'dashed',
-    borderColor: 'rgba(20,19,17,0.45)',
-  },
-  initTxt: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 16,
-    color: '#141311',
-    letterSpacing: -0.3,
-  },
-  initTxtAdd: { color: '#6B6656', fontSize: 24 },
-  role: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 11,           // was 8.5 — below any legibility floor
-    color: '#7F5A0B',       // 3.6:1 -> 5.3:1
-    letterSpacing: 1.4,
-    textTransform: 'uppercase',
-  },
-  name: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 17,
-    color: '#141311',
-    letterSpacing: -0.34,
-    marginTop: 4,
-  },
-  nameMuted: { color: 'rgba(10,10,10,0.45)' },
+// ─── Links rows + cards ───────────────────────────────────────────────────────
+const lk = StyleSheet.create({
+  group: { marginHorizontal: Dome.side },
+  sec: { alignItems: 'baseline' },
+  groupIn: { paddingVertical: 5 }, // 4 + the design's in-box 1px border
+  line: { height: 1, backgroundColor: Dome.hairline },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 13, paddingLeft: 20, paddingRight: 16, minHeight: 67 },
+  name: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  nameMuted: { color: Dome.fg1 },
+  sub: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2 },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Dome.gold },
+  glyph: { width: 40, height: 40, borderRadius: 20, backgroundColor: Dome.avatar, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
+  glyphTxt: { fontFamily: Fonts.medium, fontSize: 13, color: Dome.fg1 },
+  openMark: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center' },
 });
 
 // ─── Couple-coach sheet ───────────────────────────────────────────────────────
@@ -2233,20 +2355,20 @@ const ccm = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 12,
-    backgroundColor: 'rgba(34,168,97,0.08)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(34,168,97,0.35)',
+    paddingVertical: 12,
+    borderRadius: 16,
+    backgroundColor: 'rgba(127,183,126,0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(127,183,126,0.35)',
     marginBottom: 16,
   },
-  linkedTxt: { flex: 1, fontFamily: Fonts.semiBold, fontSize: 14, color: '#1c7a48' },
+  linkedTxt: { flex: 1, fontFamily: Fonts.medium, fontSize: 15, color: Dome.success },
   note: {
     fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: 'rgba(13,13,18,0.4)',
+    fontSize: 13.5,
+    color: Dome.fg2,
     marginTop: 12,
-    lineHeight: 16,
+    lineHeight: 18,
   },
 });
 
@@ -2255,291 +2377,267 @@ const cc = StyleSheet.create({
   waitBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 13,
-    backgroundColor: 'rgba(232,181,48,0.12)',
+    gap: 10,
+    marginHorizontal: Dome.side,
+    marginTop: 12,
+    paddingLeft: 16,
+    paddingRight: 8,
+    minHeight: 52,
+    borderRadius: 20,
+    backgroundColor: Dome.goldWash,
     borderWidth: 1,
-    borderColor: 'rgba(232,181,48,0.30)',
-    marginBottom: 4,
+    borderColor: 'rgba(240,194,74,0.35)',
   },
-  waitTxt: { flex: 1, fontFamily: Fonts.semiBold, fontSize: 12.5, color: '#8a6a1f' },
-  waitCancel: { fontFamily: Fonts.semiBold, fontSize: 12.5, color: '#A8801A' },
+  waitTxt: { flex: 1, fontFamily: Fonts.regular, fontSize: 14, lineHeight: 19, color: Dome.fg1 },
+  waitCancelBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
+  waitCancel: { fontFamily: Fonts.medium, fontSize: 14, color: Dome.gold },
   reviewBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 13,
-    backgroundColor: 'rgba(46,70,112,0.08)',
+    gap: 10,
+    marginHorizontal: Dome.side,
+    marginTop: 12,
+    paddingLeft: 16,
+    paddingRight: 8,
+    minHeight: 56,
+    borderRadius: 20,
+    backgroundColor: 'rgba(74,106,154,0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(46,70,112,0.22)',
-    marginBottom: 4,
+    borderColor: 'rgba(127,151,187,0.40)',
   },
-  reviewTxt: { flex: 1, fontFamily: Fonts.semiBold, fontSize: 13, color: '#23375c' },
+  reviewTxt: { flex: 1, fontFamily: Fonts.medium, fontSize: 14.5, color: Dome.fg1 },
   reviewBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: '#2E4670',
+    paddingHorizontal: 14,
+    height: 36,
+    justifyContent: 'center',
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
   },
-  reviewBtnTxt: { fontFamily: Fonts.semiBold, fontSize: 11.5, color: '#fff' },
+  reviewBtnTxt: { fontFamily: Fonts.semiBold, fontSize: 14, color: '#000000' },
   notice: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: 'rgba(232,181,48,0.10)',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 16,
+    backgroundColor: Dome.goldWash,
     marginTop: 4,
     marginBottom: 14,
   },
-  noticeTxt: { flex: 1, fontFamily: Fonts.regular, fontSize: 12.5, color: '#8a6a1f', lineHeight: 17 },
+  noticeTxt: { flex: 1, fontFamily: Fonts.regular, fontSize: 14, color: Dome.fg1, lineHeight: 19 },
   reviewCard: {
     borderWidth: 1,
-    borderColor: 'rgba(13,13,18,0.10)',
-    borderRadius: 14,
-    paddingHorizontal: 14,
+    borderColor: Dome.border,
+    backgroundColor: Dome.ghostFill,
+    borderRadius: 20,
+    paddingHorizontal: 16,
     marginBottom: 18,
   },
   reviewLine: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 13,
+    paddingVertical: 14,
   },
-  reviewLineBorder: { borderTopWidth: 1, borderTopColor: 'rgba(13,13,18,0.06)' },
-  reviewKey: { fontFamily: Fonts.semiBold, fontSize: 13, color: 'rgba(13,13,18,0.5)' },
-  reviewVal: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: Colors.black },
+  reviewLineBorder: { borderTopWidth: 1, borderTopColor: Dome.rowLine },
+  reviewKey: { fontFamily: Fonts.regular, fontSize: 14.5, color: Dome.fg2 },
+  reviewVal: { fontFamily: Fonts.medium, fontSize: 15.5, color: Dome.fg1 },
 });
 
-// ─── Settings tab ─────────────────────────────────────────────────────────────
+// ─── Settings rows ────────────────────────────────────────────────────────────
 const set = StyleSheet.create({
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    paddingHorizontal: 18,
-  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    minHeight: 58,
-    paddingVertical: 15,
+    gap: 14,
+    minHeight: 65,          // the rendered design row (40pt disc + 11 + 11, plus the line box)
+    paddingVertical: 11,
+    paddingLeft: 20,
+    paddingRight: 16,
   },
-  rowBorder: {
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(20,19,17,0.10)',
+  icon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: Dome.avatar,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   label: {
-    flexShrink: 1,
-    fontFamily: Fonts.semiBold,
-    fontSize: 15.5,
-    color: '#141311',
-    letterSpacing: -0.16,
+    flexShrink: 0,
+    maxWidth: '72%',
+    fontFamily: Fonts.regular,
+    fontSize: 16,
+    lineHeight: 21,
+    color: Dome.fg1,
   },
-  // maxWidth + numberOfLines is what cut "Oti & Marius Dance Studio" mid-word.
-  // The value now takes the remaining width and wraps instead.
+  labelDanger: { color: Dome.danger, fontFamily: Fonts.medium },
+  // The value takes the remaining width and ends in an ellipsis, as drawn.
+  right: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12 },
   value: {
-    flex: 1,
+    flexShrink: 1,
     textAlign: 'right',
     fontFamily: Fonts.regular,
-    fontSize: 13.5,
-    lineHeight: 18,
-    color: '#6B6656',          // 3.4:1 -> 5.7:1 on white
-    marginRight: 6,
+    fontSize: 15,
+    lineHeight: 20,
+    color: Dome.fg2,
   },
 });
 
 const em = StyleSheet.create({
   sheet: {
-    backgroundColor: Colors.white,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingHorizontal: 24,
+    ...SHEET,
+    paddingHorizontal: 22,
     paddingTop: 12,
-    paddingBottom: 44,
+    paddingBottom: 40,
   },
   handle: {
-    width: 32, height: 3,
-    backgroundColor: 'rgba(13,13,18,0.1)',
+    width: 36, height: 4,
+    backgroundColor: 'rgba(255,255,255,0.22)',
     borderRadius: 2,
     alignSelf: 'center',
-    marginBottom: 24,
+    marginBottom: 22,
   },
   title: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 17,
-    color: Colors.black,
-    marginBottom: 24,
+    fontFamily: Fonts.medium,
+    fontSize: 19,
+    lineHeight: 24,
+    color: Dome.fg1,
+    marginBottom: 22,
     textAlign: 'center',
-    letterSpacing: -0.2,
   },
-
+  // A sheet that reads like a page of the designs: a big title, a grey line.
+  h1: { ...DomeText.h1, letterSpacing: -0.4, marginTop: 4 },
+  lead: { ...DomeText.bodySecondary, fontSize: 16, lineHeight: 23, marginTop: 10 },
 
   field: { marginBottom: 18 },
   fieldLabel: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 10,
-    color: Colors.secondary,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
+    fontFamily: Fonts.medium,
+    fontSize: 13.5,
+    color: Dome.fg2,
     marginBottom: 8,
   },
 
-  pillRow: { flexDirection: 'row', gap: 8 },
-  pill: {
-    paddingHorizontal: 14, paddingVertical: 9,
-    borderRadius: 20,
-    borderWidth: 0.5,
-    borderColor: Colors.statCardBorder,
-    backgroundColor: Colors.statCardBg,
-  },
-  pillActive: { backgroundColor: Colors.black, borderColor: Colors.black },
-  pillText: { fontFamily: Fonts.medium, fontSize: 13, color: Colors.secondary },
-  pillTextActive: { color: Colors.white },
+  // Dance style: radio cards.
+  radios: { gap: 10, marginTop: 24, marginBottom: 22 },
+  radio: { marginHorizontal: -6 },
+  radioOn: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)' },
+  radioIn: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 16, paddingLeft: 22, paddingRight: 18 },
+  radioLabel: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1 },
+  radioSub: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 19, color: Dome.fg2, marginTop: 3 },
+  tickOn: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  tickOff: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: Dome.muted },
 
-  saveBtn: {
-    backgroundColor: Colors.black,
-    borderRadius: 14,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  saveBtnText: { fontFamily: Fonts.semiBold, fontSize: 15, color: Colors.white },
-  cancelBtn: { paddingVertical: 14, alignItems: 'center' },
-  cancelBtnText: { fontFamily: Fonts.regular, fontSize: 14, color: Colors.secondary },
-  studioNote: {
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: 'rgba(13,13,18,0.5)',
-    lineHeight: 16,
-    marginTop: -6,
-    marginBottom: 14,
-  },
+  // Weekly goal: − 60 +
+  stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 18, marginTop: 44 },
+  stepBtn: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center' },
+  stepNum: { minWidth: 96, textAlign: 'center', fontFamily: DomeType.numeric, fontSize: 80, lineHeight: 96, letterSpacing: -4, color: Dome.fg1 },
+  stepSign: { fontFamily: DomeType.light, fontSize: 28, color: Dome.fg1 },
+  stepUnit: { alignSelf: 'center', marginTop: 14, fontFamily: Fonts.regular, fontSize: 16, color: Dome.link },
+
+  cancelBtn: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
+  cancelBtnText: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
 });
 
 const coachStyles = StyleSheet.create({
   slotLabel: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 10,
-    color: Colors.secondary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
+    fontFamily: Fonts.medium,
+    fontSize: 13.5,
+    color: Dome.fg2,
     marginBottom: 10,
   },
 
   linkedRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-  },
-  coachAvatar: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(255,157,0,0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  coachInitials: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: Colors.orange,
+    gap: 14,
   },
   coachInfo: { flex: 1 },
   coachName: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: Colors.black,
+    fontFamily: Fonts.medium,
+    fontSize: 17,
+    color: Dome.fg1,
   },
   coachStudio: {
     fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: Colors.secondary,
-    marginTop: 1,
+    fontSize: 14,
+    color: Dome.fg2,
+    marginTop: 2,
   },
+  unlinkBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  unlinkIn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
 
   inputRow: {
     flexDirection: 'row',
-    gap: 8,
+    alignItems: 'center',
+    gap: 10,
   },
   codeInput: {
+    ...FIELD,
     flex: 1,
-    backgroundColor: Colors.background,
-    borderWidth: 0.5,
-    borderColor: Colors.statCardBorder,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+    height: 52,
+    paddingHorizontal: 16,
     fontFamily: Fonts.medium,
-    fontSize: 14,
-    color: Colors.black,
+    fontSize: 16,
+    color: Dome.fg1,
     letterSpacing: 2,
   },
-  addBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 10,
-    backgroundColor: Colors.black,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addBtnDisabled: { backgroundColor: Colors.statCardBorder },
+  addBtn: { ...GOLD_PILL, width: 52, height: 52, borderRadius: 26 },
+  addBtnDisabled: { opacity: 0.4 },
   linkError: {
     fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: '#E84040',
-    marginTop: 6,
+    fontSize: 13.5,
+    color: Dome.danger,
+    marginTop: 8,
   },
 });
 
 // ─── Partner pairing modal styles ─────────────────────────────────────────────
 const pm = StyleSheet.create({
-  lead: { fontFamily: Fonts.regular, fontSize: 14, color: 'rgba(13,13,18,0.8)', lineHeight: 20, marginBottom: 14 },
-  bold: { fontFamily: Fonts.semiBold, color: Colors.black },
-  fieldLabel: { fontFamily: Fonts.semiBold, fontSize: 11, letterSpacing: 0.4, textTransform: 'uppercase', color: 'rgba(13,13,18,0.45)', marginBottom: 8, marginTop: 4 },
+  lead: { fontFamily: Fonts.regular, fontSize: 15.5, color: Dome.fg2, lineHeight: 22, marginBottom: 14 },
+  bold: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  fieldLabel: { fontFamily: Fonts.medium, fontSize: 13.5, color: Dome.fg2, marginBottom: 8, marginTop: 4 },
   chipRow: { flexDirection: 'row', gap: 10, marginBottom: 14 },
-  chip: { flex: 1, paddingVertical: 12, borderRadius: 12, borderWidth: 1.5, borderColor: 'rgba(13,13,18,0.12)', alignItems: 'center', backgroundColor: 'transparent' },
-  chipOn: { borderColor: Colors.black, backgroundColor: Colors.black },
-  chipTxt: { fontFamily: Fonts.semiBold, fontSize: 14, color: 'rgba(13,13,18,0.6)' },
-  chipTxtOn: { color: '#fff' },
+  chip: { flex: 1, minHeight: 46, borderRadius: 23, borderWidth: 1, borderColor: Dome.border, alignItems: 'center', justifyContent: 'center', backgroundColor: Dome.ghostFill },
+  chipOn: { borderColor: '#FFFFFF', backgroundColor: '#FFFFFF' },
+  chipTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  chipTxtOn: { fontFamily: Fonts.semiBold, color: '#000000' },
   inputRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
-  input: { flex: 1, borderWidth: 1.5, borderColor: 'rgba(13,13,18,0.12)', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontFamily: Fonts.semiBold, fontSize: 15, color: Colors.black, letterSpacing: 1 },
-  addBtn: { width: 46, height: 46, borderRadius: 12, backgroundColor: Colors.black, alignItems: 'center', justifyContent: 'center' },
-  err: { fontFamily: Fonts.regular, fontSize: 12, color: '#E84040', marginTop: 10 },
-  primaryBtn: { backgroundColor: Colors.black, borderRadius: 13, paddingVertical: 15, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
-  primaryTxt: { fontFamily: Fonts.semiBold, fontSize: 15, color: '#fff' },
-  linkBtn: { alignItems: 'center', paddingVertical: 12, marginTop: 2 },
-  linkTxt: { fontFamily: Fonts.semiBold, fontSize: 13, color: 'rgba(13,13,18,0.5)' },
-  partnerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16 },
-  pAvatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#2E4670', alignItems: 'center', justifyContent: 'center' },
-  pAvatarTxt: { fontFamily: Fonts.semiBold, fontSize: 16, color: '#fff' },
-  pName: { fontFamily: Fonts.semiBold, fontSize: 17, color: Colors.black },
-  pMeta: { fontFamily: Fonts.regular, fontSize: 13, color: 'rgba(13,13,18,0.55)', marginTop: 3 },
-  dangerBtn: { borderWidth: 1.5, borderColor: '#E84040', borderRadius: 13, paddingVertical: 14, alignItems: 'center' },
-  dangerTxt: { fontFamily: Fonts.semiBold, fontSize: 15, color: '#E84040' },
-  note: { fontFamily: Fonts.regular, fontSize: 12, color: 'rgba(13,13,18,0.4)', textAlign: 'center', marginTop: 10 },
-  myCodeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: 'rgba(13,13,18,0.04)', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 14 },
-  myCodeLabel: { fontFamily: Fonts.semiBold, fontSize: 11, letterSpacing: 0.6, color: 'rgba(13,13,18,0.4)' },
-  myCodeVal: { fontFamily: Fonts.semiBold, fontSize: 18, letterSpacing: 2, color: Colors.black },
+  input: { ...FIELD, flex: 1, height: 52, paddingHorizontal: 16, fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1, letterSpacing: 1 },
+  addBtn: { ...GOLD_PILL, width: 52, height: 52, borderRadius: 26 },
+  err: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.danger, marginTop: 10 },
+  primaryBtn: { ...GOLD_PILL, height: 54, marginTop: 4 },
+  primaryTxt: { fontFamily: Fonts.semiBold, fontSize: 16, color: Dome.onGold },
+  linkBtn: { alignItems: 'center', justifyContent: 'center', minHeight: 44, marginTop: 4 },
+  linkTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  partnerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
+  pAvatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: Dome.avatar, borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
+  pAvatarTxt: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
+  pName: { fontFamily: Fonts.medium, fontSize: 18, color: Dome.fg1 },
+  pMeta: { fontFamily: Fonts.regular, fontSize: 14, color: Dome.fg2, marginTop: 3 },
+  dangerBtn: { height: 54, borderRadius: 27, borderWidth: 1, borderColor: '#FF6B5E', backgroundColor: 'rgba(255,107,94,0.05)', alignItems: 'center', justifyContent: 'center' },
+  dangerTxt: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
+  note: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2, textAlign: 'center', marginTop: 10 },
+  myCodeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: Dome.ghostFill, borderWidth: 1, borderColor: Dome.border, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 14, marginBottom: 16 },
+  myCodeLabel: { fontFamily: Fonts.regular, fontSize: 14, color: Dome.fg2 },
+  myCodeVal: { fontFamily: Fonts.semiBold, fontSize: 20, letterSpacing: 2, color: Dome.fg1 },
   // Final-validation ("Confirm & pair") hero + setup summary card.
   confirmHero: { alignItems: 'center', marginBottom: 18, marginTop: 2 },
-  confirmAvatar: { width: 64, height: 64, borderRadius: 32, backgroundColor: '#2E4670', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', marginBottom: 10 },
+  confirmAvatar: { width: 64, height: 64, borderRadius: 32, backgroundColor: Dome.avatar, borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', marginBottom: 10 },
   confirmAvatarImg: { width: 64, height: 64, borderRadius: 32 },
-  confirmName: { fontFamily: Fonts.semiBold, fontSize: 19, color: Colors.black, maxWidth: '90%' },
-  confirmSub: { fontFamily: Fonts.regular, fontSize: 13, color: 'rgba(13,13,18,0.55)', marginTop: 3 },
-  summaryCard: { backgroundColor: 'rgba(13,13,18,0.035)', borderRadius: 14, paddingHorizontal: 16, paddingVertical: 2, marginBottom: 16 },
+  confirmName: { fontFamily: Fonts.medium, fontSize: 20, color: Dome.fg1, maxWidth: '90%' },
+  confirmSub: { fontFamily: Fonts.regular, fontSize: 14, color: Dome.fg2, marginTop: 3 },
+  summaryCard: { backgroundColor: Dome.ghostFill, borderWidth: 1, borderColor: Dome.border, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 2, marginBottom: 16 },
   summaryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13 },
-  summaryLabel: { fontFamily: Fonts.semiBold, fontSize: 11, letterSpacing: 0.5, textTransform: 'uppercase', color: 'rgba(13,13,18,0.45)' },
-  summaryVal: { fontFamily: Fonts.semiBold, fontSize: 14, color: Colors.black },
-  summaryDiv: { height: 1, backgroundColor: 'rgba(13,13,18,0.07)' },
+  summaryLabel: { fontFamily: Fonts.regular, fontSize: 14.5, color: Dome.fg2 },
+  summaryVal: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.fg1 },
+  summaryDiv: { height: 1, backgroundColor: Dome.rowLine },
   pillWrap: { flexDirection: 'row', gap: 6 },
-  roPill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999, backgroundColor: 'rgba(46,70,112,0.1)' },
-  roPillTxt: { fontFamily: Fonts.semiBold, fontSize: 13, color: '#2E4670' },
-  leadBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999, backgroundColor: 'rgba(232,181,48,0.14)' },
-  leadTxt: { fontFamily: Fonts.semiBold, fontSize: 13, color: '#A8801A' },
+  roPill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999, backgroundColor: 'rgba(127,151,187,0.18)' },
+  roPillTxt: { fontFamily: Fonts.medium, fontSize: 14, color: Dome.fg1 },
+  leadBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999, backgroundColor: Dome.goldWash },
+  leadTxt: { fontFamily: Fonts.medium, fontSize: 14, color: Dome.gold },
 });

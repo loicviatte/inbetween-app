@@ -1,4 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { isLatinDance, toDanceList } from '../_shared/dance.ts'
+import { rawAiForDancer } from '../_shared/rawAi.ts'
 
 // ─── Main handler ─────────────────────────────────────────────────────────────
 
@@ -35,8 +37,6 @@ Deno.serve(async (req: Request) => {
   }
   const studentId = user.id
 
-  const LATIN_DANCES = ['Cha Cha', 'Samba', 'Rumba', 'Paso Doble', 'Jive']
-
   // ── 1. Get student profile ────────────────────────────────────────────────────
   const { data: studentProfile } = await serviceClient
     .from('users')
@@ -56,9 +56,12 @@ Deno.serve(async (req: Request) => {
     .limit(1)
     .maybeSingle()
 
+  // class_inputs.dance is TEXT ("Cha Cha"), not an array: .some() on it threw
+  // and the whole function answered 500.
+  const lastDances = toDanceList(lastClass?.dance, { keepUnknown: true })
   let coachId: string | null = null
-  if (lastClass?.dance && lastClass.dance.length > 0) {
-    const isLatin = lastClass.dance.some((d: string) => LATIN_DANCES.includes(d))
+  if (lastDances.length > 0) {
+    const isLatin = lastDances.some((d) => isLatinDance(d))
     coachId = isLatin
       ? (studentProfile?.latin_coach_id ?? studentProfile?.ballroom_coach_id ?? null)
       : (studentProfile?.ballroom_coach_id ?? studentProfile?.latin_coach_id ?? null)
@@ -81,7 +84,7 @@ Deno.serve(async (req: Request) => {
   // ── 3. Student's own class inputs (full data + transcripts) ──────────────────
   const { data: studentClassInputs } = await serviceClient
     .from('class_inputs')
-    .select('id, created_at, title, class_summary, practice_point_1, priority_score_1, practice_point_2, priority_score_2, ai_primary_focus, ai_secondary_focus, transcript, raw_ai_json, dance, teacher_name, lesson_type, student_ids')
+    .select('id, created_at, title, class_summary, practice_point_1, priority_score_1, practice_point_2, priority_score_2, ai_primary_focus, ai_secondary_focus, transcript, raw_ai_json, dance, teacher_name, lesson_type, student_ids, couple_id')
     .eq('user_id', studentId)
     .not('is_deleted', 'is', true)
     .order('created_at', { ascending: false })
@@ -90,7 +93,7 @@ Deno.serve(async (req: Request) => {
   // ── 4. Group lessons where student appears in student_ids ────────────────────
   const { data: groupClassInputs } = await serviceClient
     .from('class_inputs')
-    .select('id, created_at, title, class_summary, practice_point_1, priority_score_1, practice_point_2, priority_score_2, ai_primary_focus, ai_secondary_focus, transcript, raw_ai_json, dance, teacher_name, lesson_type, student_ids')
+    .select('id, created_at, title, class_summary, practice_point_1, priority_score_1, practice_point_2, priority_score_2, ai_primary_focus, ai_secondary_focus, transcript, raw_ai_json, dance, teacher_name, lesson_type, student_ids, couple_id')
     .contains('student_ids', [studentId])
     .neq('user_id', studentId)
     .not('is_deleted', 'is', true)
@@ -103,6 +106,8 @@ Deno.serve(async (req: Request) => {
     .select('id, name, normalized_name, tier, status, coach_note, drill, base_score, coach_signal, practice_count, last_mentioned_at, lessons_since_mentioned')
     .eq('user_id', studentId)
     .eq('is_deleted', false)
+    // A locked point (a bonus not earned yet) is not the dancer's to see.
+    .neq('status', 'locked')
     .order('created_at', { ascending: true })
 
   // ── 6. Coach knowledge base (principles, tips, metaphors, drills) ─────────────
@@ -130,16 +135,38 @@ Deno.serve(async (req: Request) => {
     console.warn(`[get-teacher-context] coach ${coachId} is not linked to student ${studentId} — knowledge withheld`)
   }
 
+  // ── 6b. Each lesson's extraction, cut to what this dancer may see ──────────
+  // Only their own entry (never a guest partner's, never a classmate's), and
+  // no shared block for a couple lesson with a guest partner: those stay out of
+  // sight until the guest joins.
+  const allClassInputs = [...(studentClassInputs ?? []), ...(groupClassInputs ?? [])]
+  const coupleIds = [...new Set(allClassInputs.map((c: any) => c.couple_id).filter(Boolean))]
+  const guestCoupleIds = new Set<string>()
+  if (coupleIds.length > 0) {
+    const { data: couples } = await serviceClient
+      .from('couples')
+      .select('id, guest_id')
+      .in('id', coupleIds)
+    for (const c of (couples ?? []) as any[]) if (c.guest_id) guestCoupleIds.add(c.id)
+  }
+  const safeClassInputs = allClassInputs.map((c: any) => {
+    const { couple_id, ...rest } = c
+    return {
+      ...rest,
+      raw_ai_json: rawAiForDancer(c.raw_ai_json, studentId, {
+        guestCouple: !!couple_id && guestCoupleIds.has(couple_id),
+      }),
+    }
+  })
+
   // ── 7. Return ─────────────────────────────────────────────────────────────────
   return new Response(
     JSON.stringify({
       studentName,
       coachName,
       focusPoints: focusPoints ?? [],
-      studentClassInputs: [
-        ...(studentClassInputs ?? []),
-        ...(groupClassInputs ?? []),
-      ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
+      studentClassInputs: safeClassInputs
+        .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
       coachKnowledge,
     }),
     { headers: { 'Content-Type': 'application/json' } },

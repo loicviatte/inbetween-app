@@ -8,12 +8,15 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, KeyboardAvoidingView, Platform, ActivityIndicator, AppState,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
-import { Fonts, Spacing, Onboard } from '../theme';
+import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
+import { DomeBackground, DomeCard, Glass, GlassIconButton, GoldButton, GhostButton, useDomeTop } from '../components/dome';
+import { ArrowUpRight, ChevronLeft } from '../components/dome/icons';
 import { supabase } from '../services/supabase/client';
 import { clearPushToken } from '../services/notifications';
 import { clearUserCaches } from '../storage/userCaches';
@@ -24,12 +27,14 @@ import {
 } from '../services/ageCheck';
 import { markFirstScreenReady } from '../utils/firstPaint';
 
-const RED = '#A3281B';
 const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const haptic = () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 
-export default function AgeCheckScreen() {
-  const [stage, setStage] = useState('loading');   // loading | choose | proof | proofPreview | parentForm | parentSent
+// devStage: DEV-only design review (rendered from RegisterScreen): opens that
+// stage and never calls the server.
+export default function AgeCheckScreen({ devStage } = {}) {
+  const dev = __DEV__ && devStage ? devStage : null;
+  const [stage, setStage] = useState(dev || 'loading');   // loading | choose | proof | proofPreview | parentForm | parentSent
   const [photo, setPhoto] = useState(null);         // { uri, base64, mimeType, fromCamera } before it's sent
   const [info, setInfo] = useState(null);
   const [parent, setParent] = useState({ first: '', email: '', phone: '', country: DEFAULT_COUNTRY });
@@ -47,11 +52,12 @@ export default function AgeCheckScreen() {
 
   useEffect(() => {
     markFirstScreenReady();   // this is the first screen: let the launch logo go
+    if (dev) return undefined;
     load().then(() => setStage('choose'));
     const t = setInterval(load, 15000);
     const sub = AppState.addEventListener('change', (st) => { if (st === 'active') load(); });
     return () => { clearInterval(t); sub.remove(); };
-  }, [load]);
+  }, [load, dev]);
 
   function go(next) { haptic(); setError(''); setNote(''); setStage(next); }
 
@@ -147,8 +153,15 @@ export default function AgeCheckScreen() {
     await supabase.auth.signOut({ scope: 'local' });
   }
 
+  const domeTop = useDomeTop();
+
   if (stage === 'loading') {
-    return <View style={[styles.safe, styles.center]}><ActivityIndicator color={Onboard.goldInk} /></View>;
+    return (
+      <View style={[styles.page, styles.center]}>
+        <DomeBackground />
+        <ActivityIndicator color={Dome.fg1} />
+      </View>
+    );
   }
 
   const invite = info?.invite;
@@ -160,199 +173,286 @@ export default function AgeCheckScreen() {
     : 'Only your date of birth is needed.';
   const parentDesc = invite ? `Invitation sent to ${invite.parentFirstName || 'your parent'}` : 'A parent approves your account.';
 
+  const back = () => { setPhoto(null); go(stage === 'proofPreview' ? 'proof' : 'choose'); };
+  const showCoach = info?.coachReview !== 'rejected';
+
   return (
-    <SafeAreaView style={styles.safe}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <View style={styles.lock}>
-            <Ionicons name="lock-closed" size={16} color={Onboard.goldInk} />
+    <View style={styles.page}>
+      <DomeBackground />
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={[styles.kv, { paddingTop: domeTop }]}>
+        {/* KeyboardAvoidingView owns its paddingBottom: the 44pt sits inside. */}
+        <View style={styles.col}>
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollIn} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            {stage === 'choose' ? (
+              <>
+                <View style={styles.topBar} />
+                <View style={styles.medalWrap}>
+                  <Glass radius={32} style={styles.medal}>
+                    <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+                      <Path d="M12 3l7.5 2.8v5.4c0 4.6-3.1 8.1-7.5 9.8-4.4-1.7-7.5-5.2-7.5-9.8V5.8z" />
+                      <Path d="M9 12l2.2 2.2L15.2 10" />
+                    </Svg>
+                  </Glass>
+                </View>
+              </>
+            ) : (
+              <View style={styles.topBar}>
+                <GlassIconButton iconNode={<ChevronLeft size={18} color={Dome.fg1} />} label="Back" onPress={back} />
+              </View>
+            )}
+
+            {stage === 'choose' && (
+              <>
+                <View style={styles.head}>
+                  <Text style={styles.h1}>We need to confirm your age</Text>
+                  <Text style={styles.sub}>Our safety checks flagged that you may be under 18.</Text>
+                </View>
+                <DomeCard tone="cool" style={styles.card} contentStyle={styles.cardIn}>
+                  {/* Once the coach has looked again and kept their answer, only the
+                      other two ways are left. */}
+                  {showCoach && (
+                    <Option
+                      title="Ask your coach to review"
+                      desc={coachDesc}
+                      waiting={info?.coachReview === 'pending'}
+                      busy={busy === 'coach'}
+                      onPress={info?.coachReview === 'pending' ? undefined : askCoach}
+                    />
+                  )}
+                  {showCoach && <View style={styles.rowLine} />}
+                  <Option
+                    title="Send us proof of age"
+                    desc={proofDesc}
+                    waiting={proofSent}
+                    onPress={proofSent ? undefined : () => go('proof')}
+                  />
+                  <View style={styles.rowLine} />
+                  <Option
+                    title="I’m under 18"
+                    desc={parentDesc}
+                    waiting={!!invite}
+                    onPress={() => go(invite ? 'parentSent' : 'parentForm')}
+                  />
+                </DomeCard>
+              </>
+            )}
+
+            {stage === 'proof' && (
+              <>
+                <View style={styles.head}>
+                  <Text style={styles.h1}>Send proof of age</Text>
+                  <Text style={styles.sub}>A passport, ID card or driving licence. We read your date of birth and delete the picture.</Text>
+                </View>
+                <View style={styles.tiles}>
+                  <Tile icon="camera" title="Take a photo" desc="Use your camera" onPress={() => pickProof(true)} disabled={!!busy} />
+                  <Tile icon="file" title="Choose a file" desc="From your phone" onPress={() => pickProof(false)} disabled={!!busy} />
+                </View>
+                <Text style={styles.note}>Checked by a person, usually within a day.</Text>
+              </>
+            )}
+
+            {stage === 'proofPreview' && photo && (
+              <>
+                <View style={styles.head}>
+                  <Text style={styles.h1}>Can you read your date of birth?</Text>
+                  <Text style={styles.sub}>Check it’s sharp and nothing else you’d rather keep private is showing.</Text>
+                </View>
+                <View style={styles.previewWrap}>
+                  <Image source={{ uri: photo.uri }} style={styles.preview} contentFit="contain" accessibilityLabel="Your photo" />
+                </View>
+              </>
+            )}
+
+            {stage === 'parentForm' && (
+              <>
+                <View style={styles.head}>
+                  <Text style={styles.h1}>Who’s your parent or guardian?</Text>
+                  <Text style={styles.sub}>We’ll email them a link and text them a code. Once they approve, your account unlocks.</Text>
+                </View>
+                <View style={styles.fields}>
+                  <TextField dome label="Parent’s first name" value={parent.first} onChange={(t) => setParent({ ...parent, first: t })}
+                    placeholder="Sarah" autoCapitalize="words" />
+                  <TextField dome label="Parent’s email" value={parent.email} onChange={(t) => setParent({ ...parent, email: t })}
+                    placeholder="sarah@email.com" autoCapitalize="none" autoCorrect={false} keyboardType="email-address" />
+                  <PhoneField dome label="Parent’s mobile number" country={parent.country}
+                    onCountry={(iso) => setParent({ ...parent, country: iso })}
+                    value={parent.phone} onChange={(t) => setParent({ ...parent, phone: t })} />
+                </View>
+              </>
+            )}
+
+            {stage === 'parentSent' && (
+              <>
+                <View style={styles.head}>
+                  <Text style={styles.h1}>Invitation sent to {invite?.parentFirstName || 'your parent'}</Text>
+                  <Text style={styles.sub}>
+                    We emailed <Text style={styles.strong}>{invite?.maskedEmail}</Text>{invite?.maskedPhone ? ' and texted them' : ''}. Once they approve, your account unlocks by itself.
+                  </Text>
+                </View>
+                {invite?.status === 'expired' && <Text style={styles.err}>This invitation has expired. Send it again.</Text>}
+                <View style={styles.acts}>
+                  <GhostButton label={busy === 'resend' ? 'Sending…' : 'Send it again'} onPress={resend} height={44} />
+                  <GhostButton label="Correct their details" onPress={() => go('parentForm')} height={44} />
+                </View>
+              </>
+            )}
+
+            {!!note && <Text style={styles.note}>{note}</Text>}
+            {!!error && <Text style={styles.err}>{error}</Text>}
+          </ScrollView>
+          <ScrollFade />
+
+          <View style={styles.foot}>
+            {stage === 'proof' && (
+              // The picker opens from the tiles; Send waits for a photo.
+              <Cta label="Send" disabled onPress={() => {}} />
+            )}
+            {stage === 'proofPreview' && (
+              <>
+                <Cta label="Send" onPress={sendProof} disabled={!!busy} loading={busy === 'proof'} />
+                <TouchableOpacity style={styles.link} onPress={() => pickProof(!!photo?.fromCamera)} disabled={!!busy} accessibilityRole="button">
+                  <Text style={styles.linkT}>{photo?.fromCamera ? 'Retake' : 'Choose another'}</Text>
+                </TouchableOpacity>
+              </>
+            )}
+            {stage === 'parentForm' && (
+              <Cta label="Send invitation" onPress={inviteParent} disabled={!!busy} loading={busy === 'parent'} />
+            )}
+            {stage === 'choose' && (
+              <TouchableOpacity style={styles.link} onPress={logOut} accessibilityRole="button">
+                <Text style={styles.linkT}>Log out</Text>
+              </TouchableOpacity>
+            )}
           </View>
-
-          {stage === 'choose' && (
-            <>
-              <Text style={styles.h1}>We need to confirm your age</Text>
-              <Text style={styles.sub}>Our safety checks flagged that you may be under 18.</Text>
-              {/* Once the coach has looked again and kept their answer, only the
-                  other two ways are left. */}
-              {info?.coachReview !== 'rejected' && (
-                <Option
-                  title="Ask your coach to review"
-                  desc={coachDesc}
-                  waiting={info?.coachReview === 'pending'}
-                  busy={busy === 'coach'}
-                  onPress={info?.coachReview === 'pending' ? undefined : askCoach}
-                />
-              )}
-              <Option
-                title={info?.coachReview === 'rejected' ? 'Send us proof of age' : 'Or send us proof of age'}
-                desc={proofDesc}
-                waiting={proofSent}
-                onPress={proofSent ? undefined : () => go('proof')}
-              />
-              <Option
-                title="I’m under 18"
-                desc={parentDesc}
-                waiting={!!invite}
-                onPress={() => go(invite ? 'parentSent' : 'parentForm')}
-              />
-            </>
-          )}
-
-          {stage === 'proof' && (
-            <>
-              <Text style={styles.h1}>Send us proof of age</Text>
-              <Text style={styles.sub}>A photo of an ID — a passport, a driving licence or an ID card.</Text>
-              <View style={styles.promise}>
-                {[
-                  ['calendar-outline', 'Only your date of birth is needed.'],
-                  ['eye-off-outline', 'You can hide everything else.'],
-                  ['trash-outline', 'We check it and delete it immediately.'],
-                ].map(([icon, line]) => (
-                  <View key={line} style={styles.promiseRow}>
-                    <Ionicons name={icon} size={17} color={Onboard.goldInk} />
-                    <Text style={styles.promiseT}>{line}</Text>
-                  </View>
-                ))}
-              </View>
-            </>
-          )}
-
-          {stage === 'proofPreview' && photo && (
-            <>
-              <Text style={styles.h1}>Can you read your date of birth?</Text>
-              <Text style={styles.sub}>Check it’s sharp and nothing else you’d rather keep private is showing.</Text>
-              <Image source={{ uri: photo.uri }} style={styles.preview} contentFit="contain" accessibilityLabel="Your photo" />
-            </>
-          )}
-
-          {stage === 'parentForm' && (
-            <>
-              <Text style={styles.h1}>Who’s your parent or guardian?</Text>
-              <Text style={styles.sub}>We’ll email them a link and text them a code. Once they approve, your account unlocks.</Text>
-              <View style={styles.fields}>
-                <TextField label="Parent’s first name" value={parent.first} onChange={(t) => setParent({ ...parent, first: t })}
-                  placeholder="Sarah" autoCapitalize="words" />
-                <TextField label="Parent’s email" value={parent.email} onChange={(t) => setParent({ ...parent, email: t })}
-                  placeholder="sarah@email.com" autoCapitalize="none" autoCorrect={false} keyboardType="email-address" />
-                <PhoneField label="Parent’s mobile number" country={parent.country}
-                  onCountry={(iso) => setParent({ ...parent, country: iso })}
-                  value={parent.phone} onChange={(t) => setParent({ ...parent, phone: t })} />
-              </View>
-            </>
-          )}
-
-          {stage === 'parentSent' && (
-            <>
-              <Text style={styles.h1}>Invitation sent to {invite?.parentFirstName || 'your parent'}</Text>
-              <Text style={styles.sub}>
-                We emailed <Text style={styles.strong}>{invite?.maskedEmail}</Text>{invite?.maskedPhone ? ' and texted them' : ''}. Once they approve, your account unlocks by itself.
-              </Text>
-              {invite?.status === 'expired' && <Text style={styles.err}>This invitation has expired. Send it again.</Text>}
-              <View style={styles.acts}>
-                <SmallButton label={busy === 'resend' ? 'Sending…' : 'Send it again'} onPress={resend} />
-                <SmallButton label="Correct their details" onPress={() => go('parentForm')} />
-              </View>
-            </>
-          )}
-
-          {!!note && <Text style={styles.note}>{note}</Text>}
-          {!!error && <Text style={styles.err}>{error}</Text>}
-
-          <View style={styles.spacer} />
-
-          {stage === 'proof' && (
-            <>
-              <TouchableOpacity style={styles.primary} onPress={() => pickProof(true)} disabled={!!busy} activeOpacity={0.85} accessibilityRole="button">
-                <Text style={styles.primaryT}>Take a photo</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.secondary} onPress={() => pickProof(false)} disabled={!!busy} activeOpacity={0.85} accessibilityRole="button">
-                <Text style={styles.secondaryT}>Choose a photo</Text>
-              </TouchableOpacity>
-            </>
-          )}
-          {stage === 'proofPreview' && (
-            <>
-              <TouchableOpacity style={styles.primary} onPress={sendProof} disabled={!!busy} activeOpacity={0.85} accessibilityRole="button">
-                {busy === 'proof' ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryT}>Send</Text>}
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.secondary} onPress={() => pickProof(!!photo?.fromCamera)} disabled={!!busy} activeOpacity={0.85} accessibilityRole="button">
-                <Text style={styles.secondaryT}>{photo?.fromCamera ? 'Retake' : 'Choose another'}</Text>
-              </TouchableOpacity>
-            </>
-          )}
-          {stage === 'parentForm' && (
-            <TouchableOpacity style={styles.primary} onPress={inviteParent} disabled={!!busy} activeOpacity={0.85} accessibilityRole="button">
-              {busy === 'parent' ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryT}>Send invitation</Text>}
-            </TouchableOpacity>
-          )}
-          {stage === 'choose' ? (
-            <TouchableOpacity style={styles.link} onPress={logOut} accessibilityRole="button">
-              <Text style={styles.linkT}>Log out</Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity style={styles.link} onPress={() => { setPhoto(null); go(stage === 'proofPreview' ? 'proof' : 'choose'); }} accessibilityRole="button">
-              <Text style={styles.linkT}>Back</Text>
-            </TouchableOpacity>
-          )}
-        </ScrollView>
+        </View>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 
+// A row of the choices card (DO-AgeCheck): title, line under it, ↗ in a round.
 function Option({ title, desc, onPress, busy, waiting }) {
   return (
-    <TouchableOpacity style={[styles.option, waiting && styles.optionWaiting]} onPress={onPress} disabled={!onPress || busy}
-      activeOpacity={0.8} accessibilityRole="button">
-      <Ionicons name="arrow-forward" size={17} color={Onboard.goldInk} />
-      <View style={{ flex: 1, minWidth: 0 }}>
+    <TouchableOpacity style={styles.option} onPress={onPress} disabled={!onPress || busy}
+      activeOpacity={0.7} accessibilityRole="button">
+      <View style={styles.optionBody}>
         <Text style={styles.optionT}>{title}</Text>
         <Text style={[styles.optionD, waiting && styles.optionDWaiting]}>{desc}</Text>
       </View>
-      {busy ? <ActivityIndicator color={Onboard.goldInk} /> : null}
+      {busy ? (
+        <View style={styles.go}><ActivityIndicator size="small" color={Dome.fg1} /></View>
+      ) : (
+        <View style={[styles.go, !onPress && styles.goOff]}><ArrowUpRight size={12} color={Dome.fg1} /></View>
+      )}
     </TouchableOpacity>
   );
 }
 
-function SmallButton({ label, onPress }) {
+// DX-ProofAge's half-width choice card: an icon round, a title, a line.
+function Tile({ icon, title, desc, onPress, disabled }) {
   return (
-    <TouchableOpacity style={styles.small} onPress={onPress} activeOpacity={0.75} accessibilityRole="button">
-      <Text style={styles.smallT}>{label}</Text>
-    </TouchableOpacity>
+    <DomeCard tone="cool" radius={26} style={styles.tile} contentStyle={styles.tileIn} onPress={onPress} disabled={disabled} accessibilityLabel={title}>
+      <View style={styles.tileIcon}>
+        <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+          {icon === 'camera' ? (
+            <>
+              <Path d="M4 8.5h3l1.5-2.5h7L17 8.5h3v10H4z" />
+              <Circle cx="12" cy="13" r="3.2" />
+            </>
+          ) : (
+            <>
+              <Path d="M6.5 3.5h8l4 4v11a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z" />
+              <Path d="M14.5 3.5v4h4" />
+            </>
+          )}
+        </Svg>
+      </View>
+      <View>
+        <Text style={styles.tileT}>{title}</Text>
+        <Text style={styles.tileD}>{desc}</Text>
+      </View>
+    </DomeCard>
+  );
+}
+
+// The one gold action at the foot (58pt, 18pt label).
+function Cta({ label, onPress, disabled, loading }) {
+  return (
+    <View style={styles.ctaShadow}>
+      <GoldButton
+        label={loading ? '' : label}
+        icon={loading ? <ActivityIndicator color={Dome.onGold} /> : null}
+        onPress={onPress}
+        disabled={disabled}
+        height={58}
+        full
+        textStyle={styles.ctaText}
+        accessibilityLabel={label}
+      />
+    </View>
+  );
+}
+
+// The artboards fade the last 22pt of the scrolling area into the ground.
+function ScrollFade() {
+  return (
+    <View pointerEvents="none" style={styles.fadeWrap}>
+      <LinearGradient colors={['rgba(5,7,11,0)', Dome.bg]} style={styles.fade} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Onboard.bg },
+  page: { flex: 1, backgroundColor: Dome.bg },
   center: { alignItems: 'center', justifyContent: 'center' },
-  content: { flexGrow: 1, paddingHorizontal: Spacing.side + 2, paddingTop: 24, paddingBottom: 18 },
-  lock: { width: 36, height: 36, borderRadius: 11, backgroundColor: Onboard.goldTint, alignItems: 'center', justifyContent: 'center', marginBottom: 22 },
-  h1: { fontFamily: Fonts.semiBold, fontSize: 27, lineHeight: 31, letterSpacing: -0.8, color: Onboard.ink },
-  sub: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: Onboard.ink2, marginTop: 10, marginBottom: 22 },
-  strong: { fontFamily: Fonts.semiBold, color: Onboard.ink },
-  option: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: Onboard.card,
-    borderRadius: 14, borderWidth: 1, borderColor: Onboard.line, paddingVertical: 15, paddingHorizontal: 16, marginBottom: 10,
+  kv: { flex: 1 },
+  col: { flex: 1, paddingBottom: 44 },
+  scroll: { flex: 1 },
+  scrollIn: { flexGrow: 1, paddingBottom: 22 },
+  fadeWrap: { height: 0, zIndex: 2 },
+  fade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 22 },
+
+  topBar: { height: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: Dome.side },
+  medalWrap: { paddingTop: 60, paddingHorizontal: Dome.textSide },
+  medal: { width: 64, height: 64, alignItems: 'center', justifyContent: 'center' },
+
+  head: { paddingTop: 26, paddingHorizontal: Dome.textSide },
+  h1: { fontFamily: Fonts.medium, fontSize: 29, lineHeight: 34, letterSpacing: -0.4, color: Dome.fg1 },
+  sub: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 23, color: Dome.fg2, marginTop: 10 },
+  strong: { fontFamily: Fonts.medium, color: Dome.fg1 },
+
+  card: { marginTop: 24, marginHorizontal: Dome.side },
+  cardIn: { paddingVertical: 5 },
+  rowLine: { height: 1, marginLeft: 23, backgroundColor: Dome.hairline },
+  option: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 15, paddingLeft: 23, paddingRight: 17 },
+  optionBody: { flex: 1, minWidth: 0 },
+  optionT: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  optionD: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2 },
+  optionDWaiting: { fontFamily: Fonts.medium, color: Dome.gold },
+  go: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center' },
+  goOff: { opacity: 0.35 },
+
+  tiles: { flexDirection: 'row', gap: 10, paddingTop: 26, paddingHorizontal: Dome.side },
+  tile: { flex: 1 },
+  tileIn: { paddingVertical: 19, paddingHorizontal: 17, gap: 14, alignItems: 'flex-start' },
+  tileIcon: {
+    width: 40, height: 40, borderRadius: 20, backgroundColor: Dome.avatar,
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center',
   },
-  optionWaiting: { backgroundColor: 'rgba(232,181,48,0.08)', borderColor: 'rgba(232,181,48,0.35)' },
-  optionT: { fontFamily: Fonts.semiBold, fontSize: 16, color: Onboard.ink },
-  optionD: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: Onboard.ink2, marginTop: 3 },
-  optionDWaiting: { fontFamily: Fonts.medium, color: Onboard.goldInk },
-  promise: { backgroundColor: Onboard.card, borderRadius: 14, borderWidth: 1, borderColor: Onboard.line, padding: 16, gap: 14 },
-  promiseRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  promiseT: { flex: 1, fontFamily: Fonts.semiBold, fontSize: 15, lineHeight: 20, color: Onboard.ink },
-  preview: { width: '100%', height: 300, borderRadius: 14, backgroundColor: '#0A0A0A' },
-  fields: { gap: 13 },
-  acts: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  small: { borderWidth: 1, borderColor: 'rgba(10,10,10,0.22)', borderRadius: 999, paddingVertical: 10, paddingHorizontal: 15 },
-  smallT: { fontFamily: Fonts.semiBold, fontSize: 12.5, color: Onboard.ink },
-  note: { fontFamily: Fonts.medium, fontSize: 13, lineHeight: 18, color: Onboard.ink2, marginTop: 14 },
-  err: { fontFamily: Fonts.medium, fontSize: 13, lineHeight: 18, color: RED, marginTop: 14 },
-  spacer: { flex: 1, minHeight: 24 },
-  primary: { backgroundColor: Onboard.ink, borderRadius: 14, paddingVertical: 15, alignItems: 'center' },
-  primaryT: { fontFamily: Fonts.semiBold, fontSize: 15, color: '#FFFFFF' },
-  secondary: { borderRadius: 14, paddingVertical: 14, alignItems: 'center', borderWidth: 1, borderColor: 'rgba(10,10,10,0.18)', marginTop: 10 },
-  secondaryT: { fontFamily: Fonts.semiBold, fontSize: 15, color: Onboard.ink },
-  link: { alignItems: 'center', marginTop: 14, paddingVertical: 6 },
-  linkT: { fontFamily: Fonts.semiBold, fontSize: 13.5, color: Onboard.ink2 },
+  tileT: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 20, color: Dome.fg1 },
+  tileD: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 17, color: Dome.fg2, marginTop: 2 },
+
+  previewWrap: { paddingTop: 24, paddingHorizontal: Dome.side },
+  preview: { width: '100%', height: 300, borderRadius: 26, backgroundColor: '#000000' },
+  fields: { gap: 16, paddingTop: 28, paddingHorizontal: Dome.side },
+  acts: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingTop: 24, paddingHorizontal: Dome.side },
+
+  note: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: Dome.fg2, marginTop: 14, marginHorizontal: Dome.textSide },
+  err: { fontFamily: Fonts.medium, fontSize: 13.5, lineHeight: 19, color: Dome.danger, marginTop: 14, marginHorizontal: Dome.textSide },
+
+  foot: { gap: 6, paddingHorizontal: Dome.side },
+  ctaShadow: { borderRadius: 29, shadowColor: '#000', shadowOpacity: 0.45, shadowRadius: 15, shadowOffset: { width: 0, height: 14 } },
+  ctaText: { fontSize: 18, letterSpacing: 0 },
+  link: { height: 44, alignItems: 'center', justifyContent: 'center' },
+  linkT: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.fg1 },
 });

@@ -1,13 +1,15 @@
-// Coach ▸ Settings — the student's Stats ▸ Settings, for a coach: the same
-// cards, rows and sheets. Account (photo, name, email), what they teach and
+// Coach ▸ Settings (Dome redesign, artboard DN-Settings-Coach) — the student's
+// Stats ▸ Settings, for a coach: the same cards, rows and sheets. Account (photo, name, email), what they teach and
 // where, notification delivery, and log out.
 
 import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
-import Ionicons from '@expo/vector-icons/Ionicons';
-import { Colors, Fonts, Spacing } from '../../theme';
+import { Image } from 'expo-image';
+import Svg, { Path, Circle } from 'react-native-svg';
+import { Fonts } from '../../theme';
+import { Dome, DomeText } from '../../theme/dome';
+import { DomeBackground, DomeCard, Glass, BackPill, GoldButton, useDomeTop } from '../../components/dome';
+import { ArrowUpRight } from '../../components/dome/icons';
 import { useCoachData } from '../../context/CoachDataContext';
 import { useDjiSync } from '../../context/DjiSyncContext';
 import { saveUserProfile } from '../../storage/storage';
@@ -18,14 +20,22 @@ import { logOutCoachWithChecks } from '../../services/logout';
 import AccountSheet from '../../components/AccountSheet';
 import BottomSheet from '../../components/BottomSheet';
 import StudioPicker from '../../components/StudioPicker';
-import { SecLabel, SettingsCard, SettingRow, LogoutButton } from '../../components/settings/SettingsUI';
 import { HEALTH_CONSENT, healthConsentState, giveHealthConsent, withdrawHealthConsent } from '../../services/healthConsent';
 
-const STYLES = ['Latin', 'Ballroom', 'Latin & Ballroom'];
+// The app's version, under Log out.
+const APP_VERSION = require('../../../app.json')?.expo?.version;
+
+// The style sheet's choices (as Stats ▸ Settings).
+const STYLE_CHOICES = [
+  { key: 'Latin', label: 'Latin', sub: 'Cha-cha, samba, rumba, paso doble, jive' },
+  { key: 'Ballroom', label: 'Ballroom', sub: 'Waltz, tango, Viennese waltz, foxtrot, quickstep' },
+  { key: 'Latin & Ballroom', label: 'Both', sub: 'Ten dance. Switch between them on any screen.' },
+];
 
 export default function CoachSettingsScreen({ navigation, route }) {
   const { user, students, refresh } = useCoachData();
   const djiPhase = useDjiSync()?.phase;
+  const top = useDomeTop();
   const [accountOpen, setAccountOpen] = useState(false);
   const [sheet, setSheet] = useState(null);          // 'style' | 'studio' | 'studioConfirm' | null
   const [editStyle, setEditStyle] = useState('');
@@ -123,95 +133,126 @@ export default function CoachSettingsScreen({ navigation, route }) {
     }
   }
 
+  const initial = (user?.name || '').trim()[0]?.toUpperCase() || 'C';
+  const version = APP_VERSION;
+
   return (
-    <View style={{ flex: 1 }}>
-      <LinearGradient
-        colors={['#F7F6F3', '#F4EFDC', '#F9DF9B']}
-        locations={[0, 0.55, 1]}
-        start={{ x: 0.1, y: 0 }}
-        end={{ x: 0.95, y: 1 }}
-        style={StyleSheet.absoluteFillObject}
-      />
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'left', 'right']}>
-        <View style={st.titleRow}>
-          <TouchableOpacity style={st.back} onPress={() => navigation.goBack()} activeOpacity={0.7}
-            accessibilityRole="button" accessibilityLabel="Back">
-            <Ionicons name="chevron-back" size={19} color="#141311" />
-          </TouchableOpacity>
-          <Text style={st.title}>Settings</Text>
+    <View style={{ flex: 1, backgroundColor: Dome.bg }}>
+      <DomeBackground />
+      <View style={{ flex: 1, paddingTop: top }}>
+        <View style={st.topRow}>
+          <BackPill label="Back" onPress={() => navigation.goBack()} />
         </View>
 
         <ScrollView contentContainerStyle={st.scroll} showsVerticalScrollIndicator={false}>
-          <SecLabel text="Account" />
-          <SettingsCard>
-            <SettingRow label={user?.name || 'Account'} value="Name, email and photo" onPress={() => setAccountOpen(true)} isLast />
-          </SettingsCard>
+          {/* Account — name, email and photo, the sheet the avatar opens. */}
+          <TouchableOpacity
+            style={st.account}
+            onPress={() => setAccountOpen(true)}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`Account: ${user?.name || 'your account'}${user?.email ? `, ${user.email}` : ''}. Edit name, email and photo`}
+          >
+            {user?.avatar_url ? (
+              <Image source={{ uri: user.avatar_url }} style={st.accountPhoto} />
+            ) : (
+              <Glass radius={30} style={st.accountPhoto}>
+                <Text style={st.accountInitial}>{initial}</Text>
+              </Glass>
+            )}
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={st.accountName} numberOfLines={2}>{user?.name || 'Account'}</Text>
+              <Text style={st.accountSub} numberOfLines={1}>{user?.email || 'Name, email and photo'}</Text>
+            </View>
+            <Glass radius={20} style={st.editPill}>
+              <LineIcon size={15} strokeWidth={2} d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5zM14.5 6l3 3" />
+              <Text style={st.editPillTxt}>Edit</Text>
+            </Glass>
+          </TouchableOpacity>
 
-          <SecLabel text="Teaching" />
-          <SettingsCard>
-            <SettingRow label="Dance style" value={user?.dance_style} onPress={openStyle} />
-            <SettingRow label="Dance studio" value={user?.studio?.name} onPress={openStudio} isLast />
-          </SettingsCard>
+          <Group>
+            <SettingRow icon="style" label="Dance style" value={user?.dance_style} onPress={openStyle} />
+            <SettingRow icon="studio" label="Dance studio" value={user?.studio?.name} onPress={openStudio} />
+          </Group>
 
-          <SecLabel text="Notifications" />
-          <SettingsCard>
-            <SettingRow label="Notification settings" value="Delivery and quiet hours"
-              onPress={() => navigation.navigate('NotificationSettings', { coach: true })} isLast />
-          </SettingsCard>
-
-          <SecLabel text="Permission" />
-          <SettingsCard>
+          <Group>
+            <SettingRow icon="bell" label="Notifications" value="Delivery and quiet hours"
+              onPress={() => navigation.navigate('NotificationSettings', { coach: true })} />
             <SettingRow
+              icon="heart"
               label="Health data in lessons"
               value={healthState === 'withdrawn' ? 'Withdrawn' : healthState === 'given' ? 'Given' : 'Not given'}
               onPress={toggleHealthConsent}
-              isLast
             />
-          </SettingsCard>
+          </Group>
 
-          <LogoutButton onPress={() => logOutCoachWithChecks({ djiUploading: djiPhase === 'syncing' })} />
+          <View style={{ flex: 1, minHeight: 28 }} />
+          <TouchableOpacity
+            style={st.logoutBtn}
+            onPress={() => logOutCoachWithChecks({ djiUploading: djiPhase === 'syncing' })}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+          >
+            <Text style={st.logoutText}>Log out</Text>
+          </TouchableOpacity>
+          {version ? <Text style={st.version}>InBetween {version}</Text> : null}
         </ScrollView>
-      </SafeAreaView>
+      </View>
 
-      <AccountSheet visible={accountOpen} onClose={() => { setAccountOpen(false); refresh(); }} onSaved={() => refresh()} />
+      <AccountSheet dome visible={accountOpen} onClose={() => { setAccountOpen(false); refresh(); }} onSaved={() => refresh()} />
 
-      <BottomSheet visible={!!sheet} onClose={() => setSheet(null)} sheetStyle={em.sheet} avoidKeyboard>
+      <BottomSheet visible={!!sheet} onClose={() => setSheet(null)} sheetStyle={em.sheet} avoidKeyboard dome>
         <View style={em.handle} />
         {sheet === 'style' && (
           <>
-            <Text style={em.title}>Dance style</Text>
-            <View style={em.field}>
-              <View style={em.pillRow}>
-                {STYLES.map((s) => (
-                  <TouchableOpacity key={s} style={[em.pill, editStyle === s && em.pillActive]} onPress={() => setEditStyle(s)} activeOpacity={0.75}>
-                    <Text style={[em.pillText, editStyle === s && em.pillTextActive]}>{s}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+            <Text style={em.h1}>Dance style</Text>
+            <Text style={em.lead}>Your students’ numbers follow the style you pick.</Text>
+            <View style={em.radios} accessibilityRole="radiogroup">
+              {STYLE_CHOICES.map((c) => {
+                const on = editStyle === c.key;
+                return (
+                  <DomeCard
+                    key={c.key}
+                    tone={on ? 'warm' : 'cool'}
+                    radius={26}
+                    style={[em.radio, on && em.radioOn]}
+                    contentStyle={em.radioIn}
+                    onPress={() => setEditStyle(c.key)}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`${c.label}. ${c.sub}${on ? '. Selected' : ''}`}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={em.radioLabel}>{c.label}</Text>
+                      <Text style={em.radioSub}>{c.sub}</Text>
+                    </View>
+                    {on ? (
+                      <View style={em.tickOn}><LineIcon size={13} color="#000000" strokeWidth={3.2} d="M5 12.5l4.5 4.5L19 7.5" /></View>
+                    ) : (
+                      <View style={em.tickOff} />
+                    )}
+                  </DomeCard>
+                );
+              })}
             </View>
-            <TouchableOpacity style={em.saveBtn} onPress={() => save({ dance_style: editStyle })} activeOpacity={0.88} disabled={saving || !editStyle}>
-              <Text style={em.saveBtnText}>{saving ? 'Saving…' : 'Save'}</Text>
-            </TouchableOpacity>
+            <GoldButton label={saving ? 'Saving…' : 'Save'} full height={58} onPress={() => save({ dance_style: editStyle })} disabled={saving || !editStyle} />
           </>
         )}
         {sheet === 'studio' && (
           <>
-            <Text style={em.title}>Dance studio</Text>
-            <View style={em.field}>
+            <Text style={em.h1}>Dance studio</Text>
+            <Text style={em.lead}>Your studio decides which group lessons and students you see.</Text>
+            <View style={[em.field, { marginTop: 22 }]}>
               <Text style={em.fieldLabel}>Main studio</Text>
-              <StudioPicker value={editStudio} onChange={setEditStudio} allowCreate />
+              <StudioPicker value={editStudio} onChange={setEditStudio} allowCreate dome />
             </View>
-            <Text style={em.studioNote}>Your studio decides which group lessons and students you see.</Text>
             {!!studioError && <Text style={em.error}>{studioError}</Text>}
-            <TouchableOpacity style={em.saveBtn} onPress={saveStudio} activeOpacity={0.88} disabled={saving}>
-              <Text style={em.saveBtnText}>{saving ? 'Saving…' : 'Save'}</Text>
-            </TouchableOpacity>
+            <GoldButton label={saving ? 'Saving…' : 'Save'} full height={58} onPress={saveStudio} disabled={saving} />
           </>
         )}
         {sheet === 'studioConfirm' && (
           <>
-            <Text style={em.title}>Change studio?</Text>
-            <Text style={em.confirmBody}>
+            <Text style={em.h1}>Change studio?</Text>
+            <Text style={[em.lead, { marginBottom: 22 }]}>
               Moving to {editStudio?.name || 'no studio'} removes your links with your {linkedLabel}.
               They’ll need your invite code to link to you again.
             </Text>
@@ -225,7 +266,7 @@ export default function CoachSettingsScreen({ navigation, route }) {
             <Text style={em.holdHint}>Press and hold for 3 seconds.</Text>
           </>
         )}
-        <TouchableOpacity style={em.cancelBtn} onPress={() => setSheet(null)} activeOpacity={0.7}>
+        <TouchableOpacity style={em.cancelBtn} onPress={() => setSheet(null)} activeOpacity={0.7} accessibilityRole="button">
           <Text style={em.cancelBtnText}>Cancel</Text>
         </TouchableOpacity>
       </BottomSheet>
@@ -233,34 +274,113 @@ export default function CoachSettingsScreen({ navigation, route }) {
   );
 }
 
+// The designs' own line icons (19pt, 1.9 stroke).
+function LineIcon({ d, children, size = 19, color = Dome.fg1, strokeWidth = 1.9 }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+      {d ? <Path d={d} /> : null}
+      {children}
+    </Svg>
+  );
+}
+const ICONS = {
+  style: <LineIcon d="M12 7.5v6M12 9.5l-4.5 2.5M12 9.5l4.5-2M12 13.5l-3.5 6.5M12 13.5l4 2.5v4"><Circle cx="12" cy="5" r="2" /></LineIcon>,
+  studio: <LineIcon d="M4.2 10.4L12 3.8l7.8 6.6v8.3a1.6 1.6 0 0 1-1.6 1.6H5.8a1.6 1.6 0 0 1-1.6-1.6zM9.5 20.3v-5.6h5v5.6" />,
+  bell: <LineIcon d="M6 9a6 6 0 1 1 12 0c0 6.5 2.5 8 2.5 8h-17S6 15.5 6 9ZM10 20.5a2.2 2.2 0 0 0 4 0" />,
+  heart: <LineIcon d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.3a4.3 4.3 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z" />,
+};
+
+// One card of rows, a hairline between them starting after the icon.
+function Group({ children }) {
+  const items = React.Children.toArray(children);
+  return (
+    <DomeCard tone="cool" style={st.group} contentStyle={st.groupIn}>
+      {items.map((c, i) => (
+        <React.Fragment key={c.key ?? i}>
+          {i > 0 ? <View style={st.line} /> : null}
+          {c}
+        </React.Fragment>
+      ))}
+    </DomeCard>
+  );
+}
+
+// A row: icon disc, label, value, the round open mark.
+function SettingRow({ icon, label, value, onPress }) {
+  return (
+    <TouchableOpacity
+      style={st.row}
+      onPress={onPress}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={value ? `${label}: ${value}` : label}
+    >
+      <View style={st.icon}>{ICONS[icon]}</View>
+      <Text style={st.label} numberOfLines={2}>{label}</Text>
+      <View style={st.right}>
+        {!!value && <Text style={st.value} numberOfLines={1}>{value}</Text>}
+        <View style={st.openMark}><ArrowUpRight size={12} /></View>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
 const st = StyleSheet.create({
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingTop: 6, paddingHorizontal: Spacing.side },
-  back: {
-    width: 36, height: 36, borderRadius: 11, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center',
-    shadowColor: '#141311', shadowOpacity: 0.07, shadowOffset: { width: 0, height: 1 }, shadowRadius: 2, elevation: 1,
+  topRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: Dome.side, height: 44 },
+  scroll: { flexGrow: 1, paddingBottom: 50 },
+
+  account: { flexDirection: 'row', alignItems: 'center', gap: 13, marginTop: 28, marginBottom: 11, marginLeft: Dome.textSide, marginRight: Dome.side, minHeight: 60 },
+  accountPhoto: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
+  accountInitial: { fontFamily: Fonts.medium, fontSize: 20, color: Dome.fg1 },
+  accountName: { fontFamily: Fonts.medium, fontSize: 23, lineHeight: 27, letterSpacing: -0.3, color: Dome.fg1, transform: [{ translateY: 1.5 }] },
+  accountSub: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, color: Dome.fg2, marginTop: 2 },
+  editPill: { height: 40, paddingLeft: 11, paddingRight: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  editPillTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg1 },
+
+  group: { marginHorizontal: Dome.side, marginTop: 12 },
+  groupIn: { paddingTop: 3.85, paddingBottom: 5.75 }, // measured against the render
+  line: { height: 1, marginLeft: 74, backgroundColor: Dome.hairline },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 65.7, paddingVertical: 11, paddingLeft: 20, paddingRight: 16 },
+  icon: {
+    width: 40, height: 40, borderRadius: 20, backgroundColor: Dome.avatar,
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center',
   },
-  title: { flex: 1, fontFamily: Fonts.bold, fontSize: 24, letterSpacing: -0.84, lineHeight: 28, color: '#141311' },
-  scroll: { paddingHorizontal: Spacing.side, paddingTop: 4, paddingBottom: 40 },
+  label: { flexShrink: 0, maxWidth: '72%', fontFamily: Fonts.regular, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  right: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12 },
+  value: { flexShrink: 1, textAlign: 'right', fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, color: Dome.fg2 },
+  openMark: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center' },
+
+  logoutBtn: {
+    marginHorizontal: Dome.side, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(255,107,94,0.05)', borderWidth: 1, borderColor: '#FF6B5E',
+  },
+  logoutText: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
+  version: { alignSelf: 'center', marginTop: 14, fontFamily: Fonts.regular, fontSize: 13, color: Dome.muted },
 });
 
-// Same sheet styles as Stats ▸ Settings' style and studio sheets.
+// The dark sheets of Stats ▸ Settings.
 const em = StyleSheet.create({
-  sheet: { backgroundColor: Colors.white, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 24, paddingTop: 12, paddingBottom: 44 },
-  handle: { width: 32, height: 3, backgroundColor: 'rgba(13,13,18,0.1)', borderRadius: 2, alignSelf: 'center', marginBottom: 24 },
-  title: { fontFamily: Fonts.semiBold, fontSize: 17, color: Colors.black, marginBottom: 24, textAlign: 'center', letterSpacing: -0.2 },
+  sheet: {
+    backgroundColor: Dome.glassBottom,
+    borderTopLeftRadius: Dome.radiusCard, borderTopRightRadius: Dome.radiusCard,
+    borderWidth: 1, borderBottomWidth: 0, borderColor: Dome.border,
+    paddingHorizontal: 22, paddingTop: 12, paddingBottom: 40,
+  },
+  handle: { width: 36, height: 4, backgroundColor: 'rgba(255,255,255,0.22)', borderRadius: 2, alignSelf: 'center', marginBottom: 22 },
+  h1: { ...DomeText.h1, letterSpacing: -0.4, marginTop: 4 },
+  lead: { ...DomeText.bodySecondary, fontSize: 16, lineHeight: 23, marginTop: 10 },
   field: { marginBottom: 18 },
-  fieldLabel: { fontFamily: Fonts.semiBold, fontSize: 10, color: Colors.secondary, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 },
-  pillRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-  pill: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 20, borderWidth: 0.5, borderColor: Colors.statCardBorder, backgroundColor: Colors.statCardBg },
-  pillActive: { backgroundColor: Colors.black, borderColor: Colors.black },
-  pillText: { fontFamily: Fonts.medium, fontSize: 13, color: Colors.secondary },
-  pillTextActive: { color: Colors.white },
-  saveBtn: { backgroundColor: Colors.black, borderRadius: 14, paddingVertical: 16, alignItems: 'center', marginTop: 4 },
-  saveBtnText: { fontFamily: Fonts.semiBold, fontSize: 15, color: Colors.white },
-  cancelBtn: { paddingVertical: 14, alignItems: 'center' },
-  cancelBtnText: { fontFamily: Fonts.regular, fontSize: 14, color: Colors.secondary },
-  confirmBody: { fontFamily: Fonts.regular, fontSize: 14.5, lineHeight: 21, color: '#3D3A33', textAlign: 'center', marginTop: -10, marginBottom: 22 },
-  holdHint: { fontFamily: Fonts.regular, fontSize: 12.5, color: 'rgba(13,13,18,0.5)', textAlign: 'center', marginTop: 10 },
-  error: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: '#A3281B', textAlign: 'center', marginBottom: 12 },
-  studioNote: { fontFamily: Fonts.regular, fontSize: 12, color: 'rgba(13,13,18,0.5)', lineHeight: 16, marginTop: -6, marginBottom: 14 },
+  fieldLabel: { fontFamily: Fonts.medium, fontSize: 13.5, color: Dome.fg2, marginBottom: 8 },
+  radios: { gap: 10, marginTop: 24, marginBottom: 22 },
+  radio: { marginHorizontal: -6 },
+  radioOn: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)' },
+  radioIn: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 16, paddingLeft: 22, paddingRight: 18 },
+  radioLabel: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1 },
+  radioSub: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 19, color: Dome.fg2, marginTop: 3 },
+  tickOn: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  tickOff: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: Dome.muted },
+  holdHint: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg3, textAlign: 'center', marginTop: 10 },
+  error: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.danger, textAlign: 'center', marginBottom: 12 },
+  cancelBtn: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
+  cancelBtnText: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
 });

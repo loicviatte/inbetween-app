@@ -6,9 +6,11 @@ import {
   StyleSheet,
   Dimensions,
   KeyboardAvoidingView,
-  Platform,
   Easing,
+  View,
 } from 'react-native';
+import { Dome } from '../theme/dome';
+import { TopSheen } from './dome';
 
 const SCREEN_H = Dimensions.get('window').height;
 
@@ -23,6 +25,11 @@ const SCREEN_H = Dimensions.get('window').height;
  *   <BottomSheet visible={x} onClose={close} sheetStyle={s.sheet} avoidKeyboard>
  *     {…handle + content…}
  *   </BottomSheet>
+ *
+ * `dome`: the dark redesign (student screens). The sheet gets the Dome surface
+ * (#14171D), a Dome.border rim and its top corners rounded; the caller still
+ * draws its own content and can use <SheetHandle dome /> for the grab handle.
+ * Without it the sheet looks exactly as `sheetStyle` says.
  */
 export default function BottomSheet({
   visible,
@@ -32,6 +39,7 @@ export default function BottomSheet({
   avoidKeyboard = false,
   overlayColor = 'rgba(0,0,0,0.4)',
   dismissable = true,
+  dome = false,
 }) {
   // Keep the modal mounted through the exit animation, then unmount.
   const [mounted, setMounted] = useState(visible);
@@ -94,7 +102,12 @@ export default function BottomSheet({
       />
       {/* Sheet — slides up; tap inside is swallowed so it doesn't close */}
       <Animated.View style={{ transform: [{ translateY: ty }] }}>
-        <Pressable style={sheetStyle} onPress={() => {}}>
+        <Pressable style={dome ? [sheetStyle, styles.domeSheet] : sheetStyle} onPress={() => {}}>
+          {dome ? (
+            <View pointerEvents="none" style={styles.domeSheen}>
+              <TopSheen radius={Dome.radiusCard} inset={1} opacity={0.16} />
+            </View>
+          ) : null}
           {children}
         </Pressable>
       </Animated.View>
@@ -122,6 +135,22 @@ export default function BottomSheet({
   );
 }
 
+// The grab handle at the top of a sheet. `dome` draws it for the dark sheet.
+export function SheetHandle({ dome = false, style }) {
+  return <View style={[styles.handle, dome && styles.handleDome, style]} />;
+}
+
 const styles = StyleSheet.create({
   fill: { flex: 1, justifyContent: 'flex-end' },
+  domeSheet: {
+    backgroundColor: Dome.glassBottom,
+    borderTopLeftRadius: Dome.radiusCard,
+    borderTopRightRadius: Dome.radiusCard,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: Dome.border,
+  },
+  domeSheen: { position: 'absolute', top: 0, left: 0, right: 0, height: Dome.radiusCard * 2 },
+  handle: { width: 32, height: 3, borderRadius: 2, alignSelf: 'center', backgroundColor: 'rgba(13,13,18,0.1)' },
+  handleDome: { width: 36, height: 4, backgroundColor: 'rgba(255,255,255,0.25)' },
 });

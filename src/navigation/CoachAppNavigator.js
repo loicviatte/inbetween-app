@@ -12,7 +12,7 @@ import {
   endAllCoachRecordings as laEndAllCoachRecordings,
 } from 'live-activities';
 import * as Notifications from 'expo-notifications';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import {
@@ -23,11 +23,13 @@ import { hydrateAllFromCold } from '../storage/hydrate';
 import { pokeUploadWorker } from '../services/uploadWorker';
 import { CoachDataProvider } from '../context/CoachDataContext';
 import { DjiSyncProvider } from '../context/DjiSyncContext';
-import { CoachTabViewProvider } from '../context/CoachTabView';
+import { CoachTabViewProvider, useCoachTabView } from '../context/CoachTabView';
 import MicSyncFlowModal from '../components/MicSyncFlowModal';
 import SyncReminderModal from '../components/SyncReminderModal';
 import CoachTabHeader from '../components/CoachTabHeader';
-import CustomTabBar from '../components/CustomTabBar';
+import DomeTabBar from '../components/dome/DomeTabBar';
+import { DomeBackground, useDomeTop } from '../components/dome';
+import { Dome } from '../theme/dome';
 import CoachHomeScreen from '../screens/coach/CoachHomeScreen';
 import DashboardScreen from '../screens/coach/DashboardScreen';
 import CoachClassesScreen from '../screens/coach/CoachClassesScreen';
@@ -35,22 +37,43 @@ import CoachClassesScreen from '../screens/coach/CoachClassesScreen';
 const Tab = createBottomTabNavigator();
 const CoachStack = createNativeStackNavigator();
 
-function CoachMainTabs() {
+function CoachMainTabs({ navigation }) {
+  // Dev builds only: the design-review jump files (src/dev/devJump.js).
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  if (__DEV__) require('../dev/devJump').useJumpFile(navigation, 'CoachMainTabs', ['STUDENTS', 'DASHBOARD', 'CLASS']);
   const [activeRoute, setActiveRoute] = useState('DASHBOARD');
-  // The header sits on the tabs' warm paper.
-  const headerBg = '#F2F0EB';
+  const top = useDomeTop();
+  // Dome: one dark ground under the top bar and every tab (drawn once, so the
+  // lights run on unbroken behind the bar); the tabs are transparent over it.
   return (
     <CoachTabViewProvider>
-    <View style={{ flex: 1, backgroundColor: headerBg }}>
-      <SafeAreaView style={{ backgroundColor: headerBg }} edges={['top']}>
-        <CoachTabHeader mode={activeRoute === 'CLASS' ? 'classes' : 'group'} links={activeRoute === 'STUDENTS'} />
-      </SafeAreaView>
+      <CoachTabsFrame activeRoute={activeRoute} setActiveRoute={setActiveRoute} top={top} />
+    </CoachTabViewProvider>
+  );
+}
+
+function CoachTabsFrame({ activeRoute, setActiveRoute, top }) {
+  const { classesView } = useCoachTabView();
+  const fullPage = activeRoute === 'CLASS' && classesView !== 'list';
+  return (
+    <View style={{ flex: 1, backgroundColor: Dome.bg }}>
+      <DomeBackground />
+      <View style={{ paddingTop: top }}>
+        {/* Lessons' Calendar and Notes views are full pages with their own back
+            pill: no top bar, no tab bar (DX-Coach-Calendar, DX-Coach-Notes). */}
+        {fullPage ? null : (
+          <CoachTabHeader mode={activeRoute === 'CLASS' ? 'classes' : 'group'} links={activeRoute === 'STUDENTS'} />
+        )}
+      </View>
       <View style={{ flex: 1 }}>
         <Tab.Navigator
           initialRouteName="DASHBOARD"
-          // Students and Class float the bar over their lists (frosted, like the
-          // student app); Home keeps it in its own row — its CTA sits above it.
-          tabBar={(props) => <CustomTabBar {...props} overlay={activeRoute !== 'DASHBOARD'} />}
+          // Android back from a tab returns to Home (the first tab is Students).
+          backBehavior="initialRoute"
+          // The floating glass pill (Students · Home · Lessons); each tab leaves
+          // useDomeTabBarSpace() free at its foot.
+          // Hidden, not unmounted, on a full page: the assistant keeps its conversation.
+          tabBar={(props) => <DomeTabBar {...props} hidden={fullPage} />}
           screenListeners={{
             state: (e) => {
               const r = e.data?.state?.routes?.[e.data.state.index];
@@ -59,6 +82,7 @@ function CoachMainTabs() {
           }}
           screenOptions={{
             headerShown: false,
+            sceneStyle: { backgroundColor: 'transparent' },
             tabBarStyle: { backgroundColor: 'transparent', borderTopWidth: 0, elevation: 0 },
           }}
         >
@@ -68,7 +92,6 @@ function CoachMainTabs() {
         </Tab.Navigator>
       </View>
     </View>
-    </CoachTabViewProvider>
   );
 }
 
@@ -137,7 +160,9 @@ export default function CoachAppNavigator({ navigationRef }) {
   return (
     <CoachDataProvider>
       <DjiSyncProvider navigationRef={navigationRef}>
-      <CoachStack.Navigator screenOptions={{ headerShown: false }}>
+      {/* The Dome redesign is dark: light status bar over it. */}
+      <StatusBar style="light" />
+      <CoachStack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: Dome.bg } }}>
         <CoachStack.Screen name="CoachMainTabs" component={CoachMainTabs} />
         <CoachStack.Screen
           name="StudentDetail"
@@ -152,7 +177,7 @@ export default function CoachAppNavigator({ navigationRef }) {
         <CoachStack.Screen
           name="Notifications"
           getComponent={() => require('../screens/NotificationsScreen').default}
-          options={{ animation: 'slide_from_left' }}
+          options={{ animation: 'slide_from_right' }}
         />
         <CoachStack.Screen
           name="StartClass"

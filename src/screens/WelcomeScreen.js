@@ -1,13 +1,15 @@
-// Welcome — first screen of the signed-out experience. Value-first: the
-// InBetween mark, three benefit lines, then a single CTA into registration.
-// Set entirely in TT Travels Next, on the cream + gold onboarding palette.
+// Welcome — the previous entry of the signed-out flow (kept registered;
+// Onboarding opens on its own welcome now). Dome (DO-Welcome): the mark and
+// wordmark, the promise, three lines, then a single CTA into registration.
 
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, Image, TouchableOpacity, StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
-import Ionicons from '@expo/vector-icons/Ionicons';
-import { Fonts, Spacing, Onboard } from '../theme';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Fonts } from '../theme';
+import { Dome } from '../theme/dome';
+import { DomeBackground, GoldButton, useDomeTop } from '../components/dome';
+
+const AI_MARK = require('../../assets/ai-mark.png');
 
 const VALUE_PROPS = [
   'Focus points from every lesson',
@@ -16,155 +18,80 @@ const VALUE_PROPS = [
 ];
 
 export default function WelcomeScreen({ navigation }) {
+  const top = useDomeTop();
+  // The artboard's spacers are 7% and 19% of the content area's height
+  // (its scroll box less its 22pt bottom padding).
+  const [areaH, setAreaH] = useState(634);
+
   return (
-    <SafeAreaView style={styles.safe}>
-      {/* Soft gold halo behind the mark + a wider wash rising from the base. */}
-      <View style={styles.haloWrap} pointerEvents="none">
-        <Svg width="100%" height="100%">
-          <Defs>
-            <RadialGradient id="halo" cx="50%" cy="34%" r="42%">
-              <Stop offset="0" stopColor={Onboard.gold} stopOpacity="0.22" />
-              <Stop offset="1" stopColor={Onboard.gold} stopOpacity="0" />
-            </RadialGradient>
-            <RadialGradient id="baseWash" cx="50%" cy="100%" r="65%">
-              <Stop offset="0" stopColor={Onboard.gold} stopOpacity="0.14" />
-              <Stop offset="1" stopColor={Onboard.gold} stopOpacity="0" />
-            </RadialGradient>
-          </Defs>
-          <Rect width="100%" height="100%" fill="url(#baseWash)" />
-          <Rect width="100%" height="100%" fill="url(#halo)" />
-        </Svg>
-      </View>
-
-      <View style={styles.content}>
-        <View style={styles.spacer} />
-
-        <View style={styles.hero}>
-          <Image
-            source={require('../../assets/splash-icon.png')}
-            style={styles.logo}
-            resizeMode="contain"
-          />
-          <Text style={styles.wordmark}>InBetween</Text>
-          <Text style={styles.tagline}>
-            Know exactly what to work on,{'\n'}solo or together.
-          </Text>
-
+    <View style={styles.page}>
+      <DomeBackground />
+      <View style={[styles.frame, { paddingTop: top }]}>
+        <View style={styles.area} onLayout={(e) => setAreaH(e.nativeEvent.layout.height)}>
+          <View style={{ height: Math.max(16, (areaH - 22) * 0.07) }} />
+          <View style={styles.brand}>
+            <Image source={AI_MARK} style={styles.logo} resizeMode="contain" />
+            <Text style={styles.wordmark}>InBetween</Text>
+          </View>
+          <View style={{ height: Math.max(24, (areaH - 22) * 0.19) }} />
+          <Text style={styles.h1}>Where the progress happens.</Text>
           <View style={styles.valueList}>
             {VALUE_PROPS.map((line) => (
               <View key={line} style={styles.valueRow}>
-                <View style={styles.valueIcon}>
-                  <Ionicons name="checkmark" size={15} color={Onboard.goldInk} />
-                </View>
+                <LinearGradient
+                  colors={['rgba(240,194,74,0.15)', Dome.goldSoft]}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  style={styles.dash}
+                />
                 <Text style={styles.valueText}>{line}</Text>
               </View>
             ))}
           </View>
         </View>
 
-        <View style={styles.spacer} />
-
-        <TouchableOpacity
-          style={styles.primaryBtn}
-          onPress={() => navigation.navigate('Onboarding')}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.primaryBtnText}>Create account</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.link}
-          onPress={() => navigation.navigate('Login')}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.linkText}>
-            Already have an account? <Text style={styles.linkBold}>Sign in</Text>
-          </Text>
-        </TouchableOpacity>
+        <View style={styles.foot}>
+          <GoldButton
+            label="Create account"
+            onPress={() => navigation.navigate('Onboarding')}
+            height={58}
+            full
+            textStyle={styles.goldTxt}
+          />
+          <View style={styles.linkRow}>
+            <Text style={styles.linkMuted}>Already have an account?</Text>
+            <TouchableOpacity
+              style={styles.linkHit}
+              onPress={() => navigation.navigate('Login')}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+            >
+              <Text style={styles.linkBold}>Sign in</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
       </View>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Onboard.bg },
-  haloWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 0,
-  },
-  content: {
-    flex: 1,
-    paddingHorizontal: Spacing.side + 2,
-    paddingBottom: 18,
-  },
-  spacer: { flex: 1 },
-  hero: { alignItems: 'center' },
-  logo: {
-    width: 132,
-    height: 132,
-  },
-  wordmark: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 36,
-    letterSpacing: -1.4,
-    color: Onboard.ink,
-    marginTop: 6,
-  },
-  tagline: {
-    fontFamily: Fonts.regular,
-    fontSize: 15,
-    color: Onboard.ink2,
-    textAlign: 'center',
-    lineHeight: 22,
-    marginTop: 10,
-  },
-  valueList: {
-    alignSelf: 'stretch',
-    marginTop: 26,
-    gap: 13,
-  },
-  valueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  valueIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 9,
-    backgroundColor: Onboard.goldTint,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  valueText: {
-    fontFamily: Fonts.medium,
-    fontSize: 14,
-    color: Onboard.ink2,
-  },
-  primaryBtn: {
-    backgroundColor: Onboard.ink,
-    borderRadius: 14,
-    paddingVertical: 16,
-    alignItems: 'center',
-  },
-  primaryBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 15,
-    color: '#FFFFFF',
-  },
-  link: {
-    alignItems: 'center',
-    marginTop: 16,
-  },
-  linkText: {
-    fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: Onboard.ink2,
-  },
-  linkBold: {
-    fontFamily: Fonts.semiBold,
-    color: Onboard.goldInk,
-  },
+  page: { flex: 1, backgroundColor: Dome.bg },
+  frame: { flex: 1 },
+  area: { flex: 1, overflow: 'hidden' },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 22 },
+  logo: { width: 56, height: 56 },
+  wordmark: { fontFamily: Fonts.medium, fontSize: 24, letterSpacing: -0.3, color: Dome.fg1 },
+  h1: { fontFamily: Fonts.medium, fontSize: 38, lineHeight: 43, letterSpacing: -0.6, color: Dome.fg1, paddingHorizontal: 22, transform: [{ translateY: 2 }] },
+  valueList: { gap: 10, marginTop: 24, paddingHorizontal: 22 },
+  valueRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  dash: { width: 22, height: 2, borderRadius: 1 },
+  valueText: { fontFamily: Fonts.regular, fontSize: 17, lineHeight: 23, color: Dome.fg1 },
+
+  foot: { paddingHorizontal: 16, paddingBottom: 44, gap: 6 },
+  goldTxt: { fontSize: 18 },
+  linkRow: { height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  linkHit: { height: 44, justifyContent: 'center' },
+  linkMuted: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  linkBold: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.fg1 },
 });

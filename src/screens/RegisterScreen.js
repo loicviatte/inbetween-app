@@ -1,4 +1,4 @@
-// Register — multi-step onboarding flow (cream + gold design).
+// Register — multi-step onboarding flow (Dome: dark ground, glass, gold CTA).
 //
 // Flow (student): form → role (1/5) → dance (2/5) → studio (3/5, skip)
 //   → lessons (4/5, skip) → solo (5/5, skip)
@@ -10,6 +10,9 @@
 // so onboarding answers travel in the auth metadata and the handle_new_user
 // trigger copies them into public.users. When a session IS returned we also
 // write the row directly and App.js's onAuthStateChange swaps navigators.
+//
+// Layout follows the artboards DO-Register1 (form) and DO-Register2 (lessons);
+// the other steps borrow DO-Role / DO-Studio / DX-CheckEmail.
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -25,11 +28,14 @@ import {
   Animated,
   Linking,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { supabase } from '../services/supabase/client';
-import { Fonts, Spacing, Onboard } from '../theme';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { Fonts } from '../theme';
+import { Dome, DomeType } from '../theme/dome';
+import { DomeBackground, DomeCard, Glass, GlassIconButton, GoldButton, useDomeTop, useKeyboardShown } from '../components/dome';
+import { ChevronLeft } from '../components/dome/icons';
 import { filterStudios, hasExactMatch } from '../utils/studioMatch';
 import { isValidEmail, passwordStrength } from '../utils/authValidation';
 import PasswordField from '../components/PasswordField';
@@ -38,26 +44,30 @@ const TERMS_URL = 'https://www.useinbetween.com/terms';
 const PRIVACY_URL = 'https://www.useinbetween.com/privacy';
 
 const ROLE_OPTIONS = [
-  { value: 'student', title: 'Student', desc: 'Train your focus points', icon: 'person-outline' },
-  { value: 'coach', title: 'Coach', desc: 'Run lessons & assign focus', icon: 'megaphone-outline' },
+  { value: 'student', title: 'Student', desc: 'Train your focus points' },
+  { value: 'coach', title: 'Coach', desc: 'Run lessons & assign focus' },
 ];
 
 const DANCE_OPTIONS = [
-  { value: 'Latin', title: 'Latin', desc: 'Cha Cha, Rumba, Samba…', icon: 'musical-notes-outline' },
-  { value: 'Ballroom', title: 'Ballroom', desc: 'Waltz, Tango, Foxtrot…', icon: 'star-outline' },
-  { value: 'Latin & Ballroom', title: 'Both styles', desc: 'Latin & Ballroom', icon: 'infinite-outline' },
+  { value: 'Latin', title: 'Latin', desc: 'Cha Cha, Rumba, Samba…' },
+  { value: 'Ballroom', title: 'Ballroom', desc: 'Waltz, Tango, Foxtrot…' },
+  { value: 'Latin & Ballroom', title: 'Both styles', desc: 'Latin & Ballroom' },
 ];
 
 const SOLO_OPTIONS = [
-  { value: 'few_per_month', title: 'A few times a month', chip: 'Solo: a few / mo', icon: 'calendar-outline' },
-  { value: '1_2_per_week', title: '1 to 2 times a week', chip: 'Solo: 1 to 2 / wk', icon: 'time-outline' },
-  { value: '3_4_per_week', title: '3 to 4 times a week', chip: 'Solo: 3 to 4 / wk', icon: 'flame-outline' },
-  { value: 'almost_daily', title: 'Almost daily', chip: 'Solo: daily', icon: 'flash-outline' },
+  { value: 'few_per_month', title: 'A few times a month', chip: 'Solo: a few / mo' },
+  { value: '1_2_per_week', title: '1 to 2 times a week', chip: 'Solo: 1 to 2 / wk' },
+  { value: '3_4_per_week', title: '3 to 4 times a week', chip: 'Solo: 3 to 4 / wk' },
+  { value: 'almost_daily', title: 'Almost daily', chip: 'Solo: daily' },
 ];
 
 const LESSONS_DEFAULT = 3;
 const LESSONS_MIN = 0;
 const LESSONS_MAX = 10; // capped — the top of the range reads "10+"
+
+// The screen's bottom edge (the artboards keep 44pt under the last control).
+const FOOT_BOTTOM = 44;
+const PLACEHOLDER = Dome.muted;
 
 // Light tactile feedback on selection. No-op on devices without a haptics
 // engine; never let it throw into the UI.
@@ -68,10 +78,10 @@ function haptic() {
 function strengthColor(level) {
   // Red is reserved for level 0 (below the 6-char minimum, actually blocked).
   // A valid-but-weak password reads amber, not the same red as error states.
-  if (level === 0) return Onboard.error;
-  if (level === 1) return Onboard.gold400;
-  if (level === 2) return Onboard.gold;
-  return Onboard.success;
+  if (level === 0) return Dome.danger;
+  if (level === 1) return Dome.warning;
+  if (level === 2) return Dome.gold;
+  return Dome.success;
 }
 
 // Progress steps per role — the account form sits before the bar starts.
@@ -81,66 +91,136 @@ function progressStepsFor(role) {
     : ['role', 'dance', 'studio', 'lessons', 'solo'];
 }
 
-function ProgressBar({ steps, current }) {
+// DO-Role's step dots: done 70% white, current a 22pt gold dash, to come 28%.
+function StepDots({ steps, current }) {
   const idx = steps.indexOf(current);
   return (
-    <View style={styles.prog}>
-      {steps.map((s, i) => (
-        <View key={s} style={[styles.progSeg, i <= idx && styles.progSegOn]} />
-      ))}
+    <View style={styles.dots} accessibilityRole="image" accessibilityLabel={`Step ${idx + 1} of ${steps.length}`}>
+      {steps.map((s, i) => (i === idx ? (
+        <LinearGradient key={s} colors={['rgba(240,194,74,0.25)', Dome.goldSoft]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.dotOn} />
+      ) : (
+        <View key={s} style={[styles.dot, i < idx && styles.dotDone]} />
+      )))}
     </View>
   );
 }
 
-function TopBar({ onBack, steps, current, onSkip }) {
+function TopBar({ onBack, steps, current }) {
   return (
     <View style={styles.topBar}>
-      <TouchableOpacity style={styles.backBtn} onPress={onBack} activeOpacity={0.7} hitSlop={8}>
-        <Ionicons name="chevron-back" size={16} color={Onboard.ink} />
-      </TouchableOpacity>
-      {steps ? <ProgressBar steps={steps} current={current} /> : <View style={styles.prog} />}
-      {onSkip ? (
-        <TouchableOpacity
-          style={styles.skipBtn}
-          onPress={() => { haptic(); onSkip(); }}
-          activeOpacity={0.7}
-          hitSlop={8}
-        >
-          <Text style={styles.skipText} numberOfLines={1}>Skip</Text>
-        </TouchableOpacity>
-      ) : (
-        // Mirror the 30px back button so the progress bar stays centered.
-        <View style={styles.topBarSpacer} />
+      <GlassIconButton iconNode={<ChevronLeft size={18} color={Dome.fg1} />} label="Back" onPress={onBack} />
+      {steps ? <StepDots steps={steps} current={current} /> : null}
+      <View style={styles.topBarSpacer} />
+    </View>
+  );
+}
+
+// The white tick in a 24pt round (selected) or the empty 1.5pt ring.
+function Radio({ on }) {
+  return on ? (
+    <View style={styles.radioOn}>
+      <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="#000000" strokeWidth={3.2} strokeLinecap="round" strokeLinejoin="round">
+        <Path d="M5 12.5l4.5 4.5L19 7.5" />
+      </Svg>
+    </View>
+  ) : <View style={styles.radioOff} />;
+}
+
+// DO-Role's choice card: warm + brighter rim when picked, cool otherwise.
+function OptionRow({ title, desc, selected, onPress }) {
+  return (
+    <DomeCard
+      tone={selected ? 'warm' : 'cool'}
+      radius={26}
+      style={styles.opt}
+      contentStyle={styles.optIn}
+      onPress={() => { haptic(); onPress(); }}
+      accessibilityRole="radio"
+      accessibilityLabel={title}
+    >
+      {selected ? <View pointerEvents="none" style={styles.optSelRim} /> : null}
+      <View style={styles.optBody}>
+        <Text style={styles.optTitle}>{title}</Text>
+        {desc ? <Text style={styles.optDesc}>{desc}</Text> : null}
+      </View>
+      <Radio on={selected} />
+    </DomeCard>
+  );
+}
+
+// The artboard's input: a dark well, 56pt, 20pt corners, label above.
+// bare: the child draws its own box (PasswordField dome).
+function Field({ label, children, style, bare }) {
+  return (
+    <View style={[styles.fieldGroup, style]}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      {bare ? children : (
+        <View style={styles.field}>
+          {/* CSS `inset 0 1px 2px rgba(0,0,0,0.4)`: a dark lip under the top rim. */}
+          <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.4)', 'rgba(0,0,0,0)']} style={styles.fieldInset} />
+          {children}
+        </View>
       )}
     </View>
   );
 }
 
-function OptionRow({ icon, title, desc, selected, onPress }) {
+// The one gold action at the foot of every step (58pt, 18pt label).
+function Cta({ label, onPress, disabled, loading }) {
   return (
-    <TouchableOpacity
-      style={[styles.opt, selected && styles.optSel]}
-      onPress={() => { haptic(); onPress(); }}
-      activeOpacity={0.8}
-    >
-      {icon ? (
-        <View style={[styles.optIcon, selected && styles.optIconSel]}>
-          <Ionicons name={icon} size={19} color={selected ? Onboard.ink : Onboard.ink2} />
-        </View>
-      ) : null}
-      <View style={styles.optBody}>
-        <Text style={styles.optTitle}>{title}</Text>
-        {desc ? <Text style={styles.optDesc}>{desc}</Text> : null}
-      </View>
-      <View style={[styles.optCheck, selected && styles.optCheckSel]}>
-        {selected && <Ionicons name="checkmark" size={13} color="#FFFFFF" />}
-      </View>
-    </TouchableOpacity>
+    <View style={styles.ctaShadow}>
+      <GoldButton
+        label={loading ? '' : label}
+        icon={loading ? <ActivityIndicator color={Dome.onGold} /> : null}
+        onPress={onPress}
+        disabled={disabled}
+        height={58}
+        full
+        textStyle={styles.ctaText}
+        accessibilityLabel={label}
+      />
+    </View>
   );
 }
 
-export default function RegisterScreen({ navigation }) {
-  const [step, setStep] = useState('form');
+function SearchIcon() {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={Dome.fg2} strokeWidth={2} strokeLinecap="round">
+      <Circle cx="11" cy="11" r="6.5" />
+      <Path d="M16 16l4.5 4.5" />
+    </Svg>
+  );
+}
+
+function PlusIcon({ color = Dome.link }) {
+  return (
+    <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round">
+      <Path d="M12 5v14M5 12h14" />
+    </Svg>
+  );
+}
+
+// The 64pt glass medallion above a final screen's title (DX-CheckEmail).
+function Medallion({ kind }) {
+  return (
+    <Glass radius={32} style={styles.medal}>
+      <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+        {kind === 'mail' ? (
+          <>
+            <Rect x="3.5" y="5.5" width="17" height="13" rx="3" />
+            <Path d="M4.5 8l7.5 5.5L19.5 8" />
+          </>
+        ) : (
+          <Path d="M5 12.5l4.5 4.5L19 7.5" />
+        )}
+      </Svg>
+    </Glass>
+  );
+}
+
+export default function RegisterScreen({ navigation, route }) {
+  // DEV: design review opens a step directly ({ devStep: 'lessons' }).
+  const [step, setStep] = useState((__DEV__ && route?.params?.devStep) || 'form');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -334,48 +414,55 @@ export default function RegisterScreen({ navigation }) {
     else setInfo('Confirmation email sent again.');
   }
 
-  // ── Final screens (centered, no scroll) ──────────────────────────────────
+
+  const domeTop = useDomeTop();
+
+
+  const kbShown = useKeyboardShown();
+
+  // DEV: design review of the age check, which has no logged-out route.
+  if (__DEV__ && route?.params?.devAgeCheck) {
+    const AgeCheckScreen = require('./AgeCheckScreen').default;
+    return <AgeCheckScreen devStage={route.params.devAgeCheck} />;
+  }
+
+  // ── Final screens (no step dots) ─────────────────────────────────────────
 
   if (step === 'confirm') {
     return (
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.finalWrap}>
-          <View style={styles.spacer} />
-          <View style={styles.finalCenter}>
-            <View style={styles.successRing}>
-              <Ionicons name="mail-outline" size={36} color={Onboard.ink} />
+      <View style={styles.page}>
+        <DomeBackground />
+        <View style={[styles.col, { paddingTop: domeTop }]}>
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollIn} showsVerticalScrollIndicator={false}>
+            <View style={styles.topBar} />
+            <View style={styles.medalWrap}><Medallion kind="mail" /></View>
+            <View style={styles.head}>
+              <Text style={styles.h1Big}>Check your email</Text>
+              <Text style={styles.sub}>
+                We sent a confirmation link to {email.trim()}. Confirm it, then sign in.
+              </Text>
+              <Text style={styles.note}>No email? Check your spam folder.</Text>
             </View>
-            <Text style={styles.finalTitle}>Check your{'\n'}email</Text>
-            <Text style={styles.finalSub}>
-              We sent a confirmation link to {email.trim()}. Confirm it, then sign in.
-            </Text>
-            <View style={styles.confirmHint}>
-              <Ionicons name="information-circle-outline" size={14} color={Onboard.ink3} />
-              <Text style={styles.confirmHintText}>No email? Check your spam folder.</Text>
-            </View>
-            {!!error && <Text style={[styles.error, styles.centerMsg]}>{error}</Text>}
-            {!!info && <Text style={[styles.info, styles.centerMsg]}>{info}</Text>}
+            {!!error && <Text style={styles.error}>{error}</Text>}
+            {!!info && <Text style={styles.info}>{info}</Text>}
+          </ScrollView>
+          <ScrollFade />
+          <View style={styles.foot}>
+            <Cta label="Go to sign in" onPress={() => navigation.navigate('Login')} />
+            <TouchableOpacity
+              style={styles.footLink}
+              onPress={handleResend}
+              disabled={resending}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+            >
+              <Text style={styles.footLinkMuted}>
+                {resending ? 'Sending…' : 'Resend confirmation email'}
+              </Text>
+            </TouchableOpacity>
           </View>
-          <View style={styles.spacer} />
-          <TouchableOpacity
-            style={styles.primaryBtn}
-            onPress={() => navigation.navigate('Login')}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.primaryBtnText}>Go to sign in</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.resendBtn}
-            onPress={handleResend}
-            disabled={resending}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.resendText}>
-              {resending ? 'Sending…' : 'Resend confirmation email'}
-            </Text>
-          </TouchableOpacity>
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
@@ -399,53 +486,42 @@ export default function RegisterScreen({ navigation }) {
     ].filter(Boolean);
 
     return (
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.finalWrap}>
-          <View style={styles.topBar}>
-            <TouchableOpacity style={styles.backBtn} onPress={goBack} activeOpacity={0.7} hitSlop={8}>
-              <Ionicons name="chevron-back" size={16} color={Onboard.ink} />
-            </TouchableOpacity>
-          </View>
-          <View style={styles.spacer} />
-          <View style={styles.finalCenter}>
-            <View style={styles.successRing}>
-              <Ionicons name="checkmark" size={40} color={Onboard.ink} />
+      <View style={styles.page}>
+        <DomeBackground />
+        <View style={[styles.col, { paddingTop: domeTop }]}>
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollIn} showsVerticalScrollIndicator={false}>
+            <TopBar onBack={goBack} />
+            <View style={styles.medalWrap}><Medallion kind="check" /></View>
+            <View style={styles.head}>
+              <Text style={styles.h1Big}>You're all set,{'\n'}{firstName}.</Text>
+              <Text style={styles.sub}>
+                {role === 'coach'
+                  ? 'Your coach dashboard is ready for your first lesson.'
+                  : 'Your home screen is ready for your first focus points.'}
+              </Text>
             </View>
-            <Text style={styles.finalTitle}>You're all set,{'\n'}{firstName}.</Text>
-            <Text style={styles.finalSub}>
-              {role === 'coach'
-                ? 'Your coach dashboard is ready for your first lesson.'
-                : 'Your home screen is ready for your first focus points.'}
-            </Text>
             <View style={styles.recap}>
               {chips.map((c) => (
-                <View key={c} style={styles.recapChip}>
+                <Glass key={c} radius={16} shadow={false} style={styles.recapChip}>
                   <Text style={styles.recapChipText}>{c}</Text>
-                </View>
+                </Glass>
               ))}
             </View>
+            {!!error && <Text style={styles.error}>{error}</Text>}
+          </ScrollView>
+          <ScrollFade />
+          <View style={styles.foot}>
+            <Cta label="Enter InBetween" onPress={handleSubmit} disabled={loading} loading={loading} />
           </View>
-          <View style={styles.spacer} />
-          {!!error && <Text style={[styles.error, styles.centerMsg]}>{error}</Text>}
-          <TouchableOpacity
-            style={styles.primaryBtn}
-            onPress={handleSubmit}
-            disabled={loading}
-            activeOpacity={0.85}
-          >
-            {loading
-              ? <ActivityIndicator color="#FFFFFF" />
-              : <Text style={styles.primaryBtnText}>Enter InBetween</Text>}
-          </TouchableOpacity>
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
   // ── Step bodies (shared scroll scaffold) ─────────────────────────────────
 
   let body = null;
-  let onSkip = null;
+  let foot = null;
   const continueLabel = 'Continue';
   let onContinue = goNext;
 
@@ -454,34 +530,38 @@ export default function RegisterScreen({ navigation }) {
     onContinue = handleFormContinue;
     body = (
       <>
-        <Text style={styles.h1}>Create your{'\n'}account</Text>
-        <Text style={styles.sub}>Takes about a minute.</Text>
+        <View style={styles.head}>
+          <Text style={styles.h1Big}>Create your account</Text>
+          <Text style={styles.sub}>Takes about a minute.</Text>
+        </View>
         <View style={styles.fields}>
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Full name</Text>
+          <Field label="Your name">
             <TextInput
               ref={nameRef}
-              style={styles.field}
+              style={styles.input}
               value={name}
               onChangeText={setName}
               placeholder="Your name"
-              placeholderTextColor={Onboard.ink3}
+              placeholderTextColor={PLACEHOLDER}
+              keyboardAppearance="dark"
+              selectionColor={Dome.gold}
               autoFocus
               autoComplete="name"
               textContentType="name"
               returnKeyType="next"
               onSubmitEditing={() => emailRef.current?.focus()}
             />
-          </View>
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Email</Text>
+          </Field>
+          <Field label="Email">
             <TextInput
               ref={emailRef}
-              style={styles.field}
+              style={styles.input}
               value={email}
               onChangeText={setEmail}
               placeholder="you@example.com"
-              placeholderTextColor={Onboard.ink3}
+              placeholderTextColor={PLACEHOLDER}
+              keyboardAppearance="dark"
+              selectionColor={Dome.gold}
               autoCapitalize="none"
               keyboardType="email-address"
               autoComplete="email"
@@ -489,19 +569,21 @@ export default function RegisterScreen({ navigation }) {
               returnKeyType="next"
               onSubmitEditing={() => passwordRef.current?.focus()}
             />
-          </View>
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Password</Text>
-            <PasswordField
-              ref={passwordRef}
-              value={password}
-              onChangeText={setPassword}
-              placeholder="Min. 6 characters"
-              autoComplete="new-password"
-              textContentType="newPassword"
-              returnKeyType="done"
-              onSubmitEditing={handleFormContinue}
-            />
+          </Field>
+          <View>
+            <Field label="Password" bare>
+              <PasswordField
+                dome
+                ref={passwordRef}
+                value={password}
+                onChangeText={setPassword}
+                placeholder="Min. 6 characters"
+                autoComplete="new-password"
+                textContentType="newPassword"
+                returnKeyType="done"
+                onSubmitEditing={handleFormContinue}
+              />
+            </Field>
             {/* Always mounted so showing/clearing the meter never shifts the
                 button below it; children only appear once typing starts. */}
             <View style={styles.pwMeter}>
@@ -530,6 +612,27 @@ export default function RegisterScreen({ navigation }) {
         </View>
       </>
     );
+    foot = (
+      <>
+        <Text style={styles.legal}>
+          By continuing you agree to our{' '}
+          <Text style={styles.legalLink} onPress={() => Linking.openURL(TERMS_URL)} accessibilityRole="link">Terms</Text>
+          {' '}and{' '}
+          <Text style={styles.legalLink} onPress={() => Linking.openURL(PRIVACY_URL)} accessibilityRole="link">{'Privacy\u00A0Policy'}</Text>
+          .
+        </Text>
+        <TouchableOpacity
+          style={styles.footLink}
+          onPress={() => navigation.navigate('Login')}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+        >
+          <Text style={styles.footLinkMuted}>
+            Already have an account?{'  '}<Text style={styles.footLinkStrong}>Sign in</Text>
+          </Text>
+        </TouchableOpacity>
+      </>
+    );
   } else if (step === 'role') {
     onContinue = () => {
       if (!role) { setError('Pick how you\'ll use InBetween.'); return; }
@@ -537,13 +640,14 @@ export default function RegisterScreen({ navigation }) {
     };
     body = (
       <>
-        <Text style={styles.h1}>How will you{'\n'}use InBetween?</Text>
-        <Text style={styles.sub}>So we set up the right home screen for you.</Text>
+        <View style={styles.head}>
+          <Text style={styles.h1}>How will you use InBetween?</Text>
+          <Text style={styles.sub}>So we set up the right home screen for you.</Text>
+        </View>
         <View style={styles.options}>
           {ROLE_OPTIONS.map((o) => (
             <OptionRow
               key={o.value}
-              icon={o.icon}
               title={o.title}
               desc={o.desc}
               selected={role === o.value}
@@ -570,13 +674,14 @@ export default function RegisterScreen({ navigation }) {
     };
     body = (
       <>
-        <Text style={styles.h1}>Your dance{'\n'}style</Text>
-        <Text style={styles.sub}>Pick one, or both for Ten Dance.</Text>
+        <View style={styles.head}>
+          <Text style={styles.h1}>Your dance style</Text>
+          <Text style={styles.sub}>Pick one, or both for Ten Dance.</Text>
+        </View>
         <View style={styles.options}>
           {DANCE_OPTIONS.map((o) => (
             <OptionRow
               key={o.value}
-              icon={o.icon}
               title={o.title}
               desc={o.desc}
               selected={danceStyle === o.value}
@@ -601,81 +706,113 @@ export default function RegisterScreen({ navigation }) {
       }
       goNext();
     };
+    const rows = [];
+    matches.forEach((s) => {
+      const on = !createMode && selectedStudioId === s.id;
+      rows.push(
+        <TouchableOpacity
+          key={s.id}
+          style={[styles.studioRow, on && styles.studioRowOn]}
+          onPress={() => {
+            haptic();
+            setSelectedStudioId(s.id);
+            setStudioQuery(s.name);
+            setCreateMode(false);
+            setError('');
+          }}
+          activeOpacity={0.7}
+          accessibilityRole="radio"
+          accessibilityState={{ selected: on }}
+        >
+          <Text style={[styles.studioName, on && styles.studioNameOn]} numberOfLines={2}>{s.name}</Text>
+          {on ? <Radio on /> : null}
+        </TouchableOpacity>,
+      );
+    });
+    if (showCreate) {
+      rows.push(
+        <TouchableOpacity
+          key="__create"
+          style={[styles.createRow, createMode && styles.studioRowOn]}
+          onPress={() => { haptic(); setCreateMode(true); setSelectedStudioId(null); setError(''); }}
+          activeOpacity={0.7}
+          accessibilityRole="radio"
+          accessibilityState={{ selected: createMode }}
+        >
+          <PlusIcon color={createMode ? Dome.fg1 : Dome.link} />
+          <Text style={[styles.createRowText, createMode && styles.studioNameOn]} numberOfLines={1}>Create "{trimmed}"</Text>
+          {createMode ? <Radio on /> : null}
+        </TouchableOpacity>,
+      );
+    }
     body = (
       <>
-        <Text style={styles.h1}>Find your{'\n'}studio</Text>
-        <Text style={styles.sub}>Connect to sync your coaches & lessons.</Text>
+        <View style={styles.head}>
+          <Text style={styles.h1}>Find your studio</Text>
+          <Text style={styles.sub}>Connect to sync your coaches & lessons.</Text>
+        </View>
 
-        <View style={styles.search}>
-          <Ionicons name="search" size={16} color={Onboard.ink3} />
-          <TextInput
-            style={styles.searchInput}
-            value={studioQuery}
-            onChangeText={(t) => {
-              setStudioQuery(t);
-              // Typing past the picked match unselects it so the user can
-              // freely refine the search.
-              if (selectedStudioId) {
-                const stillMatches = studios.find((s) => s.id === selectedStudioId);
-                if (!stillMatches || stillMatches.name.toLowerCase() !== t.trim().toLowerCase()) {
-                  setSelectedStudioId(null);
+        <View style={styles.searchWrap}>
+          <View style={styles.search}>
+            <SearchIcon />
+            <TextInput
+              style={styles.searchInput}
+              value={studioQuery}
+              onChangeText={(t) => {
+                setStudioQuery(t);
+                // Typing past the picked match unselects it so the user can
+                // freely refine the search.
+                if (selectedStudioId) {
+                  const stillMatches = studios.find((s) => s.id === selectedStudioId);
+                  if (!stillMatches || stillMatches.name.toLowerCase() !== t.trim().toLowerCase()) {
+                    setSelectedStudioId(null);
+                  }
                 }
-              }
-              setCreateMode(false);
-              setError('');
-            }}
-            placeholder="Search studios…"
-            placeholderTextColor={Onboard.ink3}
-            autoCorrect={false}
-            autoCapitalize="words"
-          />
-          {!!studioQuery && (
-            <TouchableOpacity
-              onPress={() => { setStudioQuery(''); setSelectedStudioId(null); setCreateMode(false); }}
-              hitSlop={8}
-            >
-              <Ionicons name="close-circle" size={16} color={Onboard.ink3} />
-            </TouchableOpacity>
-          )}
+                setCreateMode(false);
+                setError('');
+              }}
+              placeholder="Search studios…"
+              placeholderTextColor={PLACEHOLDER}
+              keyboardAppearance="dark"
+              selectionColor={Dome.gold}
+              autoCorrect={false}
+              autoCapitalize="words"
+            />
+            {!!studioQuery && (
+              <TouchableOpacity
+                onPress={() => { setStudioQuery(''); setSelectedStudioId(null); setCreateMode(false); }}
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+              >
+                <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={Dome.fg2} strokeWidth={2} strokeLinecap="round">
+                  <Path d="M7 7l10 10M17 7L7 17" />
+                </Svg>
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
 
         {studiosLoading ? (
           <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-            <ActivityIndicator color={Onboard.ink} />
+            <ActivityIndicator color={Dome.fg1} />
           </View>
         ) : (
-          <View>
-            {matches.map((s) => (
-              <OptionRow
-                key={s.id}
-                icon="business-outline"
-                title={s.name}
-                selected={!createMode && selectedStudioId === s.id}
-                onPress={() => {
-                  setSelectedStudioId(s.id);
-                  setStudioQuery(s.name);
-                  setCreateMode(false);
-                  setError('');
-                }}
-              />
-            ))}
-
+          <>
+            {rows.length > 0 && (
+              <DomeCard tone="cool" style={styles.listCard} contentStyle={styles.listCardIn}>
+                {rows.map((r, i) => (
+                  <React.Fragment key={r.key}>
+                    {i > 0 && <View style={styles.rowLine} />}
+                    {r}
+                  </React.Fragment>
+                ))}
+              </DomeCard>
+            )}
             {matches.length === 0 && trimmed.length > 0 && !showCreate && (
-              <Text style={styles.emptyText}>No studios match "{trimmed}".</Text>
+              <Text style={styles.note}>No studios match "{trimmed}".</Text>
             )}
-
-            {showCreate && (
-              <TouchableOpacity
-                style={[styles.createRow, createMode && styles.createRowActive]}
-                onPress={() => { haptic(); setCreateMode(true); setSelectedStudioId(null); setError(''); }}
-                activeOpacity={0.75}
-              >
-                <Ionicons name="add" size={18} color={Onboard.ink} />
-                <Text style={styles.createRowText} numberOfLines={1}>Create "{trimmed}"</Text>
-                {createMode && <Ionicons name="checkmark" size={18} color={Onboard.ink} />}
-              </TouchableOpacity>
-            )}
-          </View>
+          </>
         )}
       </>
     );
@@ -684,32 +821,35 @@ export default function RegisterScreen({ navigation }) {
     onContinue = () => { setLessonsPerMonth(shown); goNext(); };
     body = (
       <>
-        <Text style={styles.h1}>How many private{'\n'}lessons a month?</Text>
-        <Text style={styles.sub}>On average, so the app fits your real rhythm.</Text>
-        <View style={styles.stepperWrap}>
-          <View style={styles.stepper}>
-            <TouchableOpacity
-              style={styles.stepperBtn}
-              onPress={() => { haptic(); setLessonsPerMonth(Math.max(LESSONS_MIN, shown - 1)); }}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="remove" size={22} color={Onboard.ink} />
-            </TouchableOpacity>
-            <Text style={styles.stepperNum}>{shown >= LESSONS_MAX ? `${LESSONS_MAX}+` : shown}</Text>
-            <TouchableOpacity
-              style={styles.stepperBtn}
-              onPress={() => { haptic(); setLessonsPerMonth(Math.min(LESSONS_MAX, shown + 1)); }}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="add" size={22} color={Onboard.ink} />
-            </TouchableOpacity>
-          </View>
-          <Text style={styles.stepperUnit}>private lessons / month</Text>
-          <View style={styles.hintBar}>
-            <Ionicons name="information-circle-outline" size={15} color={Onboard.ink2} />
-            <Text style={styles.hintText}>Helps us time reminders before each lesson.</Text>
-          </View>
+        <View style={styles.head}>
+          <Text style={styles.h1}>How many private lessons a month?</Text>
+          <Text style={styles.sub}>On average, so the app fits your real rhythm.</Text>
         </View>
+        <View style={styles.stepper}>
+          <TouchableOpacity
+            onPress={() => { haptic(); setLessonsPerMonth(Math.max(LESSONS_MIN, shown - 1)); }}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="One less"
+          >
+            <Glass radius={30} style={styles.stepperBtn}>
+              <Text style={styles.stepperSign}>−</Text>
+            </Glass>
+          </TouchableOpacity>
+          <Text style={styles.stepperNum} accessibilityLiveRegion="polite">{shown >= LESSONS_MAX ? `${LESSONS_MAX}+` : shown}</Text>
+          <TouchableOpacity
+            onPress={() => { haptic(); setLessonsPerMonth(Math.min(LESSONS_MAX, shown + 1)); }}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="One more"
+          >
+            <Glass radius={30} style={styles.stepperBtn}>
+              <Text style={styles.stepperSign}>+</Text>
+            </Glass>
+          </TouchableOpacity>
+        </View>
+        <Text style={styles.stepperUnit}>private lessons a month</Text>
+        <Text style={styles.stepperHint}>Helps us time reminders before each lesson.</Text>
       </>
     );
   } else if (step === 'solo') {
@@ -719,13 +859,14 @@ export default function RegisterScreen({ navigation }) {
     };
     body = (
       <>
-        <Text style={styles.h1}>How often do{'\n'}you train solo?</Text>
-        <Text style={styles.sub}>Between lessons, on your own.</Text>
+        <View style={styles.head}>
+          <Text style={styles.h1}>How often do you train solo?</Text>
+          <Text style={styles.sub}>Between lessons, on your own.</Text>
+        </View>
         <View style={styles.options}>
           {SOLO_OPTIONS.map((o) => (
             <OptionRow
               key={o.value}
-              icon={o.icon}
               title={o.title}
               selected={soloFrequency === o.value}
               onPress={() => { setSoloFrequency(o.value); setError(''); }}
@@ -739,13 +880,17 @@ export default function RegisterScreen({ navigation }) {
   const showProgress = step !== 'form';
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <View style={styles.page}>
+      <DomeBackground />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.kv}
+        style={[styles.kv, { paddingTop: domeTop }]}
       >
+        {/* KeyboardAvoidingView owns its paddingBottom: the 44pt sits inside. */}
+        <View style={[styles.col, kbShown && { paddingBottom: 12 }]}>
         <ScrollView
-          contentContainerStyle={styles.content}
+          style={styles.scroll}
+          contentContainerStyle={styles.scrollIn}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
@@ -753,145 +898,121 @@ export default function RegisterScreen({ navigation }) {
             onBack={goBack}
             steps={showProgress ? progressSteps : null}
             current={step}
-            onSkip={onSkip}
           />
           <Animated.View
-            style={[
-              styles.bodyWrap,
-              {
-                opacity: anim,
-                transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [18 * dirRef.current, 0] }) }],
-              },
-            ]}
+            style={{
+              opacity: anim,
+              transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [18 * dirRef.current, 0] }) }],
+            }}
           >
             {body}
           </Animated.View>
-          <View style={styles.spacer} />
           {!!error && <Text style={styles.error}>{error}</Text>}
           {!!info && <Text style={styles.info}>{info}</Text>}
-          <TouchableOpacity style={styles.primaryBtn} onPress={onContinue} activeOpacity={0.85}>
-            <Text style={styles.primaryBtnText}>{continueLabel}</Text>
-          </TouchableOpacity>
-          {step === 'form' && (
-            <>
-              <View style={styles.legalWrap}>
-                <Text style={styles.legal}>By continuing you agree to our</Text>
-                <View style={styles.legalRow}>
-                  <TouchableOpacity
-                    onPress={() => Linking.openURL(TERMS_URL)}
-                    style={styles.legalLinkBtn}
-                    hitSlop={6}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.legalLink}>Terms</Text>
-                  </TouchableOpacity>
-                  <Text style={styles.legal}>and</Text>
-                  <TouchableOpacity
-                    onPress={() => Linking.openURL(PRIVACY_URL)}
-                    style={styles.legalLinkBtn}
-                    hitSlop={6}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.legalLink}>Privacy Policy</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-              <TouchableOpacity
-                style={styles.link}
-                onPress={() => navigation.navigate('Login')}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.linkText}>
-                  Already have an account? <Text style={styles.linkBold}>Sign in</Text>
-                </Text>
-              </TouchableOpacity>
-            </>
-          )}
         </ScrollView>
+        <ScrollFade />
+        <View style={styles.foot}>
+          <Cta label={continueLabel} onPress={onContinue} />
+          {foot}
+        </View>
+        </View>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
+  );
+}
+
+// The artboards fade the last 22pt of the scrolling area into the ground (a CSS
+// mask); here a gradient to the ground colour over the same band.
+function ScrollFade() {
+  return (
+    <View pointerEvents="none" style={styles.fadeWrap}>
+      <LinearGradient colors={['rgba(5,7,11,0)', Dome.bg]} style={styles.fade} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Onboard.bg },
+  page: { flex: 1, backgroundColor: Dome.bg },
   kv: { flex: 1 },
-  content: {
-    flexGrow: 1,
-    paddingHorizontal: Spacing.side + 2,
-    paddingTop: 8,
-    paddingBottom: 18,
-  },
-  spacer: { flex: 1, minHeight: 24 },
-  bodyWrap: {},
+  col: { flex: 1, paddingBottom: FOOT_BOTTOM },
+  scroll: { flex: 1 },
+  scrollIn: { flexGrow: 1, paddingBottom: 22 },
+  fadeWrap: { height: 0, zIndex: 2 },
+  fade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 22 },
 
   topBar: {
+    height: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    marginBottom: 20,
-    minHeight: 30,
+    justifyContent: 'space-between',
+    paddingHorizontal: Dome.side,
   },
-  backBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: Onboard.faint,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  prog: { flex: 1, flexDirection: 'row', gap: 5 },
-  progSeg: {
-    flex: 1,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: Onboard.line,
-  },
-  progSegOn: { backgroundColor: Onboard.gold },
-  skipBtn: { width: 30, alignItems: 'flex-end' },
-  topBarSpacer: { width: 30 },
-  skipText: {
-    fontFamily: Fonts.medium,
-    fontSize: 12.5,
-    color: Onboard.ink3,
-  },
+  topBarSpacer: { width: 44 },
+  dots: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dot: { width: 6, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.28)' },
+  dotDone: { backgroundColor: 'rgba(255,255,255,0.7)' },
+  dotOn: { width: 22, height: 3, borderRadius: 2 },
 
+  head: { paddingTop: 26, paddingHorizontal: Dome.textSide },
+  h1Big: {
+    fontFamily: Fonts.medium,
+    fontSize: 34,
+    lineHeight: 40,
+    letterSpacing: -0.4,
+    color: Dome.fg1,
+  },
   h1: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 27,
-    lineHeight: 30,
-    letterSpacing: -0.8,
-    color: Onboard.ink,
+    fontFamily: Fonts.medium,
+    fontSize: 29,
+    lineHeight: 34,
+    letterSpacing: -0.4,
+    color: Dome.fg1,
   },
   sub: {
     fontFamily: Fonts.regular,
-    fontSize: 13.5,
-    lineHeight: 19,
-    color: Onboard.ink2,
+    fontSize: 16,
+    lineHeight: 23,
+    color: Dome.fg2,
     marginTop: 10,
   },
+  note: {
+    fontFamily: Fonts.regular,
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: Dome.fg2,
+    marginTop: 14,
+    marginHorizontal: Dome.textSide,
+  },
 
-  fields: { marginTop: 18 },
-  fieldGroup: { marginBottom: 12 },
+  fields: { gap: 16, paddingTop: 28, paddingHorizontal: Dome.side },
+  fieldGroup: { gap: 7 },
   fieldLabel: {
-    fontFamily: Fonts.medium,
-    fontSize: 10.5,
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-    color: Onboard.ink3,
-    marginBottom: 6,
-    marginLeft: 2,
+    fontFamily: Fonts.regular,
+    fontSize: 13.5,
+    lineHeight: 17.25,
+    color: Dome.fg2,
+    paddingLeft: 6,
   },
   field: {
-    backgroundColor: Onboard.card,
+    height: 56,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.30)',
     borderWidth: 1,
-    borderColor: Onboard.line,
-    borderRadius: 13,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
+    borderColor: 'rgba(255,255,255,0.16)',
+    paddingHorizontal: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    overflow: 'hidden',
+  },
+  fieldInset: { position: 'absolute', top: 0, left: 0, right: 0, height: 3 },
+  input: {
+    flex: 1,
+    alignSelf: 'stretch',
     fontFamily: Fonts.regular,
-    fontSize: 15,
-    color: Onboard.ink,
+    fontSize: 16,
+    color: Dome.fg1,
+    padding: 0,
   },
   pwMeter: {
     flexDirection: 'row',
@@ -899,319 +1020,200 @@ const styles = StyleSheet.create({
     gap: 8,
     height: 14,
     marginTop: 8,
-    marginLeft: 2,
+    paddingHorizontal: 6,
   },
   pwBars: { flexDirection: 'row', gap: 4, flex: 1 },
   pwBar: {
     flex: 1,
-    height: 4,
+    height: 3,
     borderRadius: 2,
-    backgroundColor: Onboard.line,
+    backgroundColor: 'rgba(255,255,255,0.16)',
   },
   pwLabel: {
     fontFamily: Fonts.medium,
-    fontSize: 11,
+    fontSize: 12,
   },
 
-  options: { marginTop: 18 },
-  opt: {
+  options: { gap: 10, marginTop: 24 },
+  opt: { marginHorizontal: Dome.side },
+  optIn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 13,
-    padding: 14,
-    borderRadius: 14,
-    backgroundColor: Onboard.card,
-    borderWidth: 1,
-    borderColor: Onboard.line,
-    marginBottom: 9,
+    gap: 14,
+    paddingTop: 17,
+    paddingBottom: 17,
+    paddingLeft: 23,
+    paddingRight: 19,
   },
-  optSel: {
-    borderColor: Onboard.gold,
-    shadowColor: Onboard.gold,
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 3,
+  optSelRim: {
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    borderRadius: 26, borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)',
   },
-  optIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: Onboard.faint,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  optIconSel: { backgroundColor: Onboard.gold },
   optBody: { flex: 1 },
   optTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 15.5,
-    letterSpacing: -0.2,
-    color: Onboard.ink,
+    fontFamily: Fonts.medium,
+    fontSize: 17,
+    lineHeight: 22,
+    color: Dome.fg1,
   },
   optDesc: {
     fontFamily: Fonts.regular,
-    fontSize: 11.5,
-    color: Onboard.ink3,
-    marginTop: 1,
+    fontSize: 14,
+    lineHeight: 19,
+    color: Dome.fg2,
+    marginTop: 3,
   },
-  optCheck: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 2,
-    borderColor: Onboard.line,
-    alignItems: 'center',
-    justifyContent: 'center',
+  radioOn: {
+    width: 24, height: 24, borderRadius: 12, backgroundColor: '#FFFFFF',
+    alignItems: 'center', justifyContent: 'center',
   },
-  optCheckSel: {
-    backgroundColor: Onboard.gold,
-    borderColor: Onboard.gold,
-  },
+  radioOff: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: Dome.muted },
 
+  searchWrap: { paddingTop: 22, paddingHorizontal: Dome.side, paddingBottom: 12 },
   search: {
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: 'rgba(0,0,0,0.30)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    paddingHorizontal: 18,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: Onboard.card,
-    borderWidth: 1,
-    borderColor: Onboard.line,
-    borderRadius: 13,
-    paddingHorizontal: 13,
-    marginTop: 16,
-    marginBottom: 12,
   },
   searchInput: {
     flex: 1,
+    alignSelf: 'stretch',
     fontFamily: Fonts.regular,
-    fontSize: 14,
-    color: Onboard.ink,
-    paddingVertical: 12,
+    fontSize: 16,
+    color: Dome.fg1,
+    padding: 0,
   },
-  emptyText: {
-    fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: Onboard.ink3,
-    paddingVertical: 12,
-  },
-  createRow: {
+  listCard: { marginHorizontal: Dome.side },
+  listCardIn: { paddingVertical: 5 },
+  rowLine: { height: 1, marginLeft: 23, backgroundColor: Dome.hairline },
+  studioRow: {
+    minHeight: 54,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: Onboard.ink,
-    borderStyle: 'dashed',
-    marginTop: 4,
+    gap: 14,
+    paddingVertical: 10,
+    paddingLeft: 23,
+    paddingRight: 19,
   },
-  createRowActive: { backgroundColor: Onboard.goldTint },
-  createRowText: {
-    flex: 1,
-    fontFamily: Fonts.semiBold,
-    fontSize: 14,
-    color: Onboard.ink,
+  studioRowOn: { backgroundColor: 'rgba(255,255,255,0.05)' },
+  studioName: { flex: 1, fontFamily: Fonts.regular, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  studioNameOn: { fontFamily: Fonts.medium, color: Dome.fg1 },
+  createRow: {
+    height: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingLeft: 23,
+    paddingRight: 19,
   },
+  createRowText: { flex: 1, fontFamily: Fonts.regular, fontSize: 16, color: Dome.link },
 
-  stepperWrap: { alignItems: 'center', marginTop: 16 },
   stepper: {
+    marginTop: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 24,
+    gap: 34,
   },
   stepperBtn: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: Onboard.card,
-    borderWidth: 1,
-    borderColor: Onboard.line,
+    width: 60,
+    height: 60,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: Onboard.ink,
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
+  },
+  stepperSign: {
+    fontFamily: DomeType.light,
+    fontSize: 28,
+    lineHeight: 34,
+    color: Dome.fg1,
   },
   stepperNum: {
-    fontFamily: Fonts.bold,
-    fontSize: 64,
-    letterSpacing: -2,
-    color: Onboard.ink,
-    minWidth: 88,
+    fontFamily: DomeType.numeric,
+    fontSize: 96,
+    lineHeight: 96,
+    letterSpacing: -4,
+    color: Dome.fg1,
+    minWidth: 96,
     textAlign: 'center',
+    // Michroma sits high in its line on iOS: down onto the design's baseline.
+    transform: [{ translateY: 19 }],
   },
   stepperUnit: {
-    fontFamily: Fonts.medium,
-    fontSize: 13,
-    letterSpacing: 0.4,
-    color: Onboard.ink3,
-    marginTop: 11,
+    alignSelf: 'center',
+    marginTop: 14,
+    fontFamily: Fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: Dome.link,
   },
-  hintBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-    backgroundColor: 'rgba(10,10,10,0.04)',
-    borderWidth: 1,
-    borderColor: Onboard.line,
-    borderRadius: 12,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    marginTop: 16,
-  },
-  hintText: {
-    flex: 1,
-    fontFamily: Fonts.medium,
-    fontSize: 12,
-    color: Onboard.ink2,
+  stepperHint: {
+    alignSelf: 'center',
+    marginTop: 4,
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    lineHeight: 18,
+    color: Dome.fg2,
   },
 
-  finalWrap: {
-    flex: 1,
-    paddingHorizontal: Spacing.side + 2,
-    paddingTop: 8,
-    paddingBottom: 18,
-  },
-  finalCenter: { alignItems: 'center' },
-  successRing: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    backgroundColor: Onboard.gold,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: Onboard.gold,
-    shadowOpacity: 0.6,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 8,
-  },
-  finalTitle: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 27,
-    lineHeight: 30,
-    letterSpacing: -0.8,
-    color: Onboard.ink,
-    textAlign: 'center',
-    marginTop: 20,
-  },
-  finalSub: {
-    fontFamily: Fonts.regular,
-    fontSize: 13.5,
-    lineHeight: 19,
-    color: Onboard.ink2,
-    textAlign: 'center',
-    marginTop: 10,
-    paddingHorizontal: 12,
-  },
+  medalWrap: { paddingTop: 60, paddingHorizontal: Dome.textSide },
+  medal: { width: 64, height: 64, alignItems: 'center', justifyContent: 'center' },
   recap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 6,
-    marginTop: 14,
+    gap: 8,
+    marginTop: 22,
+    paddingHorizontal: Dome.side,
   },
-  recapChip: {
-    backgroundColor: Onboard.card,
-    borderWidth: 1,
-    borderColor: Onboard.line,
-    borderRadius: 999,
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-  },
+  recapChip: { height: 32, paddingHorizontal: 14, justifyContent: 'center' },
   recapChipText: {
-    fontFamily: Fonts.medium,
-    fontSize: 11,
-    color: Onboard.ink2,
-  },
-  confirmHint: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 14,
-  },
-  confirmHintText: {
     fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: Onboard.ink3,
-  },
-  resendBtn: {
-    alignItems: 'center',
-    marginTop: 14,
-  },
-  resendText: {
-    fontFamily: Fonts.medium,
-    fontSize: 13,
-    color: Onboard.goldInk,
+    fontSize: 13.5,
+    color: Dome.fg1,
   },
 
   error: {
     fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: Onboard.error,
-    marginBottom: 12,
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: Dome.danger,
+    marginTop: 14,
+    marginHorizontal: Dome.textSide,
   },
   info: {
     fontFamily: Fonts.medium,
-    fontSize: 13,
-    color: Onboard.success,
-    marginBottom: 12,
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: Dome.success,
+    marginTop: 14,
+    marginHorizontal: Dome.textSide,
   },
-  centerMsg: { textAlign: 'center', marginTop: 12, marginBottom: 0 },
-  primaryBtn: {
-    backgroundColor: Onboard.ink,
-    borderRadius: 14,
-    paddingVertical: 15,
-    alignItems: 'center',
+
+  foot: { gap: 6, paddingHorizontal: Dome.side },
+  ctaShadow: {
+    borderRadius: 29,
+    shadowColor: '#000',
+    shadowOpacity: 0.45,
+    shadowRadius: 15,
+    shadowOffset: { width: 0, height: 14 },
   },
-  primaryBtnText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 15,
-    color: '#FFFFFF',
-  },
-  legalWrap: {
-    alignItems: 'center',
-    marginTop: 12,
-  },
+  ctaText: { fontSize: 18, letterSpacing: 0 },
   legal: {
     fontFamily: Fonts.regular,
-    fontSize: 11.5,
-    lineHeight: 16,
-    color: Onboard.ink3,
-    textAlign: 'center',
-  },
-  legalRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-  },
-  legalLinkBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 4,
-  },
-  legalLink: {
-    fontFamily: Fonts.medium,
-    fontSize: 11.5,
-    color: Onboard.ink2,
-    textDecorationLine: 'underline',
-  },
-  link: {
-    alignItems: 'center',
-    marginTop: 14,
-  },
-  linkText: {
-    fontFamily: Fonts.regular,
     fontSize: 13,
-    color: Onboard.ink2,
+    lineHeight: 18,
+    color: Dome.fg2,
+    textAlign: 'center',
+    paddingTop: 4,
+    paddingHorizontal: 20,
   },
-  linkBold: {
-    fontFamily: Fonts.semiBold,
-    color: Onboard.goldInk,
-  },
+  legalLink: { color: Dome.fg1, textDecorationLine: 'underline' },
+  footLink: { height: 44, alignItems: 'center', justifyContent: 'center' },
+  footLinkMuted: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.fg2 },
+  footLinkStrong: { fontFamily: Fonts.medium, color: Dome.fg1 },
 });

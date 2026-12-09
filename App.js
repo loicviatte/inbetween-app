@@ -36,7 +36,6 @@ import StudentAppNavigator from './src/navigation/StudentAppNavigator';
 import { isFirstScreenReady, onFirstScreenReady } from './src/utils/firstPaint';
 import InBetweenLoader from './src/components/InBetweenLoader';
 import RootErrorBoundary from './src/components/RootErrorBoundary';
-import { ADMIN_EMAIL } from './src/services/featureFlags';
 
 const navigationRef = createNavigationContainerRef();
 
@@ -83,13 +82,9 @@ function ColdStartOverlay({ done }) {
   );
 }
 
-// The one account that sees the trainer screens — services/featureFlags holds
-// the address, shared with the admin dashboard and the RLS policies.
-const TRAINER_EMAIL = ADMIN_EMAIL;
-
 const AppTheme = {
   ...DefaultTheme,
-  colors: { ...DefaultTheme.colors, background: '#FFFFFF' },
+  colors: { ...DefaultTheme.colors, background: '#05070b' }, // the Dome ground: no white flash behind transparent scenes
 };
 
 const COACH_ACTION_TYPES = new Set([
@@ -165,7 +160,17 @@ function handleNotificationTap(data) {
     return;
   }
   if (type && COACH_ACTION_TYPES.has(type)) {
-    navigationRef.navigate('ActionNeeded');
+    // 'focus_point_added' is also sent to the dancer when their coach validates
+    // a focus point (payload has focus_point_id, no student_id) — route by
+    // payload like the Notifications list does. ActionNeeded only exists in the
+    // coach navigator: a dancer's tap used to go nowhere.
+    const studentSide = !!data?.focus_point_id && !data?.student_id;
+    const routeNames = navigationRef.getRootState?.()?.routeNames || [];
+    if (studentSide || (routeNames.length && !routeNames.includes('ActionNeeded'))) {
+      navigationRef.navigate(routeNames.includes('AllFocusPoints') || !routeNames.length ? 'AllFocusPoints' : 'Notifications');
+    } else {
+      navigationRef.navigate('ActionNeeded');
+    }
   } else {
     navigationRef.navigate('Notifications');
   }
@@ -235,6 +240,14 @@ export default function App() {
     'Syne-SemiBold': require('@expo-google-fonts/syne/600SemiBold/Syne_600SemiBold.ttf'),
     'Syne-Bold': require('@expo-google-fonts/syne/700Bold/Syne_700Bold.ttf'),
     'Syne-ExtraBold': require('@expo-google-fonts/syne/800ExtraBold/Syne_800ExtraBold.ttf'),
+    // Redesign (Dome): Outfit sets the text, Michroma the big numbers.
+    'Outfit-Light': require('@expo-google-fonts/outfit/300Light/Outfit_300Light.ttf'),
+    'Outfit-Regular': require('@expo-google-fonts/outfit/400Regular/Outfit_400Regular.ttf'),
+    'Outfit-Medium': require('@expo-google-fonts/outfit/500Medium/Outfit_500Medium.ttf'),
+    'Outfit-SemiBold': require('@expo-google-fonts/outfit/600SemiBold/Outfit_600SemiBold.ttf'),
+    'Outfit-Bold': require('@expo-google-fonts/outfit/700Bold/Outfit_700Bold.ttf'),
+    'Outfit-ExtraBold': require('@expo-google-fonts/outfit/800ExtraBold/Outfit_800ExtraBold.ttf'),
+    'Michroma-Regular': require('@expo-google-fonts/michroma/400Regular/Michroma_400Regular.ttf'),
   });
 
   // Kick off the batched AsyncStorage hydration. Singleton promise so any
@@ -390,9 +403,6 @@ export default function App() {
   let activeNavigator;
   if (!session || onboardingHeld) {
     activeNavigator = <AuthNavigator />;
-  } else if (userEmail === TRAINER_EMAIL) {
-    const TrainerNavigator = require('./src/navigation/TrainerNavigator').default;
-    activeNavigator = <TrainerNavigator />;
   } else if (userRole === 'coach') {
     const CoachAppNavigator = require('./src/navigation/CoachAppNavigator').default;
     activeNavigator = <CoachAppNavigator navigationRef={navigationRef} />;
@@ -423,7 +433,7 @@ export default function App() {
             } catch {}
           }}
         >
-          <StatusBar style="dark" />
+          <StatusBar style="light" />
           {activeNavigator}
         </NavigationContainer>
         {/* The navigator mounts + loads underneath; the logo overlay covers it
@@ -432,7 +442,7 @@ export default function App() {
             trainer navigator likewise has no screen that calls
             markFirstScreenReady(), so gate it on minElapsed instead of firstReady
             — otherwise the overlay blocks all taps until the 6s hang-guard. */}
-        <ColdStartOverlay done={(firstReady && minElapsed) || !session || (userEmail === TRAINER_EMAIL && minElapsed)} />
+        <ColdStartOverlay done={(firstReady && minElapsed) || !session} />
       </View>
       </RootErrorBoundary>
     </SafeAreaProvider>
