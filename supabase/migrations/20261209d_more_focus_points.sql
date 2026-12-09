@@ -16,6 +16,8 @@
 --     only after a new full series.
 --   · Down (Automatic only): no offer. After 3 lessons in a row where at least
 --     one base point was never drilled, the level drops by one (never under 3).
+--     The dancer sees a small pop-up once, at the next app open, explaining it
+--     (level_offer 'stepped_down', cleared by respond_level_offer).
 --   · No "fixed" by the coach (not in the app).
 --   · Lessons already in the database don't change (no retroactive bonus).
 --   · Solo lessons only (private / group); couple points are another spec.
