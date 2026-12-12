@@ -116,6 +116,7 @@ const COMPETITIONS_ACCESS_EMAILS = new Set([
   'viatteloic@gmail.com', // David Yates, the presentation coach
   'loicstudent@useinbetween.com', // test student
   'alexandralukey@gmail.com',
+  'testmarius@gmail.com', // Marius Iepure, Alexandra's Latin coach
 ]);
 const COMPETITIONS_ACCESS_DOMAINS = ['@demo.useinbetween.com']; // David Yates' demo students
 
