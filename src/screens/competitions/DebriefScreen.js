@@ -118,7 +118,7 @@ export default function DebriefScreen({ navigation, route }) {
       try {
         await saveDebrief(cats[index].id, {
           round: form.withdrew ? (form.round || 'Did not dance') : form.round, place: form.place, withdrew: form.withdrew,
-          feel: form.feel ? FEELINGS.indexOf(form.feel) : null, words: form.words, voicePath: form.voicePath,
+          feel: form.feel ? FEELINGS.indexOf(form.feel) : null, words: noWords ? null : form.words, voicePath: noWords ? null : form.voicePath,
         });
         competitionsChanged();
       } catch (e) {
@@ -136,8 +136,12 @@ export default function DebriefScreen({ navigation, route }) {
   };
   const thisCouple = isLive ? cats[index]?.dancing === 'couple' : !minor;
 
+  // Health consent withdrawn (policy, section 3): no words, no voice note.
+  const noWords = isLive && !!people.healthWithdrawn;
   let note;
-  if (minor) {
+  if (isLive && people.teen) {
+    note = `Place and round are seen by ${coach}, your parent and your studio. How it felt${noWords ? '' : ' and your words'} are yours: only ${coach} reads ${noWords ? 'it' : 'them'}.`;
+  } else if (minor) {
     note = `Place and round are seen by ${coach}, your parent and your studio. How it felt and your words: only ${coach} and your parent read them.`;
   } else if (index === 0 || isLive) {
     note = thisCouple
@@ -189,7 +193,7 @@ export default function DebriefScreen({ navigation, route }) {
               hint="Only if you know it. Your marks fill it in later."
             />
             <FeelRow label="How did it feel?" options={FEELINGS} value={form.feel} onChange={set('feel')} />
-            <WordsField
+            {noWords ? null : <WordsField
               label="A few words (optional)"
               value={form.words}
               onChangeText={set('words')}
@@ -197,7 +201,7 @@ export default function DebriefScreen({ navigation, route }) {
               onMic={onMic}
               micState={mic}
               micNote={mic === 'recording' ? 'Recording… tap the mic to stop.' : mic === 'saving' ? 'Saving the voice note…' : form.voicePath ? 'Voice note added.' : null}
-            />
+            />}
             {error ? <Text style={d.error}>{error}</Text> : null}
           </View>
           <IconLine small icon={<LockIcon />} style={d.note}>{note}</IconLine>

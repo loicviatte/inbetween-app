@@ -370,16 +370,21 @@ export async function uploadFile(localUri, ext, contentType) {
 // My partner and my coach (first names) for the screens' sentences.
 export async function fetchMyPeople() {
   const uid = await me();
-  const { data: u } = await supabase.from('users').select('name, latin_coach_id, ballroom_coach_id').eq('id', uid).maybeSingle();
+  const { data: u } = await supabase.from('users').select('name, latin_coach_id, ballroom_coach_id, health_consent_withdrawn_at').eq('id', uid).maybeSingle();
   const { data: c } = await supabase.from('couples').select('user_a_id, user_b_id').or(`user_a_id.eq.${uid},user_b_id.eq.${uid}`).is('unpaired_at', null).limit(1);
   const partnerId = c?.[0] ? (c[0].user_a_id === uid ? c[0].user_b_id : c[0].user_a_id) : null;
   const ids = [u?.latin_coach_id, u?.ballroom_coach_id, partnerId].filter(Boolean);
   const { data: us } = ids.length ? await supabase.from('users').select('id, name').in('id', ids) : { data: [] };
   const name = (id) => (us || []).find((x) => x.id === id)?.name || '';
   const coachName = name(u?.latin_coach_id) || name(u?.ballroom_coach_id);
-  const { count } = await supabase.from('guardians').select('child_id', { count: 'exact', head: true }).eq('child_id', uid);
+  // A parent link: 'full' (a child's profile) or 'focus_only' (a 16-17 year
+  // old with their own account: the parent sees places and rounds, not words).
+  const { data: gl } = await supabase.from('guardians').select('access').eq('child_id', uid);
+  const links = gl || [];
   return {
-    minor: (count || 0) > 0,
+    minor: links.some((x) => x.access !== 'focus_only'),
+    teen: links.length > 0 && links.every((x) => x.access === 'focus_only'),
+    healthWithdrawn: !!u?.health_consent_withdrawn_at,
     me: { name: u?.name || '', first: first(u?.name), initials: initialsOf(u?.name) },
     partner: partnerId ? { id: partnerId, name: name(partnerId), first: first(name(partnerId)), initials: initialsOf(name(partnerId)) } : null,
     coach: coachName ? { name: coachName, first: first(coachName), initials: initialsOf(coachName) } : null,
