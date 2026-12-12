@@ -77,3 +77,12 @@ verify_jwt = true
 
 [functions.studio-ask]
 verify_jwt = false
+
+# Competitions (2026-12-12).
+# competition-lesson-ideas: called by competition-marks-import with the
+# injected service key (not a JWT): the function compares that exact key, so
+# the gateway check is off.
+# competition-plan: called by pg_cron with the legacy service-role JWT: the
+# gateway checks its signature (verify_jwt on, the default).
+[functions.competition-lesson-ideas]
+verify_jwt = false

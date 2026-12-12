@@ -49,7 +49,9 @@ const sb = createClient(SUPABASE_URL, SERVICE_ROLE_KEY)
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-/** The service key itself, or a JWT whose role is service_role (the gateway verifies the signature: keep verify_jwt on). */
+/** The cron caller: the exact injected service key, or a legacy service-role
+ *  JWT. verify_jwt stays ON for this function, so the gateway has already
+ *  checked that JWT's signature before the role claim is read here. */
 function isServiceCaller(authHeader: string): boolean {
   const m = authHeader.match(/^\s*Bearer\s+(.+)$/i)
   if (!m) return false
@@ -58,9 +60,8 @@ function isServiceCaller(authHeader: string): boolean {
   const parts = token.split('.')
   if (parts.length !== 3) return false
   try {
-    let payload = parts[1].replace(/-/g, '+').replace(/_/g, '/')
-    if (payload.length % 4) payload += '='.repeat(4 - (payload.length % 4))
-    return JSON.parse(atob(payload))?.role === 'service_role'
+    const payload = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    return JSON.parse(atob(payload + '='.repeat((4 - (payload.length % 4)) % 4)))?.role === 'service_role'
   } catch {
     return false
   }

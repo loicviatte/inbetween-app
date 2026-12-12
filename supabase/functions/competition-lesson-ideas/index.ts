@@ -38,21 +38,12 @@ const sb = createClient(SUPABASE_URL, SERVICE_ROLE_KEY)
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-/** The service key itself, or a JWT whose role is service_role (the gateway verifies the signature: keep verify_jwt on). */
+/** Only the exact service key (verify_jwt is off for this function: a JWT
+ *  claim alone could not be trusted, so none is accepted). */
 function isServiceCaller(authHeader: string): boolean {
   const m = authHeader.match(/^\s*Bearer\s+(.+)$/i)
   if (!m) return false
-  const token = m[1].trim()
-  if (SERVICE_ROLE_KEY && token === SERVICE_ROLE_KEY) return true
-  const parts = token.split('.')
-  if (parts.length !== 3) return false
-  try {
-    let payload = parts[1].replace(/-/g, '+').replace(/_/g, '/')
-    if (payload.length % 4) payload += '='.repeat(4 - (payload.length % 4))
-    return JSON.parse(atob(payload))?.role === 'service_role'
-  } catch {
-    return false
-  }
+  return !!SERVICE_ROLE_KEY && m[1].trim() === SERVICE_ROLE_KEY
 }
 
 async function must<T>(p: PromiseLike<{ data: T | null; error: { message: string } | null }>, what: string): Promise<T> {
