@@ -1917,7 +1917,9 @@ export default function HomeScreen({ navigation, preview }) {
             {compCard ? (
               <CountdownCard
                 card={compCard}
-                onPress={() => navigation.navigate(compCard.state === 'pending' ? 'CompetitionConfirm' : 'CompetitionDetail', { id: compCard.competitionId })}
+                onPress={() => (compCard.state === 'add'
+                  ? navigation.navigate('Competitions')
+                  : navigation.navigate(compCard.state === 'pending' ? 'CompetitionConfirm' : 'CompetitionDetail', { id: compCard.competitionId }))}
               />
             ) : null}
             <NextLessonIdeaCard idea={compIdea} />

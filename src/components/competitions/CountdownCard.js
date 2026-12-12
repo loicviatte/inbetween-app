@@ -4,10 +4,12 @@
 //   prep     preparation period: gold rim, gold trophy and figure
 //   pending  added by the coach, not confirmed: a white "Review", no countdown
 //   plan     an accepted plan running: as prep, with when corrections resume
+//   add      no competition yet (live data): opens the list to add one —
+//            not drawn in the designs, the quiet card with a chevron
 import React from 'react';
 import { View, Text, StyleSheet, useWindowDimensions } from 'react-native';
 import { CpCard, CP } from './parts';
-import { TrophyIcon } from './icons';
+import { TrophyIcon, ChevronRightIcon } from './icons';
 import { Dome, DomeType } from '../../theme/dome';
 import { Fonts } from '../../theme';
 
@@ -33,7 +35,9 @@ export default function CountdownCard({ card, onPress, style }) {
         <Text style={c.name} numberOfLines={stacked ? 3 : 1} maxFontSizeMultiplier={2}>{card.name}</Text>
         <Text style={c.sub} numberOfLines={stacked ? 4 : 2} maxFontSizeMultiplier={2}>{card.sub}</Text>
       </View>
-      {card.state === 'pending' ? (
+      {card.state === 'add' ? (
+        <View style={[c.days, stacked && c.trailStacked]}><ChevronRightIcon /></View>
+      ) : card.state === 'pending' ? (
         <View style={[c.review, stacked && c.trailStacked]}>
           <Text style={c.reviewTxt} maxFontSizeMultiplier={2}>Review</Text>
         </View>

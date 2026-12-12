@@ -127,7 +127,9 @@ export async function fetchCompetitions(dancerId) {
 // Home: the nearest upcoming competition as a countdown card (rule 9).
 export function homeCardFrom(data, prepDays = 7, plan = null) {
   const next = data.list.upcoming.map((id) => data.byId[id])[0];
-  if (!next) return null;
+  if (!next) {
+    return { state: 'add', name: 'Competitions', sub: 'Add your next one: a countdown, and a plan from your coach', label: 'Competitions. Add your next competition' };
+  }
   const more = data.list.upcoming.length - 1;
   if (next.pending) {
     return { state: 'pending', competitionId: next.id, name: next.name, sub: `From ${next.addedBy || 'your coach'} · not confirmed`, label: `${next.addedBy || 'Your coach'} added the ${next.name} for you. Review and confirm to start the countdown` };
