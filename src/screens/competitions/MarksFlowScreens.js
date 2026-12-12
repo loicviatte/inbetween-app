@@ -12,19 +12,22 @@ import Svg, { Circle } from 'react-native-svg';
 import { DomeScreen, CoupleTone, GoldButton, GhostButton } from '../../components/dome';
 import { CpHeader, CpCard, Field, IconLine, TextAction, BottomBar, BAR_SPACE, Lead } from '../../components/competitions/parts';
 import { DocIcon, LockIcon, CheckIcon, ClockIcon } from '../../components/competitions/icons';
+import * as DocumentPicker from 'expo-document-picker';
 import { DEMO_DEBRIEF_CATEGORIES, DEMO_NUMBER, DEMO_LOOKALIKES, DEMO_DANCER, DEMO_PARTNER } from '../../components/competitions/demo';
+import { useCompetition, useCompetitionsMode, competitionsChanged } from '../../components/competitions/data';
+import { findMarks, marksStatus, confirmMarks, uploadFile } from '../../components/competitions/live';
 import { Dome, DomeType } from '../../theme/dome';
 import { Fonts } from '../../theme';
 
 const COMP = 'International Championships';
 const N = DEMO_DEBRIEF_CATEGORIES.length;
 
-function Frame({ navigation, children, bar }) {
+function Frame({ navigation, children, bar, sub = COMP, couple = true }) {
   return (
-    <CoupleTone on>
+    <CoupleTone on={couple}>
       <DomeScreen>
         <ScrollView contentContainerStyle={{ paddingBottom: BAR_SPACE + 10 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <CpHeader title="Add your marks" sub={COMP} onBack={() => navigation?.goBack?.()} />
+          <CpHeader title="Add your marks" sub={sub} onBack={() => navigation?.goBack?.()} />
           {children}
         </ScrollView>
         {bar ? <BottomBar>{bar}</BottomBar> : null}
@@ -33,17 +36,44 @@ function Frame({ navigation, children, bar }) {
   );
 }
 
-export function MarksAddScreen({ navigation }) {
+export function MarksAddScreen({ navigation, route }) {
+  const id = route?.params?.id;
+  const { mode, comp } = useCompetition(id);
+  const isLive = mode === 'live';
   const [link, setLink] = useState('');
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const n = isLive ? comp?.categoryCount || 0 : N;
+  const findLink = () => {
+    if (!isLive) { navigation?.navigate?.('CompetitionMarksLoading'); return; }
+    const url = link.trim();
+    if (!/^https?:\/\//i.test(url)) { setError('Paste the full link, starting with https://'); return; }
+    setError(null);
+    navigation?.navigate?.('CompetitionMarksLoading', { id, url });
+  };
+  const sendPdf = async () => {
+    if (!isLive) { navigation?.navigate?.('CompetitionMarksLoading'); return; }
+    try {
+      const r = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true });
+      if (r.canceled || !r.assets?.[0]) return;
+      setBusy(true); setError(null);
+      const path = await uploadFile(r.assets[0].uri, 'pdf', 'application/pdf');
+      navigation?.navigate?.('CompetitionMarksLoading', { id, sourcePath: path });
+    } catch (e) {
+      setError('Could not send the PDF. Try again.');
+    } finally { setBusy(false); }
+  };
   return (
     <Frame
       navigation={navigation}
-      bar={<GoldButton full height={52} label="Find my marks" onPress={() => navigation?.navigate?.('CompetitionMarksLoading')} />}
+      sub={isLive ? comp?.name : COMP}
+      couple={isLive ? !!comp?.couple : true}
+      bar={<GoldButton full height={52} label="Find my marks" onPress={busy ? undefined : findLink} />}
     >
       <Lead
         top={28}
         title="Where are the results?"
-        body={`Paste the link to the results page, or send the PDF. One link covers all ${N} categories. We find your lines and ask you before saving anything.`}
+        body={`Paste the link to the results page, or send the PDF. One link covers all ${n} ${n === 1 ? 'category' : 'categories'}. We find your lines and ask you before saving anything.`}
       />
       <View style={m.block}>
         <Field label="Results link" value={link} onChangeText={setLink} placeholder="https://" keyboardType="url" />
@@ -52,7 +82,8 @@ export function MarksAddScreen({ navigation }) {
           <Text style={m.orTxt}>or</Text>
           <View style={m.orLine} />
         </View>
-        <GhostButton full height={52} label="Send a PDF or a photo" icon={<DocIcon size={18} />} onPress={() => navigation?.navigate?.('CompetitionMarksLoading')} />
+        <GhostButton full height={52} label={isLive ? 'Send a PDF' : 'Send a PDF or a photo'} icon={<DocIcon size={18} />} onPress={busy ? undefined : sendPdf} />
+        {error ? <Text style={m.error}>{error}</Text> : null}
       </View>
     </Frame>
   );
@@ -87,23 +118,67 @@ function ReadingRing() {
 }
 
 export function MarksLoadingScreen({ navigation, route }) {
+  const params = route?.params || {};
+  const { mode, comp } = useCompetition(params.id);
+  const isLive = mode === 'live';
   // Demo: moves on to the match after a moment (`hold` keeps it, for review).
-  const hold = !!route?.params?.hold;
+  const hold = !!params.hold;
+  const [failed, setFailed] = useState(null);
   useEffect(() => {
+    if (isLive) return undefined;
     if (hold) return undefined;
     const t = setTimeout(() => navigation?.replace?.('CompetitionMarksMatch'), 2600);
     return () => clearTimeout(t);
-  }, [hold, navigation]);
+  }, [hold, navigation, isLive]);
+  // Live: ask the server to read the document; poll while it is still reading.
+  useEffect(() => {
+    if (!isLive) return undefined;
+    let off = false;
+    let timer;
+    const done = (r) => {
+      if (off) return;
+      if (r.status === 'found' && r.candidates?.length) {
+        const bests = r.candidates.filter((c) => c.best);
+        const allMatched = bests.length > 0 && new Set(bests.map((c) => c.category_id)).size === bests.length;
+        navigation?.replace?.(allMatched ? 'CompetitionMarksMatch' : 'CompetitionMarksPick', { id: params.id, importId: r.import_id, candidates: r.candidates });
+      } else {
+        setFailed(r.status === 'failed' ? 'We could not read this document.' : 'We could not find your lines in this document.');
+      }
+    };
+    const poll = (importId, started) => {
+      timer = setTimeout(async () => {
+        try {
+          const r = await marksStatus(importId);
+          if (r.status === 'reading' && Date.now() - started < 5 * 60 * 1000) poll(importId, started);
+          else if (r.status === 'reading') setFailed('This is taking too long. Try again later.');
+          else done(r);
+        } catch (e) { if (!off) setFailed('We could not read this document.'); }
+      }, 5000);
+    };
+    findMarks(params.id, { url: params.url, sourcePath: params.sourcePath })
+      .then((r) => (r.status === 'reading' ? poll(r.import_id, Date.now()) : done(r)))
+      .catch(() => { if (!off) setFailed('We could not read this document.'); });
+    return () => { off = true; clearTimeout(timer); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive, params.id, params.url, params.sourcePath]);
+  const n = isLive ? comp?.categoryCount || 0 : N;
   const steps = [
     { done: true, label: 'Document opened' },
-    { done: true, label: `${N} categories found` },
+    { done: !isLive, label: isLive ? 'Finding your categories' : `${N} categories found` },
     { done: false, label: 'Finding your lines' },
   ];
+  if (failed) {
+    return (
+      <Frame navigation={navigation} sub={comp?.name} couple={!!comp?.couple} bar={<GoldButton full height={52} label="Try another link or PDF" onPress={() => navigation?.goBack?.()} />}>
+        <Lead top={60} title="No marks saved" body={`${failed} Nothing was saved.`} />
+      </Frame>
+    );
+  }
   return (
-    <Frame navigation={navigation} bar={<TextAction label="Cancel" onPress={() => navigation?.goBack?.()} />}>
+    <Frame navigation={navigation} sub={isLive ? comp?.name : COMP} couple={isLive ? !!comp?.couple : true} bar={<TextAction label="Cancel" onPress={() => navigation?.goBack?.()} />}>
       <View style={m.loading}>
         <ReadingRing />
-        <Lead top={40} title="Reading the results" body={`Looking for number ${DEMO_NUMBER} in your ${N} categories. This takes a few seconds.`} />
+        <Lead top={40} title="Reading the results" body={isLive ? `Looking for you in your ${n} ${n === 1 ? 'category' : 'categories'}. This can take a minute.` : `Looking for number ${DEMO_NUMBER} in your ${N} categories. This takes a few seconds.`} />
         <View style={m.steps}>
           {steps.map((s) => (
             <View key={s.label} style={m.step}>
@@ -117,39 +192,86 @@ export function MarksLoadingScreen({ navigation, route }) {
   );
 }
 
-export function MarksMatchScreen({ navigation }) {
-  const names = `${DEMO_PARTNER.name} & ${DEMO_DANCER.name}`;
+// Live: save the confirmed lines, then open the marks.
+function useSave(navigation, id, importId) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const save = async (picks) => {
+    setBusy(true); setError(null);
+    try {
+      await confirmMarks(importId, picks);
+      competitionsChanged();
+      navigation?.navigate?.('CompetitionMarks', { id });
+    } catch (e) { setError('Could not save your marks. Try again.'); }
+    finally { setBusy(false); }
+  };
+  return { busy, error, save };
+}
+
+export function MarksMatchScreen({ navigation, route }) {
+  const params = route?.params || {};
+  const mode = useCompetitionsMode();
+  const isLive = mode === 'live';
+  const { comp } = useCompetition(params.id);
+  const bests = isLive ? (params.candidates || []).filter((c) => c.best) : [];
+  const number = isLive ? bests[0]?.couple_number || '' : DEMO_NUMBER;
+  const names = isLive ? bests[0]?.names || '' : `${DEMO_PARTNER.name} & ${DEMO_DANCER.name}`;
+  const n = isLive ? comp?.categoryCount || bests.length : N;
+  const found = isLive ? bests.length : N;
+  const { busy, error, save } = useSave(navigation, params.id, params.importId);
+  const yes = () => (isLive ? save(bests.map((c) => ({ key: c.key, category_id: c.category_id }))) : navigation?.navigate?.('CompetitionMarks'));
+  const sub = found === n ? `Found in all ${n} of your categories` : `Found in ${found} of your ${n} categories`;
   return (
     <Frame
       navigation={navigation}
+      sub={isLive ? comp?.name : COMP}
+      couple={isLive ? !!comp?.couple : true}
       bar={(
         <>
-          <GoldButton full height={52} label="Yes, save my marks" onPress={() => navigation?.navigate?.('CompetitionMarks')} />
-          <TextAction label="Not me, show other lines" onPress={() => navigation?.navigate?.('CompetitionMarksPick')} />
+          <GoldButton full height={52} label="Yes, save my marks" onPress={busy ? undefined : yes} />
+          <TextAction label="Not me, show other lines" onPress={() => navigation?.navigate?.('CompetitionMarksPick', isLive ? params : undefined)} />
         </>
       )}
     >
       <Lead top={28} title="Is this you?" />
-      <CpCard tone="warm" style={{ marginTop: 22 }} contentStyle={m.match} accessibilityLabel={`Number ${DEMO_NUMBER}, ${names}. Found in all ${N} of your categories`}>
+      <CpCard tone="warm" style={{ marginTop: 22 }} contentStyle={m.match} accessibilityLabel={`Number ${number}, ${names}. ${sub}`}>
         <Text style={m.matchCap}>NUMBER</Text>
-        <Text style={m.matchNum} allowFontScaling={false}>{DEMO_NUMBER}</Text>
+        <Text style={m.matchNum} allowFontScaling={false}>{number}</Text>
         <Text style={m.matchNames}>{names}</Text>
-        <Text style={m.matchSub}>{`Found in all ${N} of your categories`}</Text>
+        <Text style={m.matchSub}>{sub}</Text>
       </CpCard>
       <IconLine small icon={<LockIcon />} style={m.note}>Nothing is saved until you confirm.</IconLine>
+      {error ? <Text style={[m.error, { paddingHorizontal: Dome.textSide }]}>{error}</Text> : null}
     </Frame>
   );
 }
 
-export function MarksPickScreen({ navigation }) {
+export function MarksPickScreen({ navigation, route }) {
+  const params = route?.params || {};
+  const mode = useCompetitionsMode();
+  const isLive = mode === 'live';
+  const { comp } = useCompetition(params.id);
   const [picked, setPicked] = useState(0);
-  const cat = DEMO_DEBRIEF_CATEGORIES[0].name;
+  const { busy, error, save } = useSave(navigation, params.id, params.importId);
+  // Live: every candidate line, one is chosen (a category at a time).
+  const cands = isLive ? params.candidates || [] : [];
+  const lines = isLive
+    ? cands.map((c) => ({ number: c.couple_number || '—', names: c.names, result: [c.place_label, c.round_reached].filter(Boolean).join(' · '), category: c.category, key: c.key, category_id: c.category_id }))
+    : DEMO_LOOKALIKES;
+  const cat = isLive ? lines[picked]?.category || '' : DEMO_DEBRIEF_CATEGORIES[0].name;
+  const choose = () => {
+    if (!isLive) { navigation?.navigate?.('CompetitionMarks'); return; }
+    const l = lines[picked];
+    if (l) save([{ key: l.key, category_id: l.category_id }]);
+  };
   return (
     <Frame
       navigation={navigation}
+      sub={isLive ? comp?.name : COMP}
+      couple={isLive ? !!comp?.couple : true}
       bar={(
         <>
-          <GoldButton full height={52} label="This is me" onPress={() => navigation?.navigate?.('CompetitionMarks')} />
+          <GoldButton full height={52} label="This is me" onPress={busy ? undefined : choose} disabled={!lines.length} />
           <TextAction label="None of these" onPress={() => navigation?.goBack?.()} />
         </>
       )}
@@ -157,14 +279,15 @@ export function MarksPickScreen({ navigation }) {
       <Lead
         top={28}
         title="Which one is you?"
-        body={`In ${cat}, ${DEMO_LOOKALIKES.length} lines could be yours. Your ${N - 1} other categories matched.`}
+        body={isLive ? `${lines.length} ${lines.length === 1 ? 'line could' : 'lines could'} be yours. Nothing is saved until you choose.` : `In ${cat}, ${DEMO_LOOKALIKES.length} lines could be yours. Your ${N - 1} other categories matched.`}
       />
+      {error ? <Text style={[m.error, { paddingHorizontal: Dome.textSide, paddingTop: 10 }]}>{error}</Text> : null}
       <View style={m.picks} accessibilityRole="radiogroup">
-        {DEMO_LOOKALIKES.map((l, i) => {
+        {lines.map((l, i) => {
           const on = i === picked;
           return (
             <CpCard
-              key={l.number}
+              key={l.key || l.number}
               style={{ marginHorizontal: 0 }}
               outline={on ? '#FFFFFF' : null}
               onPress={() => setPicked(i)}
@@ -172,7 +295,7 @@ export function MarksPickScreen({ navigation }) {
               accessibilityLabel={`Number ${l.number}, ${l.names}, ${l.result}${on ? ', selected' : ''}`}
             >
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={m.pickCap} numberOfLines={2}>{`Number ${l.number} · ${cat}`}</Text>
+                <Text style={m.pickCap} numberOfLines={2}>{`Number ${l.number} · ${l.category || cat}`}</Text>
                 <Text style={m.pickNames}>{l.names}</Text>
                 <Text style={m.pickRes}>{l.result}</Text>
               </View>
@@ -209,4 +332,5 @@ const m = StyleSheet.create({
   radio: { width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.5)', alignItems: 'center', justifyContent: 'center' },
   radioOn: { borderWidth: 2.5, borderColor: '#FFFFFF' },
   radioDot: { width: 13, height: 13, borderRadius: 7, backgroundColor: '#FFFFFF' },
+  error: { fontFamily: Fonts.regular, fontSize: 13.5, color: '#FF8F80' },
 });

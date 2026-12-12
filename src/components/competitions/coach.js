@@ -56,6 +56,23 @@ export function PlanTodoCard({ todo, onOpen }) {
   );
 }
 
+// Lesson ideas from competition marks, waiting in the to-dos (rule 53).
+// Not drawn in the designs: the same card as a plan, with a ghost button
+// (one gold button per screen stays the plan's).
+export function IdeasTodoCard({ count, onOpen }) {
+  return (
+    <CpCard contentStyle={c.todo}>
+      <View style={c.todoHead}>
+        <View style={c.text}>
+          <Text style={c.todoTitle}>{`${count} lesson ${count === 1 ? 'idea' : 'ideas'} from competition marks`}</Text>
+          <Text style={c.meta} numberOfLines={2}>Each one comes from one competition. Add it to the next lesson, or ignore it.</Text>
+        </View>
+      </View>
+      <GhostButton full height={48} label="See the ideas" onPress={onOpen} />
+    </CpCard>
+  );
+}
+
 export function DeletedNoticeCard({ notice, onDismiss }) {
   return (
     <CpCard contentStyle={c.todo}>

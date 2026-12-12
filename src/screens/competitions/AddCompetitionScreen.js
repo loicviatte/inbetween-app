@@ -5,39 +5,84 @@
 // The coach adds one for a student (CP-C-Add, params { forStudent: true }): she
 // gets a notification and confirms; her partner gets it once she does.
 // Demonstration data, nothing is saved.
-import React, { useState } from 'react';
-import { View, ScrollView, TouchableOpacity, Text, StyleSheet } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, ScrollView, TouchableOpacity, Text, StyleSheet, Platform } from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { DomeScreen, CoupleTone, GoldButton, Initials } from '../../components/dome';
 import {
   CpHeader, CpSection, CpCard, CategoryRow, Divider, IconLine, Field, Choice, TextAction, BottomBar, BAR_SPACE, CpSheet,
 } from '../../components/competitions/parts';
 import { PeopleIcon, EditIcon, PlusIcon, ChevronRightIcon } from '../../components/competitions/icons';
-import { demoCompetition, DEMO_PARTNER, DEMO_COACH_STUDENT } from '../../components/competitions/demo';
+import { demoCompetition, DEMO_COACH_STUDENT } from '../../components/competitions/demo';
+import { useCompetition, useCompetitionsMode, usePeople, competitionsChanged } from '../../components/competitions/data';
+import { addCompetition, updateCompetition, myCoupleId, dayLabel } from '../../components/competitions/live';
 import { Dome } from '../../theme/dome';
 import { Fonts } from '../../theme';
 
-const NEW_CATEGORY = { discipline: 'Latin', level: '', ageGroup: '', dancing: 'couple', day: '' };
+const NEW_CATEGORY = { discipline: 'Latin', level: '', ageGroup: '', dancing: 'couple', day: '', iso: null };
+const toIso = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+let newId = 0;
 
 export default function AddCompetitionScreen({ navigation, route }) {
   const params = route?.params || {};
-  const comp = demoCompetition(params.id || 'uk-open');
+  const mode = useCompetitionsMode();
+  const isLive = mode === 'live';
   const editing = !!params.edit;
-  const forStudent = params.forStudent ? DEMO_COACH_STUDENT : null;
-  const partner = DEMO_PARTNER.first;
-  const [name, setName] = useState(comp.name);
-  const [where, setWhere] = useState(comp.venue);
-  const [categories] = useState(comp.categories);
+  const { comp: liveComp } = useCompetition(params.id);
+  // Demo: the mockup's UK Open. Live: the competition being edited, or a blank one.
+  const comp = isLive ? (editing ? liveComp : null) : demoCompetition(params.id || 'uk-open');
+  // The coach adds for a student: params.forStudent = { id, name, first, initials, sub } (demo: true).
+  const forStudent = params.forStudent ? (params.forStudent === true ? DEMO_COACH_STUDENT : params.forStudent) : null;
+  const people = usePeople();
+  const partner = people.partner?.first || 'Your partner';
+  const [name, setName] = useState(comp?.name || '');
+  const [where, setWhere] = useState(comp?.venue || '');
+  const [categories, setCategories] = useState(comp?.categories || []);
+  const [loaded, setLoaded] = useState(!!comp);
+  useEffect(() => {
+    if (!loaded && comp) { setName(comp.name); setWhere(comp.venue); setCategories(comp.categories); setLoaded(true); }
+  }, [comp, loaded]);
   // The sheet: null, or the category being written.
-  const [draft, setDraft] = useState(params.category ? { ...comp.categories[1] } : null);
+  const [draft, setDraft] = useState(params.category && comp ? { ...comp.categories[1] } : null);
+  const [picking, setPicking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
   const goBack = () => navigation?.goBack?.();
   const couple = categories.some((c) => c.dancing === 'couple');
   const set = (k) => (v) => setDraft((d) => ({ ...d, [k]: v }));
+
+  // Keep the category: replace it if it exists, else append.
+  const keepDraft = (andNew) => {
+    if (!draft) return;
+    if (isLive && (!draft.iso || !draft.level.trim())) { setError('Add the level and the day.'); return; }
+    setError(null);
+    const cat = { ...draft, id: draft.id || `new-${++newId}`, name: [draft.ageGroup, draft.level, draft.discipline].filter(Boolean).join(' ') };
+    setCategories((list) => (list.some((c) => c.id === cat.id) ? list.map((c) => (c.id === cat.id ? cat : c)) : [...list, cat]));
+    setDraft(andNew ? { ...NEW_CATEGORY } : null);
+  };
+
+  const save = async () => {
+    if (!isLive) { goBack(); return; }
+    if (name.trim().length < 2) { setError('Name the competition.'); return; }
+    if (!categories.length) { setError('Add at least one category.'); return; }
+    setBusy(true); setError(null);
+    try {
+      const coupleId = categories.some((c) => c.dancing === 'couple') && !forStudent ? await myCoupleId() : null;
+      const cats = categories.map((c) => ({ ...c, coupleId: c.coupleId || coupleId }));
+      if (editing) await updateCompetition(comp.id, { name: name.trim(), venue: where.trim(), categories: cats });
+      else await addCompetition({ forUserId: forStudent?.id, name: name.trim(), venue: where.trim(), categories: cats });
+      competitionsChanged();
+      goBack();
+    } catch (e) {
+      setError('Could not save it. Check your connection and try again.');
+    } finally { setBusy(false); }
+  };
 
   return (
     <CoupleTone on={couple && !forStudent}>
       <DomeScreen>
         <ScrollView contentContainerStyle={{ paddingBottom: draft ? 40 : BAR_SPACE }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <CpHeader title={editing ? comp.name : 'Add a competition'} onBack={goBack} backLabel="Close" />
+          <CpHeader title={editing && comp ? comp.name : 'Add a competition'} onBack={goBack} backLabel="Close" />
           {forStudent ? (
             <>
               <CpSection top={18} title="For" />
@@ -76,6 +121,7 @@ export default function AddCompetitionScreen({ navigation, route }) {
             </TouchableOpacity>
           </CpCard>
 
+          {error && !draft ? <Text style={f.error}>{error}</Text> : null}
           {forStudent && !draft ? (
             <IconLine small icon={<PeopleIcon />} style={f.note}>
               {`${forStudent.first} gets a notification and has to confirm. ${partner} gets it once she does. Until then, no countdown and no plan.`}
@@ -89,7 +135,7 @@ export default function AddCompetitionScreen({ navigation, route }) {
 
         {!draft ? (
           <BottomBar>
-            <GoldButton full height={52} label={editing ? 'Save' : forStudent ? `Add for ${forStudent.first}` : 'Add competition'} onPress={goBack} />
+            <GoldButton full height={52} label={editing ? 'Save' : forStudent ? `Add for ${forStudent.first}` : 'Add competition'} onPress={busy ? undefined : save} />
           </BottomBar>
         ) : null}
 
@@ -105,10 +151,30 @@ export default function AddCompetitionScreen({ navigation, route }) {
                 value={draft.dancing === 'solo' ? 'Solo' : 'Couple'}
                 onChange={(v) => set('dancing')(v.toLowerCase())}
               />
-              <Field label="Day" value={draft.day} onChangeText={set('day')} placeholder="Pick a day" />
+              <View>
+                <Text style={f.dayLabel}>Day</Text>
+                <TouchableOpacity style={f.dayBtn} onPress={() => setPicking((p) => !p)} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`Day, ${draft.day || 'pick a day'}`}>
+                  <Text style={[f.dayTxt, !draft.day && { color: Dome.fg3 }]}>{draft.day || 'Pick a day'}</Text>
+                </TouchableOpacity>
+                {picking ? (
+                  <DateTimePicker
+                    value={draft.iso ? new Date(`${draft.iso}T12:00:00`) : new Date()}
+                    mode="date"
+                    display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                    minimumDate={editing ? undefined : new Date()}
+                    themeVariant="dark"
+                    accentColor={Dome.gold}
+                    onChange={(e, dt) => {
+                      if (Platform.OS !== 'ios') setPicking(false);
+                      if (dt && e?.type !== 'dismissed') { const iso = toIso(dt); setDraft((x) => ({ ...x, iso, day: dayLabel(iso) })); if (Platform.OS === 'ios') setPicking(false); }
+                    }}
+                  />
+                ) : null}
+              </View>
+              {error ? <Text style={[f.error, { paddingHorizontal: 0, paddingTop: 0 }]}>{error}</Text> : null}
               <View style={{ height: 4 }} />
-              <GoldButton full height={52} label="Save category" onPress={() => setDraft(null)} />
-              <TextAction label="Save and add another" onPress={() => setDraft({ ...NEW_CATEGORY })} />
+              <GoldButton full height={52} label="Save category" onPress={() => keepDraft(false)} />
+              <TextAction label="Save and add another" onPress={() => keepDraft(true)} />
             </View>
           ) : null}
         </CpSheet>
@@ -126,4 +192,8 @@ const f = StyleSheet.create({
   addTxt: { fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg1 },
   note: { paddingTop: 16, paddingHorizontal: Dome.textSide, gap: 10 },
   sheetBody: { paddingTop: 8, paddingHorizontal: Dome.textSide, gap: 16 },
+  dayLabel: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2, marginBottom: 8 },
+  dayBtn: { minHeight: 52, borderRadius: 16, paddingHorizontal: 16, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.32)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' },
+  dayTxt: { fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg1 },
+  error: { fontFamily: Fonts.regular, fontSize: 13.5, color: '#FF8F80', paddingHorizontal: Dome.textSide, paddingTop: 10 },
 });

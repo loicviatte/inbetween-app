@@ -261,7 +261,7 @@ export function FeelRow({ label, options, value, onChange }) {
 }
 
 // A few lines of the dancer's own words, with a voice-note button.
-export function WordsField({ label, value, onChangeText, placeholder, onMic }) {
+export function WordsField({ label, value, onChangeText, placeholder, onMic, micState, micNote }) {
   return (
     <View style={g.field}>
       <Text style={g.fieldLabel}>{label}</Text>
@@ -278,9 +278,14 @@ export function WordsField({ label, value, onChangeText, placeholder, onMic }) {
           selectionColor={Dome.gold}
         />
         <View style={g.mic}>
-          <GlassIconButton iconNode={<MicIcon />} onPress={onMic} label="Record a voice note instead" />
+          <GlassIconButton
+            iconNode={<MicIcon color={micState === 'recording' ? CP.red : undefined} />}
+            onPress={onMic}
+            label={micState === 'recording' ? 'Stop the voice note' : 'Record a voice note instead'}
+          />
         </View>
       </View>
+      {micNote ? <Text style={g.hint}>{micNote}</Text> : null}
     </View>
   );
 }

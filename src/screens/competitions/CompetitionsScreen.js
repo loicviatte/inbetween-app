@@ -9,7 +9,7 @@ import {
   CpHeader, CpSection, CpCard, Divider, DateBadge, Days, Pill, BottomBar, Lead,
 } from '../../components/competitions/parts';
 import { PlusIcon, ChevronRightIcon, TrophyIcon } from '../../components/competitions/icons';
-import { DEMO_COMPETITIONS, DEMO_LIST } from '../../components/competitions/demo';
+import { useMyCompetitions } from '../../components/competitions/data';
 import { Dome } from '../../theme/dome';
 import { Fonts } from '../../theme';
 
@@ -42,9 +42,12 @@ function UpcomingRow({ comp, first, onPress }) {
 }
 
 function PastRow({ comp, onPress }) {
+  // Best = the place if known, else the round reached; nothing yet = no result.
+  const best = [comp.best, comp.bestRound].filter(Boolean).join(comp.categoryCount > 1 ? ', ' : ' · ');
   const meta = comp.categoryCount > 1
-    ? `${plural(comp.categoryCount, 'category')} · best ${comp.best}, ${comp.bestRound}`
-    : `${comp.best} · ${comp.bestRound}`;
+    ? `${plural(comp.categoryCount, 'category')}${best ? ` · best ${best}` : ''}`
+    : best || comp.dates;
+  const noResult = comp.debriefed === false;
   return (
     <TouchableOpacity style={l.row} onPress={onPress} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`${comp.name}, ${comp.badge.day} ${comp.badge.month}. ${meta}. ${comp.marksAdded ? 'Marks added' : 'Add your marks'}`}>
       <DateBadge day={comp.badge.day} month={comp.badge.month} />
@@ -52,7 +55,8 @@ function PastRow({ comp, onPress }) {
         <Text style={l.name} numberOfLines={2}>{comp.name}</Text>
         <Text style={l.meta} numberOfLines={2}>{meta}</Text>
         <View style={l.pills}>
-          {comp.marksAdded ? <Pill label="Marks added" /> : <Pill kind="action" label="Add your marks" />}
+          {noResult ? <Pill kind="action" label="Add your result" />
+            : comp.marksAdded ? <Pill label="Marks added" /> : <Pill kind="action" label="Add your marks" />}
         </View>
       </View>
       <ChevronRightIcon />
@@ -61,7 +65,8 @@ function PastRow({ comp, onPress }) {
 }
 
 export default function CompetitionsScreen({ navigation, route }) {
-  const empty = !!route?.params?.empty;
+  const { data, loading } = useMyCompetitions();
+  const empty = !!route?.params?.empty || (!loading && data.list.upcoming.length + data.list.past.length === 0);
   const goBack = () => navigation?.goBack?.();
   const add = () => navigation?.navigate?.('CompetitionAdd');
 
@@ -84,8 +89,8 @@ export default function CompetitionsScreen({ navigation, route }) {
     );
   }
 
-  const upcoming = DEMO_LIST.upcoming.map((id) => DEMO_COMPETITIONS[id]);
-  const past = DEMO_LIST.past.map((id) => DEMO_COMPETITIONS[id]);
+  const upcoming = data.list.upcoming.map((id) => data.byId[id]);
+  const past = data.list.past.map((id) => data.byId[id]);
   return (
     <DomeScreen>
       <ScrollView contentContainerStyle={l.scroll} showsVerticalScrollIndicator={false}>
@@ -94,8 +99,8 @@ export default function CompetitionsScreen({ navigation, route }) {
           onBack={goBack}
           right={<GlassIconButton iconNode={<PlusIcon size={20} />} onPress={add} label="Add a competition" />}
         />
-        <CpSection top={20} title="Coming up" right={upcoming.length} />
-        <CpCard>
+        {upcoming.length > 0 ? <CpSection top={20} title="Coming up" right={upcoming.length} /> : null}
+        {upcoming.length > 0 ? <CpCard>
           {upcoming.map((comp, i) => (
             <React.Fragment key={comp.id}>
               {i > 0 ? <Divider /> : null}
@@ -106,16 +111,22 @@ export default function CompetitionsScreen({ navigation, route }) {
               />
             </React.Fragment>
           ))}
-        </CpCard>
-        <CpSection title="Past" right={past.length} />
-        <CpCard>
+        </CpCard> : null}
+        {past.length > 0 ? <CpSection title="Past" right={past.length} /> : null}
+        {past.length > 0 ? <CpCard>
           {past.map((comp, i) => (
             <React.Fragment key={comp.id}>
               {i > 0 ? <Divider /> : null}
-              <PastRow comp={comp} onPress={() => navigation?.navigate?.(comp.marksAdded ? 'CompetitionMarks' : 'CompetitionMarksAdd', { id: comp.id })} />
+              <PastRow
+                comp={comp}
+                onPress={() => navigation?.navigate?.(
+                  comp.debriefed === false ? 'CompetitionDebriefHub' : comp.marksAdded ? 'CompetitionMarks' : 'CompetitionMarksAdd',
+                  { id: comp.id },
+                )}
+              />
             </React.Fragment>
           ))}
-        </CpCard>
+        </CpCard> : null}
       </ScrollView>
     </DomeScreen>
   );

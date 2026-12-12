@@ -963,7 +963,7 @@ export default function StudentDetailScreen({ route, navigation }) {
           {/* ── Competitions: one card, after the focus points ── */}
           <NextCompetitionCard
             next={nextCompetition}
-            onPress={() => navigation.navigate('CoachStudentCompetitions', { studentId })}
+            onPress={() => navigation.navigate('CoachStudentCompetitions', { studentId, studentName })}
           />
 
           {/* ── Practice since the last private, down to the lesson ── */}

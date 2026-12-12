@@ -12,28 +12,34 @@ import { DomeScreen, CoupleTone } from '../../components/dome';
 import { CpHeader, CpSection, CpCard, Divider, IconLine } from '../../components/competitions/parts';
 import { ArcFigure } from '../../components/competitions/CountdownArc';
 import { ChevronRightIcon, LockIcon } from '../../components/competitions/icons';
-import { DEMO_DEBRIEF_CATEGORIES, DEMO_HUB_STATE, DEMO_PARTNER, DEMO_COACH, ordinal } from '../../components/competitions/demo';
+import { ordinal } from '../../components/competitions/demo';
+import { useDebriefState, usePeople } from '../../components/competitions/data';
 import { Dome, DomeType } from '../../theme/dome';
 import { Fonts } from '../../theme';
 
-export default function DebriefHubScreen({ navigation }) {
-  const cats = DEMO_DEBRIEF_CATEGORIES;
-  const state = DEMO_HUB_STATE;
-  const filled = state.length;
-  const nextIndex = filled; // the first one not filled in
-  const open = (index) => navigation?.navigate?.('CompetitionDebrief', { index });
+export default function DebriefHubScreen({ navigation, route }) {
+  const { mode, comp, cats } = useDebriefState(route?.params?.id);
+  const people = usePeople();
+  const coach = people.coach?.first || 'Your coach';
+  const partner = people.partner?.first;
+  const state = cats.map((c) => c.done);
+  const filled = state.filter(Boolean).length;
+  const nextIndex = state.findIndex((x) => !x); // the first one not filled in
+  const open = (index) => navigation?.navigate?.('CompetitionDebrief', mode === 'live' ? { id: comp.id, index } : { index });
+  const couple = mode === 'live' ? !!comp?.couple : true;
+  if (!comp || !cats.length) return <DomeScreen><CpHeader title="How did it go?" onBack={() => navigation?.goBack?.()} /></DomeScreen>;
 
   return (
-    <CoupleTone on>
+    <CoupleTone on={couple}>
       <DomeScreen>
         <ScrollView contentContainerStyle={h.scroll} showsVerticalScrollIndicator={false}>
-          <CpHeader title="How did it go?" sub="International Championships" onBack={() => navigation?.goBack?.()} />
+          <CpHeader title="How did it go?" sub={comp.name} onBack={() => navigation?.goBack?.()} />
           <ArcFigure value={filled} unit={`of ${cats.length}`} caption="categories filled in" fraction={filled / cats.length} />
           <CpSection top={20} title="Your categories" right="in the order you danced" />
           <CpCard>
             {cats.map((cat, i) => {
               const done = state[i];
-              const meta = done ? `${cat.day} · ${done.round}` : cat.day;
+              const meta = done ? `${cat.day} · ${done.withdrew ? 'withdrew' : done.round}` : cat.day;
               return (
                 <React.Fragment key={cat.id}>
                   {i > 0 ? <Divider /> : null}
@@ -63,7 +69,7 @@ export default function DebriefHubScreen({ navigation }) {
             })}
           </CpCard>
           <IconLine small icon={<LockIcon />} style={h.note}>
-            {`Fill them in any order, now or later. ${DEMO_COACH.first}, ${DEMO_PARTNER.first} and your studio see places and rounds. Only ${DEMO_COACH.first} reads how it felt.`}
+            {`Fill them in any order, now or later. ${coach}${couple && partner ? `, ${partner}` : ''} and your studio see places and rounds. Only ${coach} reads how it felt.`}
           </IconLine>
         </ScrollView>
       </DomeScreen>

@@ -10,6 +10,35 @@ import { CpHeader, CpSection, CpCard, Divider, DateBadge, Pill, IconLine, Header
 import CountdownArc from '../../components/competitions/CountdownArc';
 import { ChevronRightIcon, InfoIcon } from '../../components/competitions/icons';
 import { DEMO_PARENT } from '../../components/competitions/demo';
+import { useLiveLoad } from '../../components/competitions/data';
+import { fetchCompetitions, fetchFeelings, ordinal } from '../../components/competitions/live';
+import { supabase } from '../../services/supabase/client';
+
+// Live: the child's competitions and words (the parent of a minor reads both, rule 24).
+async function loadChild(childId) {
+  const { data: u } = await supabase.from('users').select('name, dance_style, latin_coach_id, ballroom_coach_id').eq('id', childId).maybeSingle();
+  const coachId = u?.latin_coach_id || u?.ballroom_coach_id;
+  const { data: c } = coachId ? await supabase.from('users').select('name').eq('id', coachId).maybeSingle() : { data: null };
+  const data = await fetchCompetitions(childId);
+  const all = Object.values(data.byId);
+  const feelings = await fetchFeelings(all.flatMap((x) => x.categories.map((k) => k.id)), childId);
+  const first = (n) => (n || '').trim().split(/\s+/)[0] || '';
+  const upcoming = data.list.upcoming.map((id) => data.byId[id]);
+  const next = upcoming.find((x) => !x.pending);
+  return {
+    child: first(u?.name), initials: (u?.name || '').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase(),
+    style: u?.dance_style ? (String(u.dance_style).toLowerCase().includes('ball') ? 'Ballroom' : 'Latin') : 'Latin',
+    coach: first(c?.name) || 'her coach',
+    countdown: next ? { days: next.daysLeft, caption: `to the ${next.name}` } : null,
+    upcoming: upcoming.map((x) => ({ id: x.id, name: x.name, badge: x.badge, meta: [x.firstDay, x.categories[0]?.name, x.categories[0]?.dancing === 'solo' ? 'solo' : null].filter(Boolean).join(' · '), confirmed: !x.pending })),
+    results: data.list.past.map((id) => data.byId[id]).flatMap((x) => x.categories.filter((k) => k.debrief).map((k) => ({
+      id: k.id, name: x.name, badge: x.badge,
+      meta: `${k.name} · ${k.debrief.withdrew ? 'Withdrew' : k.debrief.round}`,
+      place: k.result?.final_place ? `${k.result.final_place_tied ? '=' : ''}${ordinal(Math.floor(k.result.final_place))}` : k.debrief.place ? `${k.debrief.tied ? '=' : ''}${ordinal(k.debrief.place)}` : '',
+      words: feelings[k.id]?.words || null,
+    }))),
+  };
+}
 import { Dome } from '../../theme/dome';
 import { Fonts } from '../../theme';
 
@@ -41,8 +70,11 @@ function ResultRow({ comp }) {
   );
 }
 
-export default function ParentCompetitionsScreen({ navigation }) {
-  const d = DEMO_PARENT;
+export default function ParentCompetitionsScreen({ navigation, route }) {
+  const childId = route?.params?.childId;
+  const { mode, data } = useLiveLoad(() => (childId ? loadChild(childId) : Promise.resolve(null)), [childId]);
+  const d = mode === 'live' ? data : DEMO_PARENT;
+  if (!d) return <DomeScreen><CpHeader title="Competitions" sub="Your child" onBack={() => navigation?.goBack?.()} /></DomeScreen>;
   return (
     <DomeScreen>
       <ScrollView contentContainerStyle={p.scroll} showsVerticalScrollIndicator={false}>
@@ -54,25 +86,25 @@ export default function ParentCompetitionsScreen({ navigation }) {
         />
         {d.countdown ? <CountdownArc days={d.countdown.days} caption={d.countdown.caption} /> : null}
 
-        <CpSection title="Coming up" right={d.upcoming.length} />
-        <CpCard>
+        {d.upcoming.length ? <CpSection title="Coming up" right={d.upcoming.length} /> : null}
+        {d.upcoming.length ? <CpCard>
           {d.upcoming.map((comp, i) => (
             <React.Fragment key={comp.id}>
               {i > 0 ? <Divider /> : null}
               <ComingRow comp={comp} first={i === 0} child={d.child} />
             </React.Fragment>
           ))}
-        </CpCard>
+        </CpCard> : null}
 
-        <CpSection title="Results" right="with her own words" />
-        <CpCard>
+        {d.results.length ? <CpSection title="Results" right="with her own words" /> : null}
+        {d.results.length ? <CpCard>
           {d.results.map((comp, i) => (
             <React.Fragment key={comp.id}>
               {i > 0 ? <Divider /> : null}
               <ResultRow comp={comp} />
             </React.Fragment>
           ))}
-        </CpCard>
+        </CpCard> : null}
 
         <IconLine icon={<InfoIcon />} style={p.note}>
           {`${d.child} adds her competitions and results herself. She knows that you and ${d.coach} read her words. Her studio sees places and rounds only.`}
