@@ -21,6 +21,12 @@ import { ArcFigure } from '../../components/competitions/CountdownArc';
 import { JourneyChart, Markers, DancesCard } from '../../components/competitions/progress';
 import { ChevronRightIcon, ClockIcon, InfoIcon, SparkleIcon, ArrowUpRightIcon, PlusIcon } from '../../components/competitions/icons';
 import { DEMO_PROGRESS, DEMO_COACH_PROGRESS, DEMO_IDEAS, DEMO_PARTNER } from '../../components/competitions/demo';
+import { useLiveLoad, competitionsChanged } from '../../components/competitions/data';
+import { fetchProgress, fetchIdeas, answerIdea } from '../../components/competitions/live';
+import { supabase } from '../../services/supabase/client';
+
+const STYLE_KEY = { Latin: 'latin', Ballroom: 'standard' };
+const initialsOf = (name) => (name || '').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 import { COMPETITION_TRENDS_ENABLED } from '../../services/featureFlags';
 import { Dome } from '../../theme/dome';
 import { Fonts } from '../../theme';
@@ -30,13 +36,22 @@ const trendsOn = (route) => COMPETITION_TRENDS_ENABLED || (__DEV__ && !!route?.p
 export function StudentProgressScreen({ navigation, route }) {
   const trends = trendsOn(route);
   const [style, setStyle] = useState('Latin');
-  const d = DEMO_PROGRESS[style];
+  const { mode, data, loading } = useLiveLoad(async () => {
+    const { data: u } = await supabase.auth.getUser();
+    return fetchProgress(u?.user?.id, STYLE_KEY[style], 'student');
+  }, [style]);
+  const isLive = mode === 'live';
+  const d = isLive ? data : DEMO_PROGRESS[style];
+  const partnerFirst = isLive ? (data?.partnerName || '').split(' ')[0] : DEMO_PARTNER.first;
+  if (isLive && !d) {
+    return <DomeScreen><CpHeader title="My progress" sub={loading ? 'Loading…' : 'Nothing to show yet'} onBack={() => navigation?.goBack?.()} /></DomeScreen>;
+  }
   const fig = trends ? d.trendFigure : d.figure;
   return (
     <CoupleTone on>
       <DomeScreen>
         <ScrollView contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
-          <CpHeader title="My progress" sub={`With ${DEMO_PARTNER.first}`} onBack={() => navigation?.goBack?.()} />
+          <CpHeader title="My progress" sub={partnerFirst ? `With ${partnerFirst}` : style} onBack={() => navigation?.goBack?.()} />
           <Segmented
             style={p.seg}
             options={[{ key: 'Latin', label: 'Latin' }, { key: 'Ballroom', label: 'Ballroom' }]}
@@ -85,11 +100,20 @@ export function StudentProgressScreen({ navigation, route }) {
 
 export function CoachProgressScreen({ navigation, route }) {
   const trends = trendsOn(route);
-  const d = DEMO_COACH_PROGRESS;
+  const params = route?.params || {};
+  const { mode, data } = useLiveLoad(() => fetchProgress(params.studentId, params.style || 'latin', 'coach'), [params.studentId, params.style]);
+  const isLive = mode === 'live';
+  const d = isLive
+    ? (data ? {
+      ...data, who: data.who || params.studentName || '', initials: initialsOf(data.who || params.studentName), style: data.styleLabel,
+      toWatch: data.coach?.toWatch, judgeApart: data.coach?.judgeApart, ideas: data.coach?.ideas || { count: 0 },
+    } : null)
+    : DEMO_COACH_PROGRESS;
+  if (!d) return <DomeScreen><CpHeader title="Progress" onBack={() => navigation?.goBack?.()} /></DomeScreen>;
   const items = [
-    trends ? { key: 'watch', icon: <InfoIcon size={20} color={Dome.fg1} />, title: 'To watch', sub: d.toWatch } : null,
-    { key: 'judge', icon: <InfoIcon size={20} color={Dome.fg1} />, title: '1 judge apart', sub: d.judgeApart },
-    { key: 'ideas', icon: <SparkleIcon size={20} color={Dome.fg1} />, title: `${d.ideas.count} lesson ideas`, sub: d.ideas.from, go: true },
+    trends && d.toWatch ? { key: 'watch', icon: <InfoIcon size={20} color={Dome.fg1} />, title: 'To watch', sub: d.toWatch } : null,
+    d.judgeApart ? { key: 'judge', icon: <InfoIcon size={20} color={Dome.fg1} />, title: '1 judge apart', sub: d.judgeApart } : null,
+    d.ideas?.count ? { key: 'ideas', icon: <SparkleIcon size={20} color={Dome.fg1} />, title: `${d.ideas.count} lesson ${d.ideas.count === 1 ? 'idea' : 'ideas'}`, sub: d.ideas.from, go: true } : null,
   ].filter(Boolean);
   return (
     <DomeScreen>
@@ -106,6 +130,8 @@ export function CoachProgressScreen({ navigation, route }) {
             <DancesCard d={d.dances} />
           </>
         ) : null}
+        {items.length ? (
+          <>
         <CpSection title="Only you see this" right={items.length} />
         <CpCard>
           {items.map((it, i) => (
@@ -128,13 +154,19 @@ export function CoachProgressScreen({ navigation, route }) {
             </React.Fragment>
           ))}
         </CpCard>
+          </>
+        ) : null}
       </ScrollView>
     </DomeScreen>
   );
 }
 
 export function LessonIdeasScreen({ navigation }) {
-  const [ideas, setIdeas] = useState(DEMO_IDEAS);
+  const { mode, data } = useLiveLoad(() => fetchIdeas(), []);
+  const isLive = mode === 'live';
+  const [demoIdeas, setIdeas] = useState(DEMO_IDEAS);
+  const [gone, setGone] = useState({});
+  const ideas = (isLive ? data || [] : demoIdeas).filter((it) => !gone[it.id]);
   const [added, setAdded] = useState({});
   return (
     <DomeScreen>
@@ -164,11 +196,20 @@ export function LessonIdeasScreen({ navigation }) {
                 label={added[it.id] ? 'Added to the next lesson' : 'Add to the next lesson'}
                 icon={added[it.id] ? null : <PlusIcon />}
                 disabled={!!added[it.id]}
-                onPress={() => setAdded({ ...added, [it.id]: true })}
+                onPress={() => {
+                  setAdded({ ...added, [it.id]: true });
+                  if (isLive) answerIdea(it.id, 'added').then(competitionsChanged).catch(() => setAdded((a) => ({ ...a, [it.id]: false })));
+                }}
               />
               <View style={p.ideaActions}>
                 <TextAction label="Edit" onPress={() => {}} />
-                <TextAction label="Ignore" onPress={() => setIdeas(ideas.filter((x) => x.id !== it.id))} />
+                <TextAction
+                  label="Ignore"
+                  onPress={() => {
+                    if (isLive) { setGone((g) => ({ ...g, [it.id]: true })); answerIdea(it.id, 'ignored').then(competitionsChanged).catch(() => {}); }
+                    else setIdeas(demoIdeas.filter((x) => x.id !== it.id));
+                  }}
+                />
               </View>
             </CpCard>
           ))}

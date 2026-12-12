@@ -11,7 +11,8 @@ import {
 } from '../../components/competitions/parts';
 import CountdownArc from '../../components/competitions/CountdownArc';
 import { PinIcon, CalendarIcon, PeopleIcon, EditIcon, TrashIcon } from '../../components/competitions/icons';
-import { demoCompetition, DEMO_PARTNER, DEMO_COACH } from '../../components/competitions/demo';
+import { useCompetition, usePeople, competitionsChanged } from '../../components/competitions/data';
+import { deleteCompetition } from '../../components/competitions/live';
 import { Dome } from '../../theme/dome';
 
 export function categoryDay(comp, cat) {
@@ -19,11 +20,27 @@ export function categoryDay(comp, cat) {
 }
 
 export default function CompetitionDetailScreen({ navigation, route }) {
-  const comp = demoCompetition(route?.params?.id);
+  const { mode, comp } = useCompetition(route?.params?.id);
+  const people = usePeople();
   const [askDelete, setAskDelete] = useState(!!route?.params?.askDelete);
-  const partner = DEMO_PARTNER.first;
-  const coach = DEMO_COACH.first;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const partner = people.partner?.first || 'Your partner';
+  const coach = people.coach?.first || 'Your coach';
   const goBack = () => navigation?.goBack?.();
+  const doDelete = async () => {
+    if (mode !== 'live') { setAskDelete(false); goBack(); return; }
+    setBusy(true); setError(null);
+    try {
+      await deleteCompetition(comp.id);
+      competitionsChanged();
+      setAskDelete(false);
+      goBack();
+    } catch (e) {
+      setError('Could not delete it. Try again.');
+    } finally { setBusy(false); }
+  };
+  if (!comp) return <DomeScreen><CpHeader title="Competition" onBack={goBack} /></DomeScreen>;
 
   return (
     <CoupleTone on={comp.couple}>
@@ -82,8 +99,9 @@ export default function CompetitionDetailScreen({ navigation, route }) {
             <DangerButton
               label="Delete"
               icon={<TrashIcon size={18} />}
-              onPress={() => { setAskDelete(false); goBack(); }}
+              onPress={busy ? undefined : doDelete}
             />
+            {error ? <IconLine small icon={null}>{error}</IconLine> : null}
             <TextAction label="Keep it" onPress={() => setAskDelete(false)} />
           </View>
         </CpSheet>

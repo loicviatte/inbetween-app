@@ -8,30 +8,36 @@ import { View, Text, ScrollView, StyleSheet } from 'react-native';
 import { DomeScreen, CoupleTone } from '../../components/dome';
 import { CpHeader, CpSection, CpCard, Divider } from '../../components/competitions/parts';
 import { DocIcon, ArrowUpRightIcon } from '../../components/competitions/icons';
-import { DEMO_DEBRIEF_CATEGORIES, DEMO_PARTNER, DEMO_COACH, ordinal } from '../../components/competitions/demo';
+import { ordinal } from '../../components/competitions/demo';
+import { useDebriefState, usePeople } from '../../components/competitions/data';
 import { Dome, DomeType } from '../../theme/dome';
 import { Fonts } from '../../theme';
 
 const felt = (f) => (f === 'OK' ? 'OK' : f.toLowerCase());
 
-export default function DebriefDoneScreen({ navigation }) {
-  const cats = DEMO_DEBRIEF_CATEGORIES;
+export default function DebriefDoneScreen({ navigation, route }) {
+  const { mode, comp, cats: all } = useDebriefState(route?.params?.id);
+  const people = usePeople();
+  const cats = all.filter((c) => c.done || c.round);
   const withWords = cats.filter((c) => c.words);
-  const coach = DEMO_COACH.first;
+  const coach = people.coach?.first || 'your coach';
+  const couple = mode === 'live' ? !!comp?.couple : true;
+  const seenBy = `seen by ${coach}${couple && people.partner ? `, ${people.partner.first}` : ''} and your studio`;
+  if (!comp) return <DomeScreen><CpHeader title="Saved" onBack={() => navigation?.goBack?.()} /></DomeScreen>;
   return (
-    <CoupleTone on>
+    <CoupleTone on={couple}>
       <DomeScreen>
         <ScrollView contentContainerStyle={r.scroll} showsVerticalScrollIndicator={false}>
-          <CpHeader title="International Championships" sub="Brentwood · Tue 13 – Thu 15 Oct" onBack={() => navigation?.goBack?.()} />
-          <CpSection top={20} title="Your results" right={`seen by ${coach}, ${DEMO_PARTNER.first} and your studio`} />
+          <CpHeader title={comp.name} sub={[comp.town, comp.dates].filter(Boolean).join(' · ')} onBack={() => navigation?.goBack?.()} />
+          <CpSection top={20} title="Your results" right={seenBy} />
           <CpCard>
             {cats.map((c, i) => (
               <React.Fragment key={c.id}>
                 {i > 0 ? <Divider /> : null}
-                <View style={r.row} accessible accessibilityLabel={`${c.name}. ${c.round}, it felt ${felt(c.feel)}. ${c.place ? ordinal(c.place) : ''}`}>
+                <View style={r.row} accessible accessibilityLabel={`${c.name}. ${c.round}${c.feel ? `, it felt ${felt(c.feel)}` : ''}. ${c.place ? ordinal(c.place) : ''}`}>
                   <View style={r.text}>
                     <Text style={r.name} numberOfLines={2}>{c.name}</Text>
-                    <Text style={r.meta} numberOfLines={2}>{`${c.round} · it felt ${felt(c.feel)}`}</Text>
+                    <Text style={r.meta} numberOfLines={2}>{[c.done?.withdrew ? 'Withdrew' : c.round, c.feel ? `it felt ${felt(c.feel)}` : null].filter(Boolean).join(' · ')}</Text>
                   </View>
                   {c.place ? <Text style={r.place} allowFontScaling={false}>{ordinal(c.place)}</Text> : null}
                 </View>
@@ -54,7 +60,7 @@ export default function DebriefDoneScreen({ navigation }) {
           ) : null}
 
           <CpSection title="Detailed marks" />
-          <CpCard contentStyle={r.marks} onPress={() => navigation?.navigate?.('CompetitionMarksAdd')} accessibilityLabel="Add the judges’ marks. One link or PDF for all 7 categories, once results are out.">
+          <CpCard contentStyle={r.marks} onPress={() => navigation?.navigate?.('CompetitionMarksAdd', mode === 'live' ? { id: comp.id } : undefined)} accessibilityLabel="Add the judges’ marks. One link or PDF for all 7 categories, once results are out.">
             <DocIcon size={20} />
             <View style={r.text}>
               <Text style={r.marksTitle}>Add the judges’ marks</Text>

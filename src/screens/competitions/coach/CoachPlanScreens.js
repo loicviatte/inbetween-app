@@ -8,22 +8,53 @@
 // focus points wait (kept) until after the last category.
 // Lot 3: demonstration data, nothing is saved. Reordering and "Add a focus
 // point" are drawn but not wired yet.
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
 import { DomeScreen, GoldButton, GhostButton, Initials } from '../../../components/dome';
 import {
-  CpHeader, CpSection, CpCard, Divider, Pill, IconLine, BottomBar, BAR_SPACE, HeaderInitials } from '../../../components/competitions/parts';
+  CpHeader, CpSection, CpCard, Divider, Pill, IconLine, BottomBar, BAR_SPACE, HeaderInitials, CpSheet } from '../../../components/competitions/parts';
+import { useLiveLoad, useCompetitionsMode, competitionsChanged } from '../../../components/competitions/data';
+import { fetchCoachPlans, answerPlan, fetchStudentFocusPoints } from '../../../components/competitions/live';
 import { ArcFigure } from '../../../components/competitions/CountdownArc';
 import { SparkleIcon, HandleIcon, PlusIcon, ClockIcon, CheckIcon } from '../../../components/competitions/icons';
 import { DEMO_COACH_STUDENT, DEMO_PLAN_POINTS, DEMO_PLAN_META, DEMO_PLANS } from '../../../components/competitions/demo';
 import { Dome } from '../../../theme/dome';
 import { Fonts } from '../../../theme';
 
-export function CoachPlanScreen({ navigation }) {
-  const st = DEMO_COACH_STUDENT;
-  const m = DEMO_PLAN_META;
-  const [points, setPoints] = useState(DEMO_PLAN_POINTS);
+const firstOf = (name) => (name || '').trim().split(/\s+/)[0] || '';
+
+export function CoachPlanScreen({ navigation, route }) {
+  const planId = route?.params?.planId;
+  const mode = useCompetitionsMode();
+  const isLive = mode === 'live';
+  const { data: plans } = useLiveLoad(() => fetchCoachPlans('waiting'), [planId]);
+  const plan = isLive ? (plans || []).find((x) => x.id === planId) : null;
+  const st = isLive ? (plan ? { name: plan.student, first: firstOf(plan.student), initials: plan.initials } : null) : DEMO_COACH_STUDENT;
+  const m = isLive ? (plan ? { competition: plan.competition, daysLeft: plan.daysLeft, date: plan.date, resumeOn: plan.resumeOn, answerBy: plan.answerDay } : null) : DEMO_PLAN_META;
+  const [points, setPoints] = useState(isLive ? [] : DEMO_PLAN_POINTS);
+  const [seeded, setSeeded] = useState(!isLive);
+  useEffect(() => {
+    if (!seeded && plan) { setPoints(plan.items.map((x) => ({ id: x.id, name: x.name, meta: x.note, dance: x.dance }))); setSeeded(true); }
+  }, [plan, seeded]);
+  const [adding, setAdding] = useState(null); // null | [] candidates
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
   const n = points.length;
+  // Tap the handle: the point moves up one place.
+  const moveUp = (i) => { if (i > 0) setPoints((l) => { const c = [...l]; [c[i - 1], c[i]] = [c[i], c[i - 1]]; return c; }); };
+  const openAdd = async () => {
+    if (!isLive) return;
+    const all = await fetchStudentFocusPoints(plan.studentId).catch(() => []);
+    setAdding(all.filter((f) => !points.some((x) => x.id === f.id)));
+  };
+  const answer = async (accept) => {
+    if (!isLive) { navigation?.goBack?.(); return; }
+    setBusy(true); setError(null);
+    try { await answerPlan(plan.id, accept, points.map((x) => x.id)); competitionsChanged(); navigation?.goBack?.(); }
+    catch (e) { setError('Could not send your answer. Try again.'); }
+    finally { setBusy(false); }
+  };
+  if (!st || !m) return <DomeScreen><CpHeader title="Preparation plan" onBack={() => navigation?.goBack?.()} /></DomeScreen>;
   return (
     <DomeScreen>
       <ScrollView contentContainerStyle={{ paddingBottom: BAR_SPACE + 70 }} showsVerticalScrollIndicator={false}>
@@ -43,12 +74,12 @@ export function CoachPlanScreen({ navigation }) {
             <React.Fragment key={pt.id}>
               {i > 0 ? <Divider /> : null}
               <View style={p.row}>
-                <View style={p.handle} accessible accessibilityLabel={`Move ${pt.name}`}><HandleIcon /></View>
+                <TouchableOpacity style={p.handle} onPress={() => moveUp(i)} accessibilityRole="button" accessibilityLabel={`Move ${pt.name} up`} hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}><HandleIcon /></TouchableOpacity>
                 <View style={p.text}>
                   <Text style={p.name} numberOfLines={2}>{pt.name}</Text>
                   <Text style={p.meta} numberOfLines={2}>{pt.meta}</Text>
                   <View style={p.rowFoot}>
-                    <Pill label={pt.dance} />
+                    {pt.dance ? <Pill label={pt.dance} /> : <View />}
                     <TouchableOpacity onPress={() => setPoints(points.filter((x) => x.id !== pt.id))} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }} accessibilityRole="button" accessibilityLabel={`Remove ${pt.name}`}>
                       <Text style={p.remove}>Remove</Text>
                     </TouchableOpacity>
@@ -58,7 +89,7 @@ export function CoachPlanScreen({ navigation }) {
             </React.Fragment>
           ))}
           <Divider />
-          <TouchableOpacity style={p.add} activeOpacity={0.7} accessibilityRole="button">
+          <TouchableOpacity style={p.add} activeOpacity={0.7} accessibilityRole="button" onPress={openAdd}>
             <PlusIcon />
             <Text style={p.addTxt}>Add a focus point</Text>
           </TouchableOpacity>
@@ -76,11 +107,25 @@ export function CoachPlanScreen({ navigation }) {
         <IconLine small icon={<ClockIcon />} style={p.note}>
           {`Answer before ${m.answerBy}. With no answer, the plan is not used.`}
         </IconLine>
+        {error ? <Text style={p.error}>{error}</Text> : null}
       </ScrollView>
       <BottomBar tall>
-        <GoldButton full height={52} label="Accept the plan" onPress={() => navigation?.goBack?.()} disabled={n === 0} />
-        <GhostButton full height={52} label="No plan this time" onPress={() => navigation?.goBack?.()} style={{ marginTop: 6 }} />
+        <GoldButton full height={52} label="Accept the plan" onPress={busy ? undefined : () => answer(true)} disabled={n === 0} />
+        <GhostButton full height={52} label="No plan this time" onPress={busy ? undefined : () => answer(false)} style={{ marginTop: 6 }} />
       </BottomBar>
+      <CpSheet visible={!!adding} onClose={() => setAdding(null)} title="Add a focus point">
+        <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ paddingHorizontal: Dome.textSide, paddingBottom: 12 }}>
+          {adding && adding.length === 0 ? <Text style={p.meta}>{`${st.first} has no other focus point to add.`}</Text> : null}
+          {(adding || []).map((f) => (
+            <TouchableOpacity key={f.id} style={p.pick} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`Add ${f.name}`}
+              onPress={() => { setPoints((l) => [...l, { id: f.id, name: f.name, meta: f.note, dance: f.dance }]); setAdding(null); }}
+            >
+              <Text style={p.name} numberOfLines={2}>{f.name}</Text>
+              {f.dance ? <Text style={p.meta}>{f.dance}</Text> : null}
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </CpSheet>
     </DomeScreen>
   );
 }
@@ -170,4 +215,6 @@ const p = StyleSheet.create({
   liTxt: { flex: 1, minWidth: 0, fontFamily: Fonts.regular, fontSize: 16, lineHeight: 22, color: Dome.fg1 },
   btns: { flexDirection: 'row', gap: 10 },
   btn: { flex: 1, justifyContent: 'center', paddingLeft: 12, paddingRight: 12 },
+  pick: { minHeight: 52, justifyContent: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.08)' },
+  error: { fontFamily: Fonts.regular, fontSize: 13.5, color: '#FF8F80', paddingHorizontal: Dome.textSide, paddingTop: 10 },
 });

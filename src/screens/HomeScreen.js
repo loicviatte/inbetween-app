@@ -76,7 +76,7 @@ import CountdownCard from '../components/competitions/CountdownCard';
 import { NextLessonIdeaCard } from '../components/competitions/progress';
 import { Pill } from '../components/competitions/parts';
 import { TrophyIcon } from '../components/competitions/icons';
-import { useHomeCompetition } from '../components/competitions/data';
+import { useHomeCompetition, useMyPlan, useMyNextIdea } from '../components/competitions/data';
 
 // The bonus unlock motion (src/components/motion/BonusUnlockMotion), built apart:
 // required defensively, Train simply goes without it if it fails to load.
@@ -718,9 +718,13 @@ export default function HomeScreen({ navigation, preview }) {
   // Early access only (featureFlags.hasCompetitionsAccess): demo data.
   const liveCompCard = useHomeCompetition();
   const compCard = preview ? previewCard : liveCompCard;
-  const [compPlan, setCompPlan] = useState(null);
+  const [previewPlan, setCompPlan] = useState(null);
+  const livePlan = useMyPlan();
+  const compPlan = preview ? previewPlan : livePlan;
   // A lesson idea the coach accepted (CP-S-Home-Idea), in the same slot.
-  const [compIdea, setCompIdea] = useState(null);
+  const [previewIdea, setCompIdea] = useState(null);
+  const liveIdea = useMyNextIdea();
+  const compIdea = preview ? previewIdea : liveIdea;
   const levelShownRef = useRef(null);
   const readinessLiveRef = useRef(false);
   const unlockPlayedRef = useRef(null);
@@ -1537,7 +1541,13 @@ export default function HomeScreen({ navigation, preview }) {
     ? moreSolo.bonus.map((b) => extraRows[b.focusPointId] || { id: b.focusPointId, name: b.name, subtitle: null })
     : [];
   const soloItems = isCouple ? [] : [...bonusItems, ...slotItems, ...baseExtra];
-  const items = [...coupleItems, ...soloItems];
+  const allItems = [...coupleItems, ...soloItems];
+  // An accepted competition plan: its points take the place of the others
+  // (rule 15). Only when they are among the dancer's points (never empty).
+  const planIds = compPlan?.pointIds;
+  const items = planIds?.length && allItems.some((f) => planIds.includes(f.id))
+    ? allItems.filter((f) => planIds.includes(f.id))
+    : allItems;
   // Which cards are the pair's (ids are uuids from two tables, never shared).
   const coupleIds = new Set(coupleItems.map((f) => f.id));
   // A session started on a focus that isn't among the cards (e.g. from All
@@ -1907,7 +1917,9 @@ export default function HomeScreen({ navigation, preview }) {
             {compCard ? (
               <CountdownCard
                 card={compCard}
-                onPress={() => navigation.navigate(compCard.state === 'pending' ? 'CompetitionConfirm' : 'CompetitionDetail', { id: compCard.competitionId })}
+                onPress={() => (compCard.state === 'add'
+                  ? navigation.navigate('Competitions')
+                  : navigation.navigate(compCard.state === 'pending' ? 'CompetitionConfirm' : 'CompetitionDetail', { id: compCard.competitionId }))}
               />
             ) : null}
             <NextLessonIdeaCard idea={compIdea} />

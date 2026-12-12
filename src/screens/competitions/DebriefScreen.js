@@ -9,12 +9,16 @@
 //   minor   place, round: coach, parent, studio · feeling, words: coach and parent
 // params: { index } (International, 0-6) or { minor: true } (Kent Open, solo).
 // Lot 2: demonstration data, nothing is saved.
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { DomeScreen, CoupleTone, GoldButton } from '../../components/dome';
 import {
-  CpHeader, CategoryNav, RoundGrid, FeelRow, WordsField, Field, IconLine, BottomBar, BAR_SPACE,
+  CpHeader, CategoryNav, RoundGrid, FeelRow, WordsField, Field, IconLine, BottomBar, BAR_SPACE, TextAction,
 } from '../../components/competitions/parts';
+import { useCompetition, usePeople, competitionsChanged } from '../../components/competitions/data';
+import { saveDebrief, fetchFeelings, uploadFile } from '../../components/competitions/live';
+import { supabase } from '../../services/supabase/client';
 import { LockIcon } from '../../components/competitions/icons';
 import {
   DEMO_DEBRIEF_CATEGORIES, DEMO_HUB_STATE, DEMO_MINOR_DEBRIEF, DEMO_PARTNER, DEMO_COACH, ROUNDS, FEELINGS,
@@ -30,53 +34,133 @@ function initialFor(index) {
   return { round: hub.round, place: hub.place ? String(hub.place) : '', feel: cat.feel, words: cat.words };
 }
 
+// A live category's saved answers (nothing pre-filled beyond what she typed).
+function liveInitial(cat, feelings) {
+  const b = cat?.debrief;
+  const f = feelings?.[cat?.id];
+  return {
+    round: b?.round || null, place: b?.place ? String(b.place) : '', withdrew: !!b?.withdrew,
+    feel: f?.feel ? FEELINGS[f.feel - 1] : null, words: f?.words || '', voicePath: f?.voice_path || null,
+  };
+}
+
 export default function DebriefScreen({ navigation, route }) {
   const params = route?.params || {};
-  const minor = !!params.minor;
-  const cats = DEMO_DEBRIEF_CATEGORIES;
-  const [index, setIndex] = useState(Math.max(0, Math.min(cats.length - 1, params.index || 0)));
-  const start = minor
+  const { mode, comp } = useCompetition(params.id);
+  const isLive = mode === 'live';
+  const people = usePeople();
+  const liveCats = isLive ? comp?.categories || [] : null;
+  // Live: a solo competition of a minor shows the solo header; demo: params.minor.
+  const minor = isLive ? !!people.minor : !!params.minor;
+  const soloLive = isLive && liveCats.length === 1;
+  const cats = isLive ? liveCats : DEMO_DEBRIEF_CATEGORIES;
+  const [index, setIndex] = useState(Math.max(0, Math.min(Math.max(cats.length - 1, 0), params.index || 0)));
+  const [feelings, setFeelings] = useState(null);
+  const start = isLive ? liveInitial(cats[index], feelings) : minor
     ? { round: DEMO_MINOR_DEBRIEF.category.round, place: '', feel: DEMO_MINOR_DEBRIEF.category.feel, words: DEMO_MINOR_DEBRIEF.category.words }
     : initialFor(index);
   const [form, setForm] = useState(start);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [mic, setMic] = useState(null); // null | 'recording' | 'saving'
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
-  const go = (i) => { setIndex(i); setForm(initialFor(i)); };
-  const coach = DEMO_COACH.first;
-  const partner = DEMO_PARTNER.first;
+  const go = (i) => { setIndex(i); setForm(isLive ? liveInitial(cats[i], feelings) : initialFor(i)); };
+  const coach = people.coach?.first || 'your coach';
+  const partner = people.partner?.first || 'your partner';
+
+  // Live: load the feelings already saved (their own table), once the categories are known.
+  const catKey = isLive ? liveCats.map((c) => c.id).join(',') : '';
+  useEffect(() => {
+    if (!isLive || !catKey) return;
+    supabase.auth.getUser().then(({ data }) => fetchFeelings(catKey.split(','), data?.user?.id)).then((f) => {
+      setFeelings(f);
+      setForm(liveInitial(liveCats[index], f));
+    }).catch(() => {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive, catKey]);
+
+  // Voice note (rule 19: words or a voice note): tap to record, tap to stop.
+  const onMic = async () => {
+    if (!isLive) return;
+    try {
+      if (mic === 'recording') {
+        setMic('saving');
+        await recorder.stop();
+        const path = await uploadFile(recorder.uri, 'm4a', 'audio/m4a');
+        set('voicePath')(path);
+        setMic(null);
+      } else if (!mic) {
+        const { granted } = await AudioModule.requestRecordingPermissionsAsync();
+        if (!granted) { setError('Allow the microphone to record a voice note.'); return; }
+        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+        await recorder.prepareToRecordAsync();
+        recorder.record();
+        setMic('recording');
+      }
+    } catch (e) {
+      setMic(null);
+      setError('Could not save the voice note.');
+    } finally {
+      if (mic === 'recording') { try { await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }); } catch {} }
+    }
+  };
+  if (isLive && !cats.length) return <DomeScreen><CpHeader title="How did it go?" onBack={() => navigation?.goBack?.()} /></DomeScreen>;
 
   // With a large text size the button keeps to "Save and next" (the next
   // category's name is under the arrows once it opens).
   const { fontScale } = useWindowDimensions();
   const last = index === cats.length - 1;
   const next = cats[index + 1];
-  const onSave = () => {
+  const onSave = async () => {
+    if (isLive) {
+      setBusy(true); setError(null);
+      try {
+        await saveDebrief(cats[index].id, {
+          round: form.withdrew ? (form.round || 'Did not dance') : form.round, place: form.place, withdrew: form.withdrew,
+          feel: form.feel ? FEELINGS.indexOf(form.feel) : null, words: form.words, voicePath: form.voicePath,
+        });
+        competitionsChanged();
+      } catch (e) {
+        setError('Could not save. Check your connection and try again.');
+        setBusy(false);
+        return;
+      }
+      setBusy(false);
+      if (last || soloLive) navigation?.navigate?.('CompetitionDebriefDone', { id: comp.id });
+      else go(index + 1);
+      return;
+    }
     if (minor || last) navigation?.navigate?.('CompetitionDebriefDone');
     else go(index + 1);
   };
+  const thisCouple = isLive ? cats[index]?.dancing === 'couple' : !minor;
 
   let note;
   if (minor) {
     note = `Place and round are seen by ${coach}, your parent and your studio. How it felt and your words: only ${coach} and your parent read them.`;
-  } else if (index === 0) {
-    note = `Place and round are saved for ${partner} too, and seen by ${coach} and your studio. How it felt and your words are yours: only ${coach} reads them.`;
+  } else if (index === 0 || isLive) {
+    note = thisCouple
+      ? `Place and round are saved for ${partner} too, and seen by ${coach} and your studio. How it felt and your words are yours: only ${coach} reads them.`
+      : `Place and round are seen by ${coach} and your studio. How it felt and your words are yours: only ${coach} reads them.`;
   } else {
     note = `Only ${coach} reads how it felt and your words.`;
   }
 
   return (
-    <CoupleTone on={!minor}>
+    <CoupleTone on={thisCouple}>
       <DomeScreen>
         <ScrollView contentContainerStyle={{ paddingBottom: BAR_SPACE + 10 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <CpHeader
             title="How did it go?"
-            sub={minor ? DEMO_MINOR_DEBRIEF.competitionName : 'International Championships'}
+            sub={isLive ? comp.name : minor ? DEMO_MINOR_DEBRIEF.competitionName : 'International Championships'}
             onBack={() => navigation?.goBack?.()}
             backLabel="All categories"
           />
-          {minor ? (
+          {(isLive && soloLive) || (!isLive && minor) ? (
             <View style={d.solo}>
-              <Text style={d.soloCaption}>{DEMO_MINOR_DEBRIEF.category.day} · solo</Text>
-              <Text style={d.soloName} numberOfLines={2}>{DEMO_MINOR_DEBRIEF.category.name}</Text>
+              <Text style={d.soloCaption}>{isLive ? `${cats[0].day}${cats[0].dancing === 'solo' ? ' · solo' : ''}` : `${DEMO_MINOR_DEBRIEF.category.day} · solo`}</Text>
+              <Text style={d.soloName} numberOfLines={2}>{isLive ? cats[0].name : DEMO_MINOR_DEBRIEF.category.name}</Text>
             </View>
           ) : (
             <CategoryNav
@@ -85,11 +169,17 @@ export default function DebriefScreen({ navigation, route }) {
               name={cats[index].name}
               onPrev={() => go(index - 1)}
               onNext={() => go(index + 1)}
-              onAll={() => navigation?.navigate?.('CompetitionDebriefHub')}
+              onAll={() => navigation?.navigate?.('CompetitionDebriefHub', isLive ? { id: comp.id } : undefined)}
             />
           )}
           <View style={d.form}>
             <RoundGrid label="Round you reached" options={ROUNDS} value={form.round} onChange={set('round')} />
+            {isLive ? (
+              <TextAction
+                label={form.withdrew ? 'You withdrew from this category · undo' : 'I withdrew'}
+                onPress={() => set('withdrew')(!form.withdrew)}
+              />
+            ) : null}
             <Field
               label="Your place"
               value={form.place}
@@ -99,7 +189,16 @@ export default function DebriefScreen({ navigation, route }) {
               hint="Only if you know it. Your marks fill it in later."
             />
             <FeelRow label="How did it feel?" options={FEELINGS} value={form.feel} onChange={set('feel')} />
-            <WordsField label="A few words (optional)" value={form.words} onChangeText={set('words')} placeholder="What worked, what did not" onMic={() => {}} />
+            <WordsField
+              label="A few words (optional)"
+              value={form.words}
+              onChangeText={set('words')}
+              placeholder="What worked, what did not"
+              onMic={onMic}
+              micState={mic}
+              micNote={mic === 'recording' ? 'Recording… tap the mic to stop.' : mic === 'saving' ? 'Saving the voice note…' : form.voicePath ? 'Voice note added.' : null}
+            />
+            {error ? <Text style={d.error}>{error}</Text> : null}
           </View>
           <IconLine small icon={<LockIcon />} style={d.note}>{note}</IconLine>
         </ScrollView>
@@ -107,9 +206,9 @@ export default function DebriefScreen({ navigation, route }) {
           <GoldButton
             full
             height={52}
-            label={minor || last ? 'Save' : fontScale > 1.3 ? 'Save and next' : `Save and next: ${next.name}`}
-            onPress={onSave}
-            disabled={!form.round}
+            label={minor || last || soloLive ? 'Save' : fontScale > 1.3 ? 'Save and next' : `Save and next: ${next.name}`}
+            onPress={busy || mic ? undefined : onSave}
+            disabled={!form.round && !form.withdrew}
             maxScale={1.5}
           />
         </BottomBar>
@@ -124,4 +223,5 @@ const d = StyleSheet.create({
   soloName: { fontFamily: Fonts.medium, fontSize: 17, lineHeight: 22, color: Dome.fg1, textAlign: 'center' },
   form: { paddingTop: 20, paddingHorizontal: Dome.side, gap: 18 },
   note: { paddingTop: 14, paddingHorizontal: Dome.textSide, gap: 10 },
+  error: { fontFamily: Fonts.regular, fontSize: 13.5, color: '#FF8F80' },
 });

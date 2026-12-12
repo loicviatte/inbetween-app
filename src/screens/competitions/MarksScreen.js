@@ -15,7 +15,9 @@ import { DomeScreen, CoupleTone, GlassIconButton } from '../../components/dome';
 import { CpHeader, CpSection, CpCard, CategoryNav, Divider, Pill, IconLine, HeaderInitials } from '../../components/competitions/parts';
 import { ArcFigure } from '../../components/competitions/CountdownArc';
 import { InfoIcon, PlayIcon } from '../../components/competitions/icons';
-import { DEMO_DEBRIEF_CATEGORIES, DEMO_MARKS, DEMO_NUMBER, DEMO_COACH_STUDENT, ordinal } from '../../components/competitions/demo';
+import { DEMO_DEBRIEF_CATEGORIES, DEMO_MARKS, DEMO_NUMBER, DEMO_COACH_STUDENT, ordinal, FEELINGS } from '../../components/competitions/demo';
+import { useCompetition, useLiveLoad } from '../../components/competitions/data';
+import { fetchReading, fetchFeelings } from '../../components/competitions/live';
 import { Dome } from '../../theme/dome';
 import { Fonts } from '../../theme';
 
@@ -73,11 +75,25 @@ function Table({ m }) {
 }
 
 export default function MarksScreen({ navigation, route }) {
-  const cats = DEMO_DEBRIEF_CATEGORIES;
-  const coach = !!route?.params?.coach;
-  const [index, setIndex] = useState(Math.max(0, Math.min(cats.length - 1, route?.params?.index || 0)));
-  const cat = cats[index];
-  const m = marksFor(index);
+  const params = route?.params || {};
+  const coach = !!params.coach;
+  const { mode, comp } = useCompetition(params.id, params.studentId);
+  const isLive = mode === 'live';
+  // Live: the categories that have marks, in the order danced.
+  const liveCats = isLive ? (comp?.categories || []).filter((k) => k.result) : [];
+  const cats = isLive ? liveCats : DEMO_DEBRIEF_CATEGORIES;
+  const [index, setIndex] = useState(Math.max(0, Math.min(Math.max(cats.length - 1, 0), params.index || 0)));
+  const catId = isLive ? cats[index]?.id : null;
+  const { data: live } = useLiveLoad(() => (catId ? fetchReading(catId) : Promise.resolve(null)), [catId]);
+  const { data: feelings } = useLiveLoad(() => (coach && params.studentId && liveCats.length ? fetchFeelings(liveCats.map((k) => k.id), params.studentId) : Promise.resolve({})), [coach, params.studentId, liveCats.length]);
+  if (isLive && (!comp || !cats.length || !live?.reading)) {
+    return <DomeScreen><CpHeader title={coach ? comp?.name || 'Marks' : 'Your marks'} sub={comp?.name} onBack={() => navigation?.goBack?.()} /></DomeScreen>;
+  }
+  const f = isLive ? feelings?.[catId] : null;
+  const cat = isLive ? { ...cats[index], feel: f?.feel ? FEELINGS[f.feel - 1] : null, words: f?.words || null } : cats[index];
+  const m = isLive ? live.reading : marksFor(index);
+  const number = isLive ? live.number : DEMO_NUMBER;
+  const placeText = m.placeText || (m.place ? ordinal(m.place) : '');
   const final = m.kind === 'final';
   const total = final ? 0 : m.dances.reduce((a, d) => a + d.recalled.reduce((x, y) => x + y, 0), 0);
   const possible = m.judges.length * m.dances.length;
@@ -88,13 +104,13 @@ export default function MarksScreen({ navigation, route }) {
         <ScrollView contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
           {coach ? (
             <CpHeader
-              title="International Championships"
-              sub={`${DEMO_COACH_STUDENT.name} · Tue 13 – Thu 15 Oct`}
+              title={isLive ? comp.name : 'International Championships'}
+              sub={isLive ? comp.dates : `${DEMO_COACH_STUDENT.name} · Tue 13 – Thu 15 Oct`}
               onBack={() => navigation?.goBack?.()}
-              right={<HeaderInitials initials={DEMO_COACH_STUDENT.initials} />}
+              right={isLive ? null : <HeaderInitials initials={DEMO_COACH_STUDENT.initials} />}
             />
           ) : (
-            <CpHeader title="Your marks" sub="International Championships" onBack={() => navigation?.goBack?.()} />
+            <CpHeader title="Your marks" sub={isLive ? comp.name : 'International Championships'} onBack={() => navigation?.goBack?.()} />
           )}
           <CategoryNav
             index={index}
@@ -102,20 +118,20 @@ export default function MarksScreen({ navigation, route }) {
             name={cat.name}
             onPrev={() => setIndex(index - 1)}
             onNext={() => setIndex(index + 1)}
-            onAll={() => navigation?.navigate?.('CompetitionDebriefDone')}
+            onAll={() => (isLive ? navigation?.goBack?.() : navigation?.navigate?.('CompetitionDebriefDone'))}
             track="rgba(255,255,255,0.5)"
           />
           <View style={{ height: 8 }} />
           {final ? (
-            <ArcFigure value={ordinal(m.place)} caption={`${cat.name} · ${m.round}`} />
+            <ArcFigure value={placeText} caption={`${cat.name} · ${m.round}`} />
           ) : (
             <ArcFigure value={total} unit="marks" caption={`${cat.name} · ${m.round}`} />
           )}
           <View style={s.chips}>
-            <Pill label={`Number ${DEMO_NUMBER}`} />
-            <Pill label={`${m.couples} couples`} />
+            {number ? <Pill label={`Number ${number}`} /> : null}
+            {m.couples ? <Pill label={`${m.couples} couples`} /> : null}
             {coach && cat.feel ? <Pill label={`It felt ${cat.feel === 'OK' ? 'OK' : cat.feel.toLowerCase()}`} /> : (
-              <Pill label={final ? `${m.judges.length} judges` : `${m.cutoff} marks went through`} />
+              <Pill label={final || m.cutoff == null ? `${m.judges.length} judges` : `${m.cutoff} marks went through`} />
             )}
           </View>
 
@@ -124,11 +140,11 @@ export default function MarksScreen({ navigation, route }) {
               <CpSection title="In her words" right="only you read this" />
               <CpCard contentStyle={s.words}>
                 <Text style={s.wordsTxt}>{`“${cat.words}”`}</Text>
-                <View style={s.voice}>
+                {isLive ? null : <View style={s.voice}>
                   <GlassIconButton iconNode={<PlayIcon />} label="Play her voice note, 42 seconds" onPress={() => {}} />
                   <View style={s.track} />
                   <Text style={s.time}>0:42</Text>
-                </View>
+                </View>}
               </CpCard>
             </>
           ) : null}
@@ -138,10 +154,10 @@ export default function MarksScreen({ navigation, route }) {
               <CpSection title="That day" />
               <CpCard>
                 {[
-                  ['Place', `${ordinal(m.place)} of ${m.couples}`],
-                  ['Best dance that day', m.bestDance],
+                  ['Place', m.couples ? `${placeText} of ${m.couples}` : placeText],
+                  ['Best dance that day', m.bestDance || (isLive ? 'Dances at the same level that day' : null)],
                   ['To strengthen', m.toStrengthen],
-                ].map(([k, v], i) => (
+                ].filter(([, v]) => v).map(([k, v], i) => (
                   <React.Fragment key={k}>
                     {i > 0 ? <Divider /> : null}
                     <View style={s.dayRow}>

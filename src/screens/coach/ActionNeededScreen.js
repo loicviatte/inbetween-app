@@ -50,8 +50,9 @@ import { supabase } from '../../services/supabase/client';
 import { RollNumber, Collapsible, isReduceMotion } from '../../components/motion/ActionNeededMotion';
 import CoupleValidateView, { pointToCheck } from '../../components/couple/coach/CoupleValidateView';
 import { AUDIENCE_LIVE, getPendingCoupleLessons, setFocusAudience } from '../../services/couple/coachAudience';
-import { PlanTodoCard, DeletedNoticeCard } from '../../components/competitions/coach';
+import { PlanTodoCard, DeletedNoticeCard, IdeasTodoCard } from '../../components/competitions/coach';
 import { useCompetitionTodos } from '../../components/competitions/data';
+import { dismissNotice } from '../../components/competitions/live';
 
 function daysAgoLabel(date) {
   const n = Math.floor((Date.now() - new Date(date).getTime()) / 86400000);
@@ -478,8 +479,9 @@ export default function ActionNeededScreen({ navigation, route }) {
   const compTodos = useCompetitionTodos();
   const [seenDeleted, setSeenDeleted] = useState(new Set());
   const deletedShown = compTodos.deleted.filter((d) => !seenDeleted.has(d.id));
+  const compIdeas = compTodos.ideas || 0;
   const otherWaiting = questions.length + mergeRequests.length + reconcileGroups.length
-    + compTodos.plans.length + deletedShown.length;
+    + compTodos.plans.length + deletedShown.length + (compIdeas > 0 ? 1 : 0);
   const totalCount = toValidate + otherWaiting;
   const loadingAny = fpLoading || !coupleLessonsLoaded;
   const allClear = !loadingAny && toValidateAll + otherWaiting === 0;
@@ -717,12 +719,13 @@ export default function ActionNeededScreen({ navigation, route }) {
             )}
 
             {/* ── Competitions: a plan waiting for the coach's answer ── */}
-            {compTodos.plans.length > 0 && (
+            {(compTodos.plans.length > 0 || compIdeas > 0) && (
               <>
-                <SectionHead title="Competitions" count={compTodos.plans.length} style={s.sectionHead} />
+                <SectionHead title="Competitions" count={compTodos.plans.length + (compIdeas > 0 ? 1 : 0)} style={s.sectionHead} />
                 {compTodos.plans.map((todo) => (
                   <PlanTodoCard key={todo.id} todo={todo} onOpen={() => navigation.navigate('CoachCompetitionPlan', { planId: todo.id })} />
                 ))}
+                {compIdeas > 0 ? <IdeasTodoCard count={compIdeas} onOpen={() => navigation.navigate('CoachLessonIdeas')} /> : null}
               </>
             )}
             {/* ── A student deleted a competition: nothing to do, the coach is told ── */}
@@ -730,7 +733,7 @@ export default function ActionNeededScreen({ navigation, route }) {
               <>
                 <SectionHead title="Good to know" count={deletedShown.length} style={s.sectionHead} />
                 {deletedShown.map((d) => (
-                  <DeletedNoticeCard key={d.id} notice={d} onDismiss={() => setSeenDeleted(new Set([...seenDeleted, d.id]))} />
+                  <DeletedNoticeCard key={d.id} notice={d} onDismiss={() => { setSeenDeleted(new Set([...seenDeleted, d.id])); dismissNotice(d.id).catch(() => {}); }} />
                 ))}
               </>
             )}

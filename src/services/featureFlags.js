@@ -119,6 +119,11 @@ const COMPETITIONS_ACCESS_EMAILS = new Set([
 ]);
 const COMPETITIONS_ACCESS_DOMAINS = ['@demo.useinbetween.com']; // David Yates' demo students
 
+// Real data (tables of migration 20261212a) instead of the demonstration data,
+// for the accounts above. Switched ON 2026-12-12 at Loïc's request, for the
+// early-access accounts only (privacy-policy text drafted the same day).
+export const COMPETITIONS_LIVE_DATA = true;
+
 export function hasCompetitionsAccess(email) {
   const e = (email || '').trim().toLowerCase();
   if (!e) return false;
