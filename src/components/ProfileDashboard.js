@@ -18,6 +18,8 @@ import { categoryFromStyle } from '../utils/danceCategory';
 import { getMyCouple } from '../storage/coupleStorage';
 import { openFocusSession } from '../utils/openFocusSession';
 import { StatsBones } from './ProfileSkeleton';
+import { CompetitionsWidget } from './competitions/progress';
+import { useCompetitionSummary } from './competitions/data';
 import { RollingNumber, reduceMotion, ramp, pop, invEase, EASE_OUT, EASE_LINE } from './motion/studentMotion';
 
 const TRACK = 'rgba(255,255,255,0.10)';
@@ -309,9 +311,12 @@ function FocusProgress({ done, target, clock, base = 0 }) {
 // The style is chosen in the tab header (StyleTitle) and arrives as `category`.
 // `mode` / `onChangeMode` let the screen hold the Solo | Couple scope (the
 // header names the dancer or the pair); without them the dashboard keeps it.
-export default function ProfileDashboard({ user, category, navigation, mode: modeProp, onChangeMode, refreshKey = 0 }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+export default function ProfileDashboard({ user, category, navigation, mode: modeProp, onChangeMode, refreshKey = 0, preview }) {
+  // Dev previews only (src/dev): the dashboard's numbers and the competitions
+  // summary handed in, nothing fetched.
+  const pv = __DEV__ ? preview : null;
+  const [data, setData] = useState(pv?.data || null);
+  const [loading, setLoading] = useState(!pv);
   const [couple, setCouple] = useState(null);        // the couple row, or null if solo
   const [coupleKnown, setCoupleKnown] = useState(false); // whether getMyCouple has answered
   const [modeState, setModeState] = useState('solo'); // 'solo' | 'couple'
@@ -351,6 +356,9 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
   // The scope defaults to whatever style the profile says, but the header can
   // override it for this screen without writing back to the profile.
   const cat = category || categoryFromStyle(user?.dance_style) || 'latin';
+  // The Competitions widget: hidden until a competition has a result.
+  const liveCompetitions = useCompetitionSummary(cat);
+  const competitions = pv ? pv.competitions || null : liveCompetitions;
 
   // `quiet`: a pull to refresh keeps the cards on screen while they refetch
   // (and keeps them if the refetch fails) instead of flashing the spinner.
@@ -358,6 +366,7 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
   // for the couple to be known rather than painting the solo numbers first.
   const coupleId = mode === 'couple' ? couple?.coupleId || null : null;
   const load = useCallback(async ({ quiet = false } = {}) => {
+    if (pv) return;
     if (mode === 'couple' && !coupleKnown) return;
     if (!quiet) setLoading(true);
     try {
@@ -367,6 +376,7 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
     } finally {
       setLoading(false);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cat, mode, coupleId, coupleKnown]);
 
   useEffect(() => { load(); }, [load]);
@@ -536,6 +546,17 @@ export default function ProfileDashboard({ user, category, navigation, mode: mod
           </View>
         </DomeCard>
       </View>
+
+      {/* ── competitions (17c): opens My progress ── */}
+      {competitions ? (
+        <>
+          <View style={[s.head, { alignItems: 'baseline', flexWrap: 'wrap', rowGap: 2 }]}>
+            <Text style={DomeText.h2} numberOfLines={1}>Competitions</Text>
+            <Text style={[DomeText.meta, { flexShrink: 1 }]} numberOfLines={1}>{competitions.scope}</Text>
+          </View>
+          <CompetitionsWidget summary={competitions} onPress={() => navigation?.navigate('CompetitionProgress')} />
+        </>
+      ) : null}
 
       {/* ── where you train ── */}
       {dances.length > 0 && (
