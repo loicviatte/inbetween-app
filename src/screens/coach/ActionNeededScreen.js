@@ -50,6 +50,8 @@ import { supabase } from '../../services/supabase/client';
 import { RollNumber, Collapsible, isReduceMotion } from '../../components/motion/ActionNeededMotion';
 import CoupleValidateView, { pointToCheck } from '../../components/couple/coach/CoupleValidateView';
 import { AUDIENCE_LIVE, getPendingCoupleLessons, setFocusAudience } from '../../services/couple/coachAudience';
+import { PlanTodoCard, DeletedNoticeCard } from '../../components/competitions/coach';
+import { useCompetitionTodos } from '../../components/competitions/data';
 
 function daysAgoLabel(date) {
   const n = Math.floor((Date.now() - new Date(date).getTime()) / 86400000);
@@ -472,7 +474,12 @@ export default function ActionNeededScreen({ navigation, route }) {
   // …but the counts drop as soon as it is on its way out. A couple lesson
   // counts its points, as Home does (CoachDataContext · countToValidate).
   const toValidate = validateKeys.filter((k) => leaving[k] !== 'gone').length + lessonPoints;
-  const otherWaiting = questions.length + mergeRequests.length + reconcileGroups.length;
+  // Competitions (CP-C-Todo, CP-C-Deleted): none until the data is wired.
+  const compTodos = useCompetitionTodos();
+  const [seenDeleted, setSeenDeleted] = useState(new Set());
+  const deletedShown = compTodos.deleted.filter((d) => !seenDeleted.has(d.id));
+  const otherWaiting = questions.length + mergeRequests.length + reconcileGroups.length
+    + compTodos.plans.length + deletedShown.length;
   const totalCount = toValidate + otherWaiting;
   const loadingAny = fpLoading || !coupleLessonsLoaded;
   const allClear = !loadingAny && toValidateAll + otherWaiting === 0;
@@ -513,6 +520,7 @@ export default function ActionNeededScreen({ navigation, route }) {
   // (to validate and questions when nothing else is).
   const otherCount = mergeRequests.length + reconcileGroups.length;
   const allStats = [
+    [compTodos.plans.length, compTodos.plans.length === 1 ? 'plan to answer' : 'plans to answer'],
     [toValidate, 'to validate'],
     [questions.length, questions.length === 1 ? 'question' : 'questions'],
     [otherCount, 'to tidy up'],
@@ -706,6 +714,25 @@ export default function ActionNeededScreen({ navigation, route }) {
                   </View>
                 ))}
               </Pulse>
+            )}
+
+            {/* ── Competitions: a plan waiting for the coach's answer ── */}
+            {compTodos.plans.length > 0 && (
+              <>
+                <SectionHead title="Competitions" count={compTodos.plans.length} style={s.sectionHead} />
+                {compTodos.plans.map((todo) => (
+                  <PlanTodoCard key={todo.id} todo={todo} onOpen={() => navigation.navigate('CoachCompetitionPlan', { planId: todo.id })} />
+                ))}
+              </>
+            )}
+            {/* ── A student deleted a competition: nothing to do, the coach is told ── */}
+            {deletedShown.length > 0 && (
+              <>
+                <SectionHead title="Good to know" count={deletedShown.length} style={s.sectionHead} />
+                {deletedShown.map((d) => (
+                  <DeletedNoticeCard key={d.id} notice={d} onDismiss={() => setSeenDeleted(new Set([...seenDeleted, d.id]))} />
+                ))}
+              </>
             )}
 
             {/* ── Focus points to validate ── */}

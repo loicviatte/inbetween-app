@@ -204,6 +204,15 @@ export default function CoachAppNavigator({ navigationRef }) {
           getComponent={() => require('../screens/coach/CoachNoteDetailScreen').default}
           options={{ animation: 'slide_from_right' }}
         />
+        {/* Competitions (design with demonstration data; nothing links here until the data is wired). */}
+        <CoachStack.Screen name="CoachStudentCompetitions" getComponent={() => require('../screens/competitions/coach/CoachCompetitionScreens').CoachStudentCompetitionsScreen} />
+        <CoachStack.Screen name="CoachCompetitions" getComponent={() => require('../screens/competitions/coach/CoachCompetitionScreens').CoachCompetitionsScreen} />
+        <CoachStack.Screen name="CoachCompetitionPlan" getComponent={() => require('../screens/competitions/coach/CoachPlanScreens').CoachPlanScreen} />
+        <CoachStack.Screen name="CoachCompetitionPlans" getComponent={() => require('../screens/competitions/coach/CoachPlanScreens').CoachPlansScreen} />
+        <CoachStack.Screen name="CoachCompetitionAdd" getComponent={() => require('../screens/competitions/AddCompetitionScreen').default} initialParams={{ forStudent: true }} />
+        <CoachStack.Screen name="CoachCompetitionProgress" getComponent={() => require('../screens/competitions/ProgressScreens').CoachProgressScreen} />
+        <CoachStack.Screen name="CoachLessonIdeas" getComponent={() => require('../screens/competitions/ProgressScreens').LessonIdeasScreen} />
+        <CoachStack.Screen name="CoachCompetitionDebrief" getComponent={() => require('../screens/competitions/MarksScreen').default} initialParams={{ coach: true }} />
         <CoachStack.Screen
           name="CoachClassDetail"
           getComponent={() => require('../screens/coach/CoachClassDetailScreen').default}

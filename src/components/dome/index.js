@@ -331,7 +331,8 @@ export function BackPill({ label = 'Back', onPress, style }) {
   );
 }
 
-export function GoldButton({ label, icon, onPress, disabled, style, height = 48, full = false, textStyle, accessibilityLabel }) {
+// `maxScale`: optional cap on how far the label grows with the text size.
+export function GoldButton({ label, icon, onPress, disabled, style, height = 48, full = false, textStyle, accessibilityLabel, maxScale }) {
   return (
     <TouchableOpacity
       onPress={onPress}
@@ -347,7 +348,7 @@ export function GoldButton({ label, icon, onPress, disabled, style, height = 48,
       >
         <TopSheen radius={height / 2} opacity={0.5} />
         {typeof icon === 'string' ? <Ionicons name={icon} size={16} color={Dome.onGold} /> : icon || null}
-        <Text style={[k.goldTxt, textStyle]} numberOfLines={1}>{label}</Text>
+        <Text style={[k.goldTxt, textStyle]} numberOfLines={1} maxFontSizeMultiplier={maxScale}>{label}</Text>
       </LinearGradient>
     </TouchableOpacity>
   );

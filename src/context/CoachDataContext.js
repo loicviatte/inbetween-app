@@ -266,6 +266,12 @@ export function CoachDataProvider({ children }) {
   );
 }
 
+// DEV ONLY — previews (src/dev) hand a fixed value in instead of the provider's
+// fetched one.
+export function CoachDataPreviewProvider({ value, children }) {
+  return <CoachDataContext.Provider value={value}>{children}</CoachDataContext.Provider>;
+}
+
 export function useCoachData() {
   const ctx = useContext(CoachDataContext);
   if (!ctx) throw new Error('useCoachData must be used within CoachDataProvider');

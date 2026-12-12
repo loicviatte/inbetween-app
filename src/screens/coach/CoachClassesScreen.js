@@ -13,6 +13,8 @@ import { useDomeTabBarSpace } from '../../components/dome/DomeTabBar';
 import { useCoachData } from '../../context/CoachDataContext';
 import { useCoachTabView } from '../../context/CoachTabView';
 import { getMyClasses } from '../../storage/coachStorage';
+import { CompeteDiamond, MonthCompetitions } from '../../components/competitions/coach';
+import { useCoachCompetitions } from '../../components/competitions/data';
 import { categoryFromDances } from '../../utils/danceCategory';
 import PullLogo, { usePullRefresh } from '../../components/PullLogo';
 import useSlideSwap from '../../components/useSlideSwap';
@@ -373,9 +375,17 @@ function ListBones() {
 
 // ─── Screen ──────────────────────────────────────────────────────────────────
 
-export default function CoachClassesScreen({ navigation }) {
+// `preview` (DEV only, src/dev/DevCompetitions): { classes, view, month: {y, m},
+// day, competitions } handed in instead of fetched.
+export default function CoachClassesScreen({ navigation, preview: previewProp }) {
+  const preview = __DEV__ ? (previewProp || null) : null;
   const { notes, students, refresh } = useCoachData();
   const { classesView: view, setClassesView, classesStyle: style } = useCoachTabView();
+  // Competitions of the coach's students (CP-C-Calendar): none until the data
+  // is wired, so the calendar is unchanged today.
+  const liveCompetitions = useCoachCompetitions();
+  const competitions = preview?.competitions || liveCompetitions;
+  useEffect(() => { if (preview?.view) setClassesView(preview.view); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const tabBarSpace = useDomeTabBarSpace();
   const insets = useSafeAreaInsets();
 
@@ -386,9 +396,10 @@ export default function CoachClassesScreen({ navigation }) {
 
   // Fresh on every visit: a class recorded elsewhere shows up when the coach comes back.
   const load = useCallback(async () => {
+    if (preview) { setClasses(preview.classes || []); setLoaded(true); return; }
     try { setClasses(await getMyClasses()); } catch {}
     setLoaded(true);
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const scrollRef = useRef(null);
@@ -454,8 +465,23 @@ export default function CoachClassesScreen({ navigation }) {
 
   // ── Calendar ──
   const now = new Date();
-  const [month, setMonth] = useState({ y: now.getFullYear(), m: now.getMonth() });
-  const [day, setDay] = useState(null);
+  const [month, setMonth] = useState(preview?.month || { y: now.getFullYear(), m: now.getMonth() });
+  const [day, setDay] = useState(preview?.day ?? null);
+  // The days of this month a student competes on, and those competitions.
+  const monthComps = useMemo(() => competitions.filter((c) => {
+    const a = new Date(`${c.start}T12:00:00`);
+    const b = new Date(`${c.end}T12:00:00`);
+    return a <= new Date(month.y, month.m + 1, 0, 23) && b >= new Date(month.y, month.m, 1);
+  }), [competitions, month]);
+  const compDays = useMemo(() => {
+    const set = new Set();
+    for (const c of monthComps) {
+      for (let t = new Date(`${c.start}T12:00:00`); t <= new Date(`${c.end}T12:00:00`); t.setDate(t.getDate() + 1)) {
+        if (t.getFullYear() === month.y && t.getMonth() === month.m) set.add(t.getDate());
+      }
+    }
+    return set;
+  }, [monthComps, month]);
   const earliest = useMemo(() => {
     const last = classes[classes.length - 1]; // newest first
     const d = last ? new Date(last.created_at) : now;
@@ -612,12 +638,19 @@ export default function CoachClassesScreen({ navigation }) {
                       {Array.from({ length: Math.min(count, 3) }).map((_, k) => (
                         <View key={k} style={[cl.dot, past && { backgroundColor: Dome.muted }, on && { backgroundColor: '#000000' }]} />
                       ))}
+                      {compDays.has(n) ? <View style={cl.diamond}><CompeteDiamond color={on ? '#000000' : '#FFFFFF'} /></View> : null}
                     </View>
                   </TouchableOpacity>
                 </View>
               );
             })}
           </View>
+          {monthComps.length > 0 ? (
+            <View style={cl.key}>
+              <View style={cl.keyItem}><View style={cl.dot} /><Text style={cl.keyTxt}>Lesson</Text></View>
+              <View style={cl.keyItem}><CompeteDiamond /><Text style={cl.keyTxt}>A student competes</Text></View>
+            </View>
+          ) : null}
         </DomeCard>
         <MonthMarker title={dayTitle} count={plural(dayClasses.length, 'lesson')} />
         {!loaded ? (
@@ -634,6 +667,7 @@ export default function CoachClassesScreen({ navigation }) {
             ))}
           </DomeCard>
         )}
+        <MonthCompetitions month={MONTHS[month.m]} comps={monthComps} />
       </>
     );
   } else {
@@ -838,6 +872,10 @@ const cl = StyleSheet.create({
   numOn: { fontFamily: Fonts.semiBold, color: '#000000' },
   dots: { flexDirection: 'row', gap: 3, height: 4 },
   dot: { width: 4, height: 4, borderRadius: 2, backgroundColor: Dome.gold },
+  diamond: { height: 4, justifyContent: 'center', alignItems: 'center', width: 8 },
+  key: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 18, rowGap: 6, paddingTop: 14, paddingHorizontal: 10 },
+  keyItem: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  keyTxt: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
 });
 
 // The picked day's lessons
