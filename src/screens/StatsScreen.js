@@ -76,6 +76,7 @@ import {
   respondCoupleChange,
   cancelCoupleChange,
 } from '../storage/coupleStorage';
+import { appVersionLine } from '../utils/appVersion';
 
 // Stats content padding, and the soft fade where it meets the header.
 const CONTENT_TOP = 0;
@@ -1934,6 +1935,8 @@ export default function StatsScreen({ navigation, route }) {
                 <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.7} accessibilityRole="button">
                   <Text style={styles.logoutText}>Log out</Text>
                 </TouchableOpacity>
+                {/* Version, build and the OTA update in use: tells us what a phone runs. */}
+                {appVersionLine() ? <Text style={styles.versionText} selectable>{appVersionLine()}</Text> : null}
               </View>
             )}
           </ScrollView>
@@ -2330,6 +2333,7 @@ const styles = StyleSheet.create({
     borderColor: '#FF6B5E',
   },
   logoutText: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
+  versionText: { alignSelf: 'center', marginTop: 14, fontFamily: Fonts.regular, fontSize: 13, color: Dome.muted },
 });
 
 // ─── Links rows + cards ───────────────────────────────────────────────────────
