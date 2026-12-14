@@ -1,4 +1,6 @@
-// The version line under Log out: "InBetween 1.9.0 (92) · update 554f08e3, 14 Dec".
+// The version line under Log out: "InBetween 1.9.0 (93) · OTA 15, 14 Dec".
+// The OTA number lives in src/otaNumber.json; scripts/publish-ota.sh bumps it
+// on every publish, so the phone shows the number of the update it runs.
 // Native version and build come from the installed binary (expo-application,
 // shipped as a dependency of expo-notifications); the update id from
 // expo-updates, so an OTA is visible on the phone. Each part is optional:
@@ -18,7 +20,8 @@ export function appVersionLine() {
     if (Updates.updateId && !Updates.isEmbeddedLaunch) {
       const when = Updates.createdAt ? new Date(Updates.createdAt) : null;
       const day = when ? when.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : null;
-      update = `update ${String(Updates.updateId).slice(0, 8)}${day ? `, ${day}` : ''}`;
+      const n = require('../otaNumber.json')?.ota;
+      update = `${n ? `OTA ${n}` : `update ${String(Updates.updateId).slice(0, 8)}`}${day ? `, ${day}` : ''}`;
     }
   } catch (e) { /* no expo-updates in this build */ }
   if (!version) return null;
