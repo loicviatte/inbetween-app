@@ -242,14 +242,6 @@ function nameTokensLoose(s: string): string[] {
   return s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter((t) => t.length >= 2)
 }
 
-/** Level names that mean the same step: Pre-Amateur and Pre-Champ sit between
- *  Intermediate and Amateur/Championship, under either name. */
-export function levelWords(s: string): string {
-  return s.toLowerCase()
-    .replace(/\bpre[\s-]*(amateur|amat|am|champ(ionship)?|ch)\b/g, ' prechamp ')
-    .replace(/\binter\b/g, ' intermediate ')
-}
-
 /** Our category a category of the document most likely is, or null. */
 export function matchCategory(doc: DocCategory, ours: OurCategory[]): { id: string; score: number } | null {
   let best: { id: string; score: number } | null = null
@@ -259,8 +251,8 @@ export function matchCategory(doc: DocCategory, ours: OurCategory[]): { id: stri
     let s = 0
     if (doc.discipline === o.discipline) s += 2
     if (doc.date && o.day) s += doc.date === o.day ? 3 : -2
-    const text = levelWords(`${doc.title} ${doc.level} ${doc.age_group}`)
-    s += Math.min(2, tokenOverlap(text, levelWords(o.level)))
+    const text = `${doc.title} ${doc.level} ${doc.age_group}`
+    s += Math.min(2, tokenOverlap(text, o.level))
     s += Math.min(2, tokenOverlap(text, o.age_group))
     // Her debrief said how many couples danced: a sheet with another count is
     // another category (Westminster Cup 2026: Intermediate 1 couple, Prechamp 2).

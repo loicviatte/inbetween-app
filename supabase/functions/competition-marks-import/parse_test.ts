@@ -212,19 +212,15 @@ Deno.test('urls: no local or private addresses', () => {
   assert(!isFetchableUrl('http://[::1]/'))
 })
 
-Deno.test('category matching: Pre-Amateur is Prechamp, and the debrief count breaks a tie', () => {
-  const doc = latinCategory({ title: 'C40 ADULT PREAMATEUR CSRJ', level: 'Preamateur', age_group: 'Adult', date: null,
+Deno.test('category matching: the debrief count of couples breaks a tie', () => {
+  // Level names differ from one competition to the next: no level rules, the
+  // dancer confirms the category. Her debrief's count still helps the guess.
+  const doc = latinCategory({ title: 'Adult Open Latin', level: 'Open', age_group: 'Adult', date: null,
     couples: [{ names: '', number: '13', place_text: '1', round_reached_index: 1 }, { names: '', number: '61', place_text: '2', round_reached_index: 1 }],
     rounds: [{ name: 'Final', index: 1, dances: ['Cha Cha Cha', 'Samba', 'Rumba', 'Jive'], is_final: true, couples_in_round: 2 }] })
-  const ours: OurCategory[] = [
-    { id: 'inter', discipline: 'latin', level: 'Intermediate', age_group: 'Adult', day: '2026-12-13' },
-    { id: 'prechamp', discipline: 'latin', level: 'Prechamp', age_group: 'Adult', day: '2026-12-13' },
-  ]
-  assertEquals(matchCategory(doc, ours)?.id, 'prechamp')
-  // Same level words on both: the number of couples from her debrief decides.
   const same: OurCategory[] = [
     { id: 'a', discipline: 'latin', level: 'Open', age_group: 'Adult', day: '2026-12-13', n_couples: 1 },
     { id: 'b', discipline: 'latin', level: 'Open', age_group: 'Adult', day: '2026-12-13', n_couples: 2 },
   ]
-  assertEquals(matchCategory({ ...doc, title: 'Adult Open Latin', level: 'Open' }, same)?.id, 'b')
+  assertEquals(matchCategory(doc, same)?.id, 'b')
 })
