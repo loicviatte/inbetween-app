@@ -165,7 +165,7 @@ export default function DebriefScreen({ navigation, route }) {
   return (
     <CoupleTone on={thisCouple}>
       <DomeScreen>
-        <ScrollView contentContainerStyle={{ paddingBottom: BAR_SPACE + 10 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <ScrollView contentContainerStyle={{ paddingBottom: BAR_SPACE + 10 }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}>
           <CpHeader
             title="How did it go?"
             sub={isLive ? comp.name : minor ? DEMO_MINOR_DEBRIEF.competitionName : 'International Championships'}
