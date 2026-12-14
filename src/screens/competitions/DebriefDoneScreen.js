@@ -65,11 +65,11 @@ export default function DebriefDoneScreen({ navigation, route }) {
           ) : null}
 
           <CpSection title="Detailed marks" />
-          <CpCard contentStyle={r.marks} onPress={() => navigation?.navigate?.('CompetitionMarksAdd', mode === 'live' ? { id: comp.id } : undefined)} accessibilityLabel="Add the judges’ marks. One link or PDF for all 7 categories, once results are out.">
+          <CpCard contentStyle={r.marks} onPress={() => navigation?.navigate?.('CompetitionMarksAdd', mode === 'live' ? { id: comp.id } : undefined)} accessibilityLabel="Add the judges’ marks. One link, PDF or photo for all 7 categories, once results are out.">
             <DocIcon size={20} />
             <View style={r.text}>
               <Text style={r.marksTitle}>Add the judges’ marks</Text>
-              <Text style={r.meta}>{`One link or PDF for all ${cats.length} categories, once results are out.`}</Text>
+              <Text style={r.meta}>{`One link, PDF or photo for all ${cats.length} categories, once results are out.`}</Text>
             </View>
             <View style={r.go}><ArrowUpRightIcon /></View>
           </CpCard>
