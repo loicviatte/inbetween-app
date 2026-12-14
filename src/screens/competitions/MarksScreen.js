@@ -154,8 +154,10 @@ export default function MarksScreen({ navigation, route }) {
               <CpSection title="That day" />
               <CpCard>
                 {[
-                  ['Place', m.couples ? `${placeText} of ${m.couples}` : placeText],
-                  ['Best dance that day', m.bestDance || (isLive ? 'Dances at the same level that day' : null)],
+                  // placeText may already say "of 2".
+                  ['Place', m.couples && !/ of /.test(placeText) ? `${placeText} of ${m.couples}` : placeText],
+                  // No best dance when every dance got the same place.
+                  ['Best dance that day', m.bestDance || null],
                   ['To strengthen', m.toStrengthen],
                 ].filter(([, v]) => v).map(([k, v], i) => (
                   <React.Fragment key={k}>

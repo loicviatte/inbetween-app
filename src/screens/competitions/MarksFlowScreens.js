@@ -7,6 +7,7 @@
 // "Couple 142" (decision 2026-12-12).
 // Lot 2: demonstration only — no document is read, nothing is saved.
 import React, { useEffect, useRef, useState } from 'react';
+import { CommonActions } from '@react-navigation/native';
 import { View, Text, ScrollView, TouchableOpacity, Animated, Easing, StyleSheet, AccessibilityInfo } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { DomeScreen, CoupleTone, GoldButton, GhostButton } from '../../components/dome';
@@ -254,11 +255,41 @@ function useSave(navigation, id, importId) {
     try {
       await confirmMarks(importId, picks);
       competitionsChanged();
-      navigation?.navigate?.('CompetitionMarks', { id });
+      // The add / loading / match screens leave the stack: back from the marks
+      // returns to where she started (the competition), not to "Is this you?".
+      const st = navigation?.getState?.();
+      const at = st?.routes?.findIndex?.((r) => r.name === 'CompetitionMarksAdd') ?? -1;
+      if (at > 0) {
+        const routes = [...st.routes.slice(0, at), { name: 'CompetitionMarks', params: { id } }];
+        navigation.dispatch(CommonActions.reset({ ...st, routes, index: routes.length - 1 }));
+      } else navigation?.navigate?.('CompetitionMarks', { id });
     } catch (e) { setError('Could not save your marks. Try again.'); }
     finally { setBusy(false); }
   };
   return { busy, error, save };
+}
+
+// Which of her categories a category of the sheet goes to. The reader guesses;
+// she can change it (Westminster Cup 2026: a "Pre-Amateur" sheet was put in
+// Intermediate when it was her Prechamp).
+function CategoryChoice({ sheet, categories, value, onChange }) {
+  if (!categories?.length) return null;
+  return (
+    <View style={m.choose} accessibilityRole="radiogroup" accessibilityLabel={`Results for ${sheet}: which of your categories?`}>
+      <Text style={m.chooseCap}>{`On the sheet: ${sheet}`}</Text>
+      <Text style={m.chooseQ}>Which of your categories is it?</Text>
+      <View style={m.chooseRow}>
+        {categories.map((k) => {
+          const on = k.id === value;
+          return (
+            <TouchableOpacity key={k.id} onPress={() => onChange(k.id)} activeOpacity={0.75} accessibilityRole="radio" accessibilityState={{ selected: on }} style={[m.chip, on ? m.chipOn : m.chipOff]}>
+              <Text style={[m.chipTxt, on && m.chipTxtOn]}>{k.name}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
 }
 
 export function MarksMatchScreen({ navigation, route }) {
@@ -272,7 +303,17 @@ export function MarksMatchScreen({ navigation, route }) {
   const n = isLive ? comp?.categoryCount || bests.length : N;
   const found = isLive ? bests.length : N;
   const { busy, error, save } = useSave(navigation, params.id, params.importId);
-  const yes = () => (isLive ? save(bests.map((c) => ({ key: c.key, category_id: c.category_id }))) : navigation?.navigate?.('CompetitionMarks'));
+  const [chosen, setChosen] = useState({});
+  const catOf = (c) => chosen[c.key] || c.category_id;
+  const [clash, setClash] = useState(null);
+  const yes = () => {
+    if (!isLive) { navigation?.navigate?.('CompetitionMarks'); return; }
+    const picks = bests.map((c) => ({ key: c.key, category_id: catOf(c) }));
+    if (picks.some((p) => !p.category_id)) { setClash('Choose the category for each result.'); return; }
+    if (new Set(picks.map((p) => p.category_id)).size !== picks.length) { setClash('Two results can’t go to the same category.'); return; }
+    setClash(null);
+    save(picks);
+  };
   const sub = found === n ? `Found in all ${n} of your categories` : `Found in ${found} of your ${n} categories`;
   return (
     <Frame
@@ -293,8 +334,11 @@ export function MarksMatchScreen({ navigation, route }) {
         <Text style={m.matchNames}>{names}</Text>
         <Text style={m.matchSub}>{sub}</Text>
       </CpCard>
+      {isLive ? bests.map((c) => (
+        <CategoryChoice key={c.key} sheet={c.category} categories={comp?.categories} value={catOf(c)} onChange={(cid) => setChosen((x) => ({ ...x, [c.key]: cid }))} />
+      )) : null}
       <IconLine small icon={<LockIcon />} style={m.note}>Nothing is saved until you confirm.</IconLine>
-      {error ? <Text style={[m.error, { paddingHorizontal: Dome.textSide }]}>{error}</Text> : null}
+      {clash || error ? <Text style={[m.error, { paddingHorizontal: Dome.textSide }]}>{clash || error}</Text> : null}
     </Frame>
   );
 }
@@ -305,6 +349,7 @@ export function MarksPickScreen({ navigation, route }) {
   const isLive = mode === 'live';
   const { comp } = useCompetition(params.id);
   const [picked, setPicked] = useState(0);
+  const [pickedCat, setPickedCat] = useState({});
   const { busy, error, save } = useSave(navigation, params.id, params.importId);
   // Live: every candidate line, one is chosen (a category at a time).
   const cands = isLive ? params.candidates || [] : [];
@@ -315,7 +360,8 @@ export function MarksPickScreen({ navigation, route }) {
   const choose = () => {
     if (!isLive) { navigation?.navigate?.('CompetitionMarks'); return; }
     const l = lines[picked];
-    if (l) save([{ key: l.key, category_id: l.category_id }]);
+    const cid = l ? pickedCat[l.key] || l.category_id : null;
+    if (l && cid) save([{ key: l.key, category_id: cid }]);
   };
   return (
     <Frame
@@ -357,6 +403,14 @@ export function MarksPickScreen({ navigation, route }) {
           );
         })}
       </View>
+      {isLive && lines[picked] ? (
+        <CategoryChoice
+          sheet={lines[picked].category}
+          categories={comp?.categories}
+          value={pickedCat[lines[picked].key] || lines[picked].category_id}
+          onChange={(cid) => setPickedCat((x) => ({ ...x, [lines[picked].key]: cid }))}
+        />
+      ) : null}
     </Frame>
   );
 }
@@ -378,6 +432,15 @@ const m = StyleSheet.create({
   matchNames: { marginTop: 6, fontFamily: Fonts.medium, fontSize: 18, lineHeight: 23, color: Dome.fg1, textAlign: 'center' },
   matchSub: { marginTop: 6, fontFamily: Fonts.regular, fontSize: 15, color: Dome.link, textAlign: 'center' },
   note: { paddingTop: 16, paddingHorizontal: Dome.textSide, gap: 10 },
+  choose: { paddingTop: 22, paddingHorizontal: Dome.side, gap: 8 },
+  chooseCap: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
+  chooseQ: { fontFamily: Fonts.medium, fontSize: 16, color: Dome.fg1 },
+  chooseRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 4 },
+  chip: { minHeight: 44, paddingHorizontal: 16, paddingVertical: 6, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  chipOn: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
+  chipOff: { backgroundColor: 'rgba(255,255,255,0.04)', borderColor: 'rgba(255,255,255,0.2)' },
+  chipTxt: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link },
+  chipTxtOn: { fontFamily: Fonts.medium, color: '#000000' },
   picks: { paddingTop: 22, paddingHorizontal: Dome.side, gap: 12 },
   pick: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 18, paddingLeft: 20, paddingRight: 18 },
   pickCap: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
