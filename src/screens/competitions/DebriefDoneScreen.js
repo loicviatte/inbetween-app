@@ -34,12 +34,17 @@ export default function DebriefDoneScreen({ navigation, route }) {
             {cats.map((c, i) => (
               <React.Fragment key={c.id}>
                 {i > 0 ? <Divider /> : null}
-                <View style={r.row} accessible accessibilityLabel={`${c.name}. ${c.round}${c.feel ? `, it felt ${felt(c.feel)}` : ''}. ${c.place ? ordinal(c.place) : ''}`}>
+                <View style={r.row} accessible accessibilityLabel={`${c.name}. ${c.round}${c.feel ? `, it felt ${felt(c.feel)}` : ''}. ${c.place ? `${ordinal(c.place)}${c.nCouples ? ` of ${c.nCouples}` : ''}` : ''}`}>
                   <View style={r.text}>
                     <Text style={r.name} numberOfLines={2}>{c.name}</Text>
                     <Text style={r.meta} numberOfLines={2}>{[c.done?.withdrew ? 'Withdrew' : c.round, c.feel ? `it felt ${felt(c.feel)}` : null].filter(Boolean).join(' · ')}</Text>
                   </View>
-                  {c.place ? <Text style={r.place} allowFontScaling={false}>{ordinal(c.place)}</Text> : null}
+                  {c.place ? (
+                    <Text style={r.place} allowFontScaling={false}>
+                      {ordinal(c.place)}
+                      {c.nCouples ? <Text style={r.of}>{` of ${c.nCouples}`}</Text> : null}
+                    </Text>
+                  ) : null}
                 </View>
               </React.Fragment>
             ))}
@@ -81,6 +86,7 @@ const r = StyleSheet.create({
   name: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
   meta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2 },
   place: { fontFamily: DomeType.numeric, fontSize: 20, letterSpacing: -0.5, color: Dome.fg1 },
+  of: { fontFamily: Fonts.regular, fontSize: 13.5, letterSpacing: 0, color: Dome.fg2 },
   words: { paddingVertical: 18, paddingHorizontal: 20 },
   wordsCat: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
   wordsTxt: { marginTop: 4, fontFamily: Fonts.regular, fontSize: 16, lineHeight: 22, color: Dome.fg1 },

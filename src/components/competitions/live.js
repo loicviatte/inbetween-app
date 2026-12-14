@@ -87,6 +87,7 @@ function shape(c, uid, names, debriefs, results) {
       debrief: debriefs[k.id] ? {
         round: roundLabel(debriefs[k.id].round),
         place: debriefs[k.id].place,
+        nCouples: debriefs[k.id].n_couples || null,
         tied: debriefs[k.id].place_tied,
         withdrew: debriefs[k.id].withdrew,
       } : null,
@@ -189,9 +190,9 @@ export async function deleteCompetition(id) {
   if (error) throw error;
 }
 // feel: index in FEELINGS (0..4) or null
-export async function saveDebrief(categoryId, { round, place, tied, withdrew, feel, words, voicePath }) {
+export async function saveDebrief(categoryId, { round, place, nCouples, tied, withdrew, feel, words, voicePath }) {
   const { error } = await supabase.rpc('competition_save_debrief', {
-    p_category: categoryId, p_round: roundCode(round), p_place: place ? Number(place) : null, p_tied: !!tied,
+    p_category: categoryId, p_round: roundCode(round), p_place: place ? Number(place) : null, p_n_couples: nCouples ? Number(nCouples) : null, p_tied: !!tied,
     p_withdrew: !!withdrew, p_feel: feel == null ? null : feel + 1, p_words: words || null, p_voice_path: voicePath || null,
   });
   if (error) throw error;

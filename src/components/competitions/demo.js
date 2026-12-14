@@ -183,7 +183,7 @@ export const DEMO_DEBRIEF_CATEGORIES = [
 // The debrief part-way through (CP-S-Debrief-Hub): the first filled in with a
 // place, the second with its round only, the rest still to do.
 export const DEMO_HUB_STATE = [
-  { round: 'Final', place: 3 },
+  { round: 'Final', place: 3, nCouples: 24 },
   { round: 'Round 1', place: null },
 ];
 

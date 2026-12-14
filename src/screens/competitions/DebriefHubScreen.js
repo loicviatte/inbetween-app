@@ -44,7 +44,7 @@ export default function DebriefHubScreen({ navigation, route }) {
                 <React.Fragment key={cat.id}>
                   {i > 0 ? <Divider /> : null}
                   <TouchableOpacity style={h.row} onPress={() => open(i)} activeOpacity={0.7} accessibilityRole="button"
-                    accessibilityLabel={`${cat.name}, ${meta}. ${done ? (done.place ? ordinal(done.place) : 'place to come') : 'Add result'}`}
+                    accessibilityLabel={`${cat.name}, ${meta}. ${done ? (done.place ? `${ordinal(done.place)}${done.nCouples ? ` of ${done.nCouples}` : ''}` : 'place to come') : 'Add result'}`}
                   >
                     <View style={h.text}>
                       <Text style={h.name} numberOfLines={2}>{cat.name}</Text>
@@ -52,7 +52,10 @@ export default function DebriefHubScreen({ navigation, route }) {
                     </View>
                     {done ? (
                       done.place ? (
-                        <Text style={h.place} allowFontScaling={false}>{ordinal(done.place)}</Text>
+                        <Text style={h.place} allowFontScaling={false}>
+                          {ordinal(done.place)}
+                          {done.nCouples ? <Text style={h.of}>{` of ${done.nCouples}`}</Text> : null}
+                        </Text>
                       ) : (
                         <Text style={h.toCome}>place to come</Text>
                       )
@@ -84,6 +87,7 @@ const h = StyleSheet.create({
   name: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
   meta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2 },
   place: { fontFamily: DomeType.numeric, fontSize: 18, letterSpacing: -0.5, color: Dome.fg1, paddingRight: 4 },
+  of: { fontFamily: Fonts.regular, fontSize: 13.5, letterSpacing: 0, color: Dome.fg2 },
   toCome: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2, paddingRight: 4 },
   add: { height: 36, paddingHorizontal: 16, borderRadius: 18, justifyContent: 'center' },
   addTxt: { fontFamily: Fonts.semiBold, fontSize: 14, color: Dome.onGold },
