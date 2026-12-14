@@ -212,6 +212,17 @@ At a private debrief the coach reviews the previous class's focus points:
 - **OTA** (push to the update channel): JS/asset-only changes.
 - **Native build** (TestFlight): native modules, permissions, plugin changes, or a `version` bump (runtime version change).
 
+### Publishing an OTA — always with the script
+**Never run `eas update` by hand.** Publish with:
+
+```bash
+scripts/publish-ota.sh "What changed"
+```
+
+Run it from the main checkout (`/Users/loicp/inbetween-app`, not a worktree: local native modules don't resolve there), on `main`, with the changes already merged. It adds 1 to `src/otaNumber.json`, commits and pushes that `[skip ci]`, then runs `eas update --branch production`.
+
+The app shows this number under Log out (coach and dancer settings): `InBetween 1.9.0 (93) · OTA 15, 14 Dec`. That is how we know which update a phone runs. A bare `eas update` ships the old number, so the phone shows the previous OTA's number and lies.
+
 ### Deploy a backend change
 - **Migrations**: apply the `.sql` (e.g. via the Supabase Management API query endpoint, or `supabase db push`). Mind ordering (a migration that uses a new column must run after the one that adds it).
 - **Edge functions**: `supabase functions deploy <name> [...]`. A function and the `_shared` libs it imports are bundled at deploy — redeploy every function that imports a changed `_shared` file. Check `verify_jwt` in `config.toml` before deploying (most internal/webhook/cron functions are `verify_jwt=false`).
@@ -273,4 +284,4 @@ At a private debrief the coach reviews the previous class's focus points:
 3. Test accounts: a coach + a couple of students exist for manual testing (ask the team).
 4. Backend changes: edit `supabase/migrations/` or `supabase/functions/`, deploy with the Supabase CLI (see §7). Type-check edge functions with `deno check supabase/functions/<fn>/index.ts`.
 5. Read `docs/FOCUS_POINTS_REWORK_SPEC.md` for the focus-point model in depth.
-6. Ship: bump `app.json` `version` for a native release → merge to `main` → `testflight.yml` builds + submits to TestFlight. JS-only fixes can go out as an OTA update instead.
+6. Ship: bump `app.json` `version` for a native release → merge to `main` → `testflight.yml` builds + submits to TestFlight. JS-only fixes can go out as an OTA update instead, published with `scripts/publish-ota.sh` (see §7).
