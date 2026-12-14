@@ -9,7 +9,7 @@
 //   minor   place, round: coach, parent, studio · feeling, words: coach and parent
 // params: { index } (International, 0-6) or { minor: true } (Kent Open, solo).
 // Lot 2: demonstration data, nothing is saved.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { DomeScreen, CoupleTone, GoldButton } from '../../components/dome';
@@ -56,6 +56,8 @@ export default function DebriefScreen({ navigation, route }) {
   const cats = isLive ? liveCats : DEMO_DEBRIEF_CATEGORIES;
   const [index, setIndex] = useState(Math.max(0, Math.min(Math.max(cats.length - 1, 0), params.index || 0)));
   const [feelings, setFeelings] = useState(null);
+  const indexRef = useRef(index);
+  indexRef.current = index;
   const start = isLive ? liveInitial(cats[index], feelings) : minor
     ? { round: DEMO_MINOR_DEBRIEF.category.round, place: '', feel: DEMO_MINOR_DEBRIEF.category.feel, words: DEMO_MINOR_DEBRIEF.category.words }
     : initialFor(index);
@@ -71,11 +73,15 @@ export default function DebriefScreen({ navigation, route }) {
 
   // Live: load the feelings already saved (their own table), once the categories are known.
   const catKey = isLive ? liveCats.map((c) => c.id).join(',') : '';
+  // The categories arrive after the first render: open the one she tapped.
+  const startIndex = Math.max(0, Math.min(Math.max(liveCats ? liveCats.length - 1 : 0, 0), params.index || 0));
   useEffect(() => {
     if (!isLive || !catKey) return;
+    setIndex(startIndex);
+    setForm(liveInitial(liveCats[startIndex], null));
     supabase.auth.getUser().then(({ data }) => fetchFeelings(catKey.split(','), data?.user?.id)).then((f) => {
       setFeelings(f);
-      setForm(liveInitial(liveCats[index], f));
+      setForm(liveInitial(liveCats[indexRef.current], f));
     }).catch(() => {});
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLive, catKey]);
@@ -105,11 +111,12 @@ export default function DebriefScreen({ navigation, route }) {
       if (mic === 'recording') { try { await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }); } catch {} }
     }
   };
+  // With a large text size the button keeps to "Save and next" (the next
+  // category's name is under the arrows once it opens). Every hook stays
+  // above the early return below: live data arrives after the first render.
+  const { fontScale } = useWindowDimensions();
   if (isLive && !cats.length) return <DomeScreen><CpHeader title="How did it go?" onBack={() => navigation?.goBack?.()} /></DomeScreen>;
 
-  // With a large text size the button keeps to "Save and next" (the next
-  // category's name is under the arrows once it opens).
-  const { fontScale } = useWindowDimensions();
   const last = index === cats.length - 1;
   const next = cats[index + 1];
   const onSave = async () => {
