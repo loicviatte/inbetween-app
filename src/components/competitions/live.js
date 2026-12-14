@@ -353,7 +353,7 @@ async function invoke(fn, body) {
 }
 export const fetchProgress = (studentId, style, viewer) => invoke('competition-progress', { student_id: studentId, style, viewer });
 export const fetchReading = (categoryId) => invoke('competition-progress', { action: 'reading', category_id: categoryId });
-export const findMarks = (competitionId, { url, sourcePath }) => invoke('competition-marks-import', { action: 'find', competition_id: competitionId, url, source_path: sourcePath });
+export const findMarks = (competitionId, { url, sourcePath, coupleNumber }) => invoke('competition-marks-import', { action: 'find', competition_id: competitionId, url, source_path: sourcePath, couple_number: coupleNumber || undefined });
 // picks: [{ key, category_id }] — one confirmation for every category (rule 21).
 export const confirmMarks = (importId, picks) => invoke('competition-marks-import', { action: 'confirm', import_id: importId, picks });
 export const marksStatus = (importId) => invoke('competition-marks-import', { action: 'status', import_id: importId });
