@@ -22,8 +22,8 @@ import BottomSheet from '../../components/BottomSheet';
 import StudioPicker from '../../components/StudioPicker';
 import { HEALTH_CONSENT, healthConsentState, giveHealthConsent, withdrawHealthConsent } from '../../services/healthConsent';
 
-// The app's version, under Log out.
-const APP_VERSION = require('../../../app.json')?.expo?.version;
+// The app's version, under Log out: version, build and the OTA update in use.
+import { appVersionLine } from '../../utils/appVersion';
 
 // The style sheet's choices (as Stats ▸ Settings).
 // What the studio's dashboard (www.useinbetween.com/studio) sees of your students.
@@ -180,7 +180,7 @@ export default function CoachSettingsScreen({ navigation, route }) {
   }
 
   const initial = (user?.name || '').trim()[0]?.toUpperCase() || 'C';
-  const version = APP_VERSION;
+  const version = appVersionLine();
 
   return (
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
@@ -244,7 +244,7 @@ export default function CoachSettingsScreen({ navigation, route }) {
           >
             <Text style={st.logoutText}>Log out</Text>
           </TouchableOpacity>
-          {version ? <Text style={st.version}>InBetween {version}</Text> : null}
+          {version ? <Text style={st.version} selectable>{version}</Text> : null}
         </ScrollView>
       </View>
 
