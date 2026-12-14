@@ -147,7 +147,7 @@ async function runFind(
     sb.from('competition_imports').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', importId)
   try {
     const [ours, who, source] = await Promise.all([
-      ourCategories(sb, competitionId),
+      ourCategories(sb, competitionId, uid),
       whoIsLookedFor(sb, competitionId, uid, givenNumber),
       loadSource(sb, url, path),
     ])
@@ -340,11 +340,18 @@ async function loadImport(sb: SupabaseClient, uid: string, id: unknown): Promise
   return data as ImportRow
 }
 
-async function ourCategories(sb: SupabaseClient, competitionId: string): Promise<OurCategory[]> {
+async function ourCategories(sb: SupabaseClient, competitionId: string, uid?: string): Promise<OurCategory[]> {
   const { data, error } = await sb.from('competition_categories')
     .select('id, discipline, level, age_group, day').eq('competition_id', competitionId).order('position')
   if (error) throw new Error(`categories: ${error.message}`)
-  return (data ?? []) as OurCategory[]
+  const cats = (data ?? []) as OurCategory[]
+  if (uid && cats.length) {
+    // Her debrief's number of couples helps tell two categories of one day apart.
+    const { data: deb } = await sb.from('competition_debriefs').select('category_id, n_couples')
+      .eq('user_id', uid).in('category_id', cats.map((c) => c.id))
+    for (const c of cats) c.n_couples = (deb ?? []).find((d) => d.category_id === c.id)?.n_couples ?? null
+  }
+  return cats
 }
 
 /** The dancer's name, the partner's (couple of a couple category, else the active couple), and a known number. */
