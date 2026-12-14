@@ -13,6 +13,7 @@ import { DomeScreen, CoupleTone, GoldButton, GhostButton } from '../../component
 import { CpHeader, CpCard, Field, IconLine, TextAction, BottomBar, BAR_SPACE, Lead } from '../../components/competitions/parts';
 import { DocIcon, LockIcon, CheckIcon, ClockIcon } from '../../components/competitions/icons';
 import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
 import { DEMO_DEBRIEF_CATEGORIES, DEMO_NUMBER, DEMO_LOOKALIKES, DEMO_DANCER, DEMO_PARTNER } from '../../components/competitions/demo';
 import { useCompetition, useCompetitionsMode, competitionsChanged } from '../../components/competitions/data';
 import { findMarks, marksStatus, confirmMarks, uploadFile } from '../../components/competitions/live';
@@ -63,6 +64,27 @@ export function MarksAddScreen({ navigation, route }) {
       setError('Could not send the PDF. Try again.');
     } finally { setBusy(false); }
   };
+  // A photo of the results (a screenshot, the board at the venue). Saved as a
+  // JPEG; the reader takes images up to 5 MB once encoded, so ~3.7 MB here.
+  // Sent as octet-stream: the bucket allows it, and the server reads the type
+  // from the file's extension.
+  const sendPhoto = async () => {
+    if (!isLive) { navigation?.navigate?.('CompetitionMarksLoading'); return; }
+    try {
+      const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, quality: 0.6 });
+      if (r.canceled || !r.assets?.[0]) return;
+      const a = r.assets[0];
+      if (a.fileSize && a.fileSize > 3_700_000) { setError('This photo is too large. Send a screenshot of it instead.'); return; }
+      setBusy(true); setError(null);
+      // Android may keep a screenshot as PNG: the extension must match the bytes.
+      const mime = (a.mimeType || '').toLowerCase();
+      const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+      const path = await uploadFile(a.uri, ext, 'application/octet-stream');
+      navigation?.navigate?.('CompetitionMarksLoading', { id, sourcePath: path });
+    } catch (e) {
+      setError('Could not send the photo. Try again.');
+    } finally { setBusy(false); }
+  };
   return (
     <Frame
       navigation={navigation}
@@ -73,7 +95,7 @@ export function MarksAddScreen({ navigation, route }) {
       <Lead
         top={28}
         title="Where are the results?"
-        body={`Paste the link to the results page, or send the PDF. One link covers all ${n} ${n === 1 ? 'category' : 'categories'}. We find your lines and ask you before saving anything.`}
+        body={`Paste the link to the results page, or send the PDF or a photo. One link covers all ${n} ${n === 1 ? 'category' : 'categories'}. We find your lines and ask you before saving anything.`}
       />
       <View style={m.block}>
         <Field label="Results link" value={link} onChangeText={setLink} placeholder="https://" keyboardType="url" />
@@ -82,7 +104,10 @@ export function MarksAddScreen({ navigation, route }) {
           <Text style={m.orTxt}>or</Text>
           <View style={m.orLine} />
         </View>
-        <GhostButton full height={52} label={isLive ? 'Send a PDF' : 'Send a PDF or a photo'} icon={<DocIcon size={18} />} onPress={busy ? undefined : sendPdf} />
+        <View style={m.files}>
+          <GhostButton full height={52} label="Send a PDF" icon={<DocIcon size={18} />} onPress={busy ? undefined : sendPdf} />
+          <GhostButton full height={52} label="Send a photo" icon={<DocIcon size={18} />} onPress={busy ? undefined : sendPhoto} />
+        </View>
         {error ? <Text style={m.error}>{error}</Text> : null}
       </View>
     </Frame>
@@ -169,7 +194,7 @@ export function MarksLoadingScreen({ navigation, route }) {
   ];
   if (failed) {
     return (
-      <Frame navigation={navigation} sub={comp?.name} couple={!!comp?.couple} bar={<GoldButton full height={52} label="Try another link or PDF" onPress={() => navigation?.goBack?.()} />}>
+      <Frame navigation={navigation} sub={comp?.name} couple={!!comp?.couple} bar={<GoldButton full height={52} label="Try another link, PDF or photo" onPress={() => navigation?.goBack?.()} />}>
         <Lead top={60} title="No marks saved" body={`${failed} Nothing was saved.`} />
       </Frame>
     );
@@ -311,6 +336,7 @@ export function MarksPickScreen({ navigation, route }) {
 const m = StyleSheet.create({
   block: { paddingTop: 26, paddingHorizontal: Dome.side, gap: 18 },
   or: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  files: { gap: 10 },
   orLine: { flex: 1, height: 1, backgroundColor: 'rgba(255,255,255,0.13)' },
   orTxt: { fontFamily: Fonts.regular, fontSize: 14, color: Dome.fg2 },
   loading: { paddingTop: 110, alignItems: 'stretch' },
