@@ -31,7 +31,7 @@ function initialFor(index) {
   const hub = DEMO_HUB_STATE[index];
   // Only what the dancer already typed: nothing is pre-filled for her.
   if (!hub) return { round: null, place: '', feel: null, words: '' };
-  return { round: hub.round, place: hub.place ? String(hub.place) : '', feel: cat.feel, words: cat.words };
+  return { round: hub.round, place: hub.place ? String(hub.place) : '', nCouples: hub.nCouples ? String(hub.nCouples) : '', feel: cat.feel, words: cat.words };
 }
 
 // A live category's saved answers (nothing pre-filled beyond what she typed).
@@ -39,7 +39,7 @@ function liveInitial(cat, feelings) {
   const b = cat?.debrief;
   const f = feelings?.[cat?.id];
   return {
-    round: b?.round || null, place: b?.place ? String(b.place) : '', withdrew: !!b?.withdrew,
+    round: b?.round || null, place: b?.place ? String(b.place) : '', nCouples: b?.nCouples ? String(b.nCouples) : '', withdrew: !!b?.withdrew,
     feel: f?.feel ? FEELINGS[f.feel - 1] : null, words: f?.words || '', voicePath: f?.voice_path || null,
   };
 }
@@ -59,7 +59,7 @@ export default function DebriefScreen({ navigation, route }) {
   const indexRef = useRef(index);
   indexRef.current = index;
   const start = isLive ? liveInitial(cats[index], feelings) : minor
-    ? { round: DEMO_MINOR_DEBRIEF.category.round, place: '', feel: DEMO_MINOR_DEBRIEF.category.feel, words: DEMO_MINOR_DEBRIEF.category.words }
+    ? { round: DEMO_MINOR_DEBRIEF.category.round, place: '', nCouples: '', feel: DEMO_MINOR_DEBRIEF.category.feel, words: DEMO_MINOR_DEBRIEF.category.words }
     : initialFor(index);
   const [form, setForm] = useState(start);
   const [busy, setBusy] = useState(false);
@@ -120,11 +120,15 @@ export default function DebriefScreen({ navigation, route }) {
   const last = index === cats.length - 1;
   const next = cats[index + 1];
   const onSave = async () => {
+    if (form.place && form.nCouples && Number(form.place) > Number(form.nCouples)) {
+      setError(`Your place can’t be more than ${form.nCouples}.`);
+      return;
+    }
     if (isLive) {
       setBusy(true); setError(null);
       try {
         await saveDebrief(cats[index].id, {
-          round: form.withdrew ? (form.round || 'Did not dance') : form.round, place: form.place, withdrew: form.withdrew,
+          round: form.withdrew ? (form.round || 'Did not dance') : form.round, place: form.place, nCouples: form.nCouples, withdrew: form.withdrew,
           feel: form.feel ? FEELINGS.indexOf(form.feel) : null, words: noWords ? null : form.words, voicePath: noWords ? null : form.voicePath,
         });
         competitionsChanged();
@@ -161,7 +165,7 @@ export default function DebriefScreen({ navigation, route }) {
   return (
     <CoupleTone on={thisCouple}>
       <DomeScreen>
-        <ScrollView contentContainerStyle={{ paddingBottom: BAR_SPACE + 10 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <ScrollView contentContainerStyle={{ paddingBottom: BAR_SPACE + 10 }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}>
           <CpHeader
             title="How did it go?"
             sub={isLive ? comp.name : minor ? DEMO_MINOR_DEBRIEF.competitionName : 'International Championships'}
@@ -191,14 +195,29 @@ export default function DebriefScreen({ navigation, route }) {
                 onPress={() => set('withdrew')(!form.withdrew)}
               />
             ) : null}
-            <Field
-              label="Your place"
-              value={form.place}
-              onChangeText={(t) => set('place')(t.replace(/[^0-9]/g, ''))}
-              placeholder="—"
-              keyboardType="number-pad"
-              hint="Only if you know it. Your marks fill it in later."
-            />
+            <View style={d.placeBlock}>
+              <View style={d.placeRow}>
+                <View style={d.placeCell}>
+                  <Field
+                    label="Your place"
+                    value={form.place}
+                    onChangeText={(t) => set('place')(t.replace(/[^0-9]/g, ''))}
+                    placeholder="—"
+                    keyboardType="number-pad"
+                  />
+                </View>
+                <View style={d.placeCell}>
+                  <Field
+                    label="Out of"
+                    value={form.nCouples}
+                    onChangeText={(t) => set('nCouples')(t.replace(/[^0-9]/g, ''))}
+                    placeholder="—"
+                    keyboardType="number-pad"
+                  />
+                </View>
+              </View>
+              <Text style={d.hint}>Leave empty if not sure.</Text>
+            </View>
             <FeelRow label="How did it feel?" options={FEELINGS} value={form.feel} onChange={set('feel')} />
             {noWords ? null : <WordsField
               label="A few words (optional)"
@@ -235,4 +254,8 @@ const d = StyleSheet.create({
   form: { paddingTop: 20, paddingHorizontal: Dome.side, gap: 18 },
   note: { paddingTop: 14, paddingHorizontal: Dome.textSide, gap: 10 },
   error: { fontFamily: Fonts.regular, fontSize: 13.5, color: '#FF8F80' },
+  placeBlock: { gap: 8 },
+  placeRow: { flexDirection: 'row', gap: 12 },
+  placeCell: { flex: 1, minWidth: 0 },
+  hint: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: Dome.fg2 },
 });

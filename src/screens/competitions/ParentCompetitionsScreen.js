@@ -34,7 +34,7 @@ async function loadChild(childId) {
     results: data.list.past.map((id) => data.byId[id]).flatMap((x) => x.categories.filter((k) => k.debrief).map((k) => ({
       id: k.id, name: x.name, badge: x.badge,
       meta: `${k.name} · ${k.debrief.withdrew ? 'Withdrew' : k.debrief.round}`,
-      place: k.result?.final_place ? `${k.result.final_place_tied ? '=' : ''}${ordinal(Math.floor(k.result.final_place))}` : k.debrief.place ? `${k.debrief.tied ? '=' : ''}${ordinal(k.debrief.place)}` : '',
+      place: k.result?.final_place ? `${k.result.final_place_tied ? '=' : ''}${ordinal(Math.floor(k.result.final_place))}` : k.debrief.place ? `${k.debrief.tied ? '=' : ''}${ordinal(k.debrief.place)}${k.debrief.nCouples ? ` of ${k.debrief.nCouples}` : ''}` : '',
       words: feelings[k.id]?.words || null,
     }))),
   };

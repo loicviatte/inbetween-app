@@ -214,18 +214,20 @@ export function useDebriefState(compId) {
   }, [ids]);
   if (mode !== 'live') {
     const cats = DEMO_DEBRIEF_CATEGORIES.map((c, i) => ({
-      ...c, done: DEMO_HUB_STATE[i] ? { round: DEMO_HUB_STATE[i].round, place: DEMO_HUB_STATE[i].place } : null,
+      ...c, done: DEMO_HUB_STATE[i] ? { round: DEMO_HUB_STATE[i].round, place: DEMO_HUB_STATE[i].place, nCouples: DEMO_HUB_STATE[i].nCouples } : null,
+      nCouples: DEMO_HUB_STATE[i]?.nCouples || null,
     }));
     return { mode, loading: false, comp: { name: 'International Championships', dates: 'Tue 13 – Thu 15 Oct', town: 'Brentwood', couple: true }, cats };
   }
   const feel = s.data || {};
   const cats = (comp?.categories || []).map((c) => ({
     id: c.id, name: c.name, day: c.day, dancing: c.dancing,
-    done: c.debrief ? { round: c.debrief.round, place: c.debrief.place, tied: c.debrief.tied, withdrew: c.debrief.withdrew } : null,
+    done: c.debrief ? { round: c.debrief.round, place: c.debrief.place, nCouples: c.debrief.nCouples, tied: c.debrief.tied, withdrew: c.debrief.withdrew } : null,
     feel: feel[c.id]?.feel ? FEELINGS[feel[c.id].feel - 1] : null,
     words: feel[c.id]?.words || null,
     round: c.debrief?.round || null,
     place: c.debrief?.place || null,
+    nCouples: c.debrief?.nCouples || null,
   }));
   return { mode, loading: loading || s.loading, comp, cats };
 }

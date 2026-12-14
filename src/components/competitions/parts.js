@@ -2,8 +2,8 @@
 // Built on the Dome kit (components/dome): these only add what the competition
 // designs draw and the kit has not got yet — the grain on cards, the pills,
 // form fields, the date badge, the bottom action bar.
-import React from 'react';
-import { View, Text, TextInput, TouchableOpacity, Image, StyleSheet } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, TextInput, TouchableOpacity, Image, StyleSheet, ScrollView, Keyboard, Platform, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
@@ -338,9 +338,25 @@ export function DangerButton({ label, onPress, icon }) {
 
 // The screen's actions pinned at the bottom over a fade of the ground.
 // `tall`: two stacked buttons, so the fade reaches higher behind them.
+// The keyboard's height while it is up, else 0.
+export function useKeyboardHeight() {
+  const [h, setH] = useState(0);
+  useEffect(() => {
+    const ios = Platform.OS === 'ios';
+    const show = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', (e) => setH(e?.endCoordinates?.height || 0));
+    const hide = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => setH(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  return h;
+}
+
 export function BottomBar({ children, tall = false }) {
   const insets = useSafeAreaInsets();
   const couple = useCoupleTone();
+  // While typing the bar steps aside: on Android it would ride up on the
+  // keyboard and cover the field being typed in (on iOS it is under it anyway).
+  const keyboard = useKeyboardHeight();
+  if (keyboard > 0) return null;
   const base = couple ? '6,6,12' : '5,7,11';
   return (
     <>
@@ -363,8 +379,15 @@ export const BAR_SPACE = 150;
 // optional title row with a close button.
 export function CpSheet({ visible, onClose, title, children, avoidKeyboard = false }) {
   const insets = useSafeAreaInsets();
+  const { height: screenH } = useWindowDimensions();
+  const keyboard = useKeyboardHeight();
+  // With the keyboard up the sheet is lifted above it: it keeps to the space
+  // left under the status bar and scrolls, so the field being typed in stays
+  // on screen instead of being pushed off the top.
+  const typing = avoidKeyboard && keyboard > 0;
+  const fit = typing ? { maxHeight: screenH - keyboard - insets.top - 8, paddingBottom: 12 } : { paddingBottom: Math.max(40, insets.bottom + 10) };
   return (
-    <BottomSheet visible={visible} onClose={onClose} dome overlayColor="rgba(3,4,7,0.66)" avoidKeyboard={avoidKeyboard} sheetStyle={[g.sheet, { paddingBottom: Math.max(40, insets.bottom + 10) }]}>
+    <BottomSheet visible={visible} onClose={onClose} dome overlayColor="rgba(3,4,7,0.66)" avoidKeyboard={avoidKeyboard} sheetStyle={[g.sheet, fit]}>
       <SheetFace />
       <View style={g.handle} />
       {title ? (
@@ -375,7 +398,11 @@ export function CpSheet({ visible, onClose, title, children, avoidKeyboard = fal
           </TouchableOpacity>
         </View>
       ) : null}
-      {children}
+      {avoidKeyboard ? (
+        <ScrollView style={g.sheetScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} automaticallyAdjustKeyboardInsets={false}>
+          {children}
+        </ScrollView>
+      ) : children}
     </BottomSheet>
   );
 }
@@ -498,6 +525,7 @@ const g = StyleSheet.create({
   fade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 150 },
   bar: { position: 'absolute', left: Dome.side, right: Dome.side, gap: 6 },
 
+  sheetScroll: { flexGrow: 0, flexShrink: 1 },
   sheet: { borderTopLeftRadius: 32, borderTopRightRadius: 32, paddingTop: 10, backgroundColor: Dome.cardMid, borderWidth: 1, borderColor: Dome.border, borderBottomWidth: 0 },
   handle: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.3)', marginBottom: 14 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Dome.textSide },

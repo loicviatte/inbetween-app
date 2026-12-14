@@ -81,7 +81,7 @@ export default function AddCompetitionScreen({ navigation, route }) {
   return (
     <CoupleTone on={couple && !forStudent}>
       <DomeScreen>
-        <ScrollView contentContainerStyle={{ paddingBottom: draft ? 40 : BAR_SPACE }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <ScrollView contentContainerStyle={{ paddingBottom: draft ? 40 : BAR_SPACE }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}>
           <CpHeader title={editing && comp ? comp.name : 'Add a competition'} onBack={goBack} backLabel="Close" />
           {forStudent ? (
             <>

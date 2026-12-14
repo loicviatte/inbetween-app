@@ -26,7 +26,7 @@ function Frame({ navigation, children, bar, sub = COMP, couple = true }) {
   return (
     <CoupleTone on={couple}>
       <DomeScreen>
-        <ScrollView contentContainerStyle={{ paddingBottom: BAR_SPACE + 10 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <ScrollView contentContainerStyle={{ paddingBottom: BAR_SPACE + 10 }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}>
           <CpHeader title="Add your marks" sub={sub} onBack={() => navigation?.goBack?.()} />
           {children}
         </ScrollView>
