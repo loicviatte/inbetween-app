@@ -42,15 +42,18 @@ export function MarksAddScreen({ navigation, route }) {
   const { mode, comp } = useCompetition(id);
   const isLive = mode === 'live';
   const [link, setLink] = useState('');
+  const [number, setNumber] = useState('');
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const n = isLive ? comp?.categoryCount || 0 : N;
+  // The number on her back: results sheets often print numbers, not names.
+  const coupleNumber = number.trim() || undefined;
   const findLink = () => {
     if (!isLive) { navigation?.navigate?.('CompetitionMarksLoading'); return; }
     const url = link.trim();
     if (!/^https?:\/\//i.test(url)) { setError('Paste the full link, starting with https://'); return; }
     setError(null);
-    navigation?.navigate?.('CompetitionMarksLoading', { id, url });
+    navigation?.navigate?.('CompetitionMarksLoading', { id, url, coupleNumber });
   };
   const sendPdf = async () => {
     if (!isLive) { navigation?.navigate?.('CompetitionMarksLoading'); return; }
@@ -59,7 +62,7 @@ export function MarksAddScreen({ navigation, route }) {
       if (r.canceled || !r.assets?.[0]) return;
       setBusy(true); setError(null);
       const path = await uploadFile(r.assets[0].uri, 'pdf', 'application/pdf');
-      navigation?.navigate?.('CompetitionMarksLoading', { id, sourcePath: path });
+      navigation?.navigate?.('CompetitionMarksLoading', { id, sourcePath: path, coupleNumber });
     } catch (e) {
       setError('Could not send the PDF. Try again.');
     } finally { setBusy(false); }
@@ -80,7 +83,7 @@ export function MarksAddScreen({ navigation, route }) {
       const mime = (a.mimeType || '').toLowerCase();
       const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
       const path = await uploadFile(a.uri, ext, 'application/octet-stream');
-      navigation?.navigate?.('CompetitionMarksLoading', { id, sourcePath: path });
+      navigation?.navigate?.('CompetitionMarksLoading', { id, sourcePath: path, coupleNumber });
     } catch (e) {
       setError('Could not send the photo. Try again.');
     } finally { setBusy(false); }
@@ -98,6 +101,9 @@ export function MarksAddScreen({ navigation, route }) {
         body={`Paste the link to the results page, or send the PDF or a photo. One link covers all ${n} ${n === 1 ? 'category' : 'categories'}. We find your lines and ask you before saving anything.`}
       />
       <View style={m.block}>
+        {isLive ? (
+          <Field label="Your number" value={number} onChangeText={(t) => setNumber(t.replace(/[^0-9]/g, '').slice(0, 5))} placeholder="142" keyboardType="number-pad" hint="The number on your back. Leave empty if not sure." />
+        ) : null}
         <Field label="Results link" value={link} onChangeText={setLink} placeholder="https://" keyboardType="url" />
         <View style={m.or}>
           <View style={m.orLine} />
@@ -149,6 +155,8 @@ export function MarksLoadingScreen({ navigation, route }) {
   // Demo: moves on to the match after a moment (`hold` keeps it, for review).
   const hold = !!params.hold;
   const [failed, setFailed] = useState(null);
+  const [notFound, setNotFound] = useState(false);
+  const [retryNumber, setRetryNumber] = useState('');
   useEffect(() => {
     if (isLive) return undefined;
     if (hold) return undefined;
@@ -167,6 +175,7 @@ export function MarksLoadingScreen({ navigation, route }) {
         const allMatched = bests.length > 0 && new Set(bests.map((c) => c.category_id)).size === bests.length;
         navigation?.replace?.(allMatched ? 'CompetitionMarksMatch' : 'CompetitionMarksPick', { id: params.id, importId: r.import_id, candidates: r.candidates });
       } else {
+        setNotFound(r.status !== 'failed');
         setFailed(r.status === 'failed' ? 'We could not read this document.' : 'We could not find your lines in this document.');
       }
     };
@@ -180,12 +189,12 @@ export function MarksLoadingScreen({ navigation, route }) {
         } catch (e) { if (!off) setFailed('We could not read this document.'); }
       }, 5000);
     };
-    findMarks(params.id, { url: params.url, sourcePath: params.sourcePath })
+    findMarks(params.id, { url: params.url, sourcePath: params.sourcePath, coupleNumber: params.coupleNumber })
       .then((r) => (r.status === 'reading' ? poll(r.import_id, Date.now()) : done(r)))
       .catch(() => { if (!off) setFailed('We could not read this document.'); });
     return () => { off = true; clearTimeout(timer); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLive, params.id, params.url, params.sourcePath]);
+  }, [isLive, params.id, params.url, params.sourcePath, params.coupleNumber]);
   const n = isLive ? comp?.categoryCount || 0 : N;
   const steps = [
     { done: true, label: 'Document opened' },
@@ -196,6 +205,25 @@ export function MarksLoadingScreen({ navigation, route }) {
     return (
       <Frame navigation={navigation} sub={comp?.name} couple={!!comp?.couple} bar={<GoldButton full height={52} label="Try another link, PDF or photo" onPress={() => navigation?.goBack?.()} />}>
         <Lead top={60} title="No marks saved" body={`${failed} Nothing was saved.`} />
+        {notFound ? (
+          // Sheets often print numbers only: with her number we can find her line.
+          <View style={m.block}>
+            <Field
+              label="Your number"
+              value={retryNumber}
+              onChangeText={(t) => setRetryNumber(t.replace(/[^0-9]/g, '').slice(0, 5))}
+              placeholder={params.coupleNumber || '142'}
+              keyboardType="number-pad"
+              hint={params.coupleNumber ? `We looked for number ${params.coupleNumber}. Check the number on your back.` : 'Results often show numbers, not names. Give us the number on your back and we look again.'}
+            />
+            <GhostButton
+              full
+              height={52}
+              label={retryNumber ? `Look for number ${retryNumber}` : 'Look for my number'}
+              onPress={retryNumber ? () => navigation?.replace?.('CompetitionMarksLoading', { id: params.id, url: params.url, sourcePath: params.sourcePath, coupleNumber: retryNumber }) : undefined}
+            />
+          </View>
+        ) : null}
       </Frame>
     );
   }
