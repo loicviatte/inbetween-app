@@ -369,7 +369,7 @@ export async function searchEvents(q) {
     when: e.first_day ? dateRange([e.first_day, e.last_day || e.first_day]) : '',
   }));
 }
-// How many result sheets other dancers of the same event sent (0 when none).
+// How many verified result sheets (two matching uploads) the same event has (0 when none).
 export async function sharedResults(competitionId) {
   const { data, error } = await supabase.rpc('competition_shared_results', { p_comp: competitionId });
   if (error) return 0;

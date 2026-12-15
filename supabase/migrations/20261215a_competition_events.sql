@@ -9,6 +9,11 @@
 --                                 any signed-in user (no personal data).
 --   competitions.event_id         the event it belongs to.
 --   competition_imports.shared_from  the import whose sheet was reused.
+--   competition_imports.verified_at  two matching uploads (decision 2026-12-15):
+--                                 set by competition-marks-import when a dancer
+--                                 of another couple confirmed her line from her
+--                                 own upload and the two sheets agree. Only
+--                                 verified sheets are shared.
 --
 -- Linking: competition_add takes p_event (an event the dancer picked from the
 -- suggestions). Without one, the competition joins an event of the same name
@@ -35,7 +40,8 @@ alter table public.competitions
 create index if not exists competitions_event_idx on public.competitions (event_id);
 
 alter table public.competition_imports
-  add column if not exists shared_from uuid references public.competition_imports(id) on delete set null;
+  add column if not exists shared_from uuid references public.competition_imports(id) on delete set null,
+  add column if not exists verified_at timestamptz;
 
 alter table public.competition_events enable row level security;
 create policy competition_events_select on public.competition_events for select to authenticated using (true);
@@ -150,8 +156,8 @@ end $$;
 
 -- ─── suggestions while adding ────────────────────────────────────────────────
 -- Events whose name holds every word typed (2+ letters), from about a year
--- back to a year ahead, nearest first. has_results: a dancer already sent a
--- sheet for it.
+-- back to a year ahead, nearest first. has_results: a verified sheet is in
+-- (two matching uploads).
 create or replace function public.competition_event_search(p_q text)
 returns table (id uuid, name text, venue text, first_day date, last_day date, has_results boolean)
 language sql stable security definer set search_path to 'public' as $$
@@ -160,8 +166,7 @@ language sql stable security definer set search_path to 'public' as $$
   )
   select e.id, e.name, e.venue, e.first_day, e.last_day,
          exists (select 1 from competitions k join competition_imports i on i.competition_id = k.id
-                 where k.event_id = e.id and i.status in ('found', 'not_found', 'confirmed')
-                   and jsonb_array_length(coalesce(i.parsed->'categories', '[]')) > 0) as has_results
+                 where k.event_id = e.id and i.status = 'confirmed' and i.verified_at is not null and i.shared_from is null) as has_results
   from competition_events e
   where auth.uid() is not null
     and char_length(trim(coalesce(p_q, ''))) >= 3
@@ -172,8 +177,8 @@ language sql stable security definer set search_path to 'public' as $$
   limit 6;
 $$;
 
--- How many sheets other dancers of the same event sent (readable ones). Only
--- for a dancer of p_comp.
+-- How many verified sheets (two matching uploads) other dancers of the same
+-- event sent. Only for a dancer of p_comp.
 create or replace function public.competition_shared_results(p_comp uuid)
 returns int language sql stable security definer set search_path to 'public' as $$
   select count(*)::int
@@ -182,8 +187,7 @@ returns int language sql stable security definer set search_path to 'public' as 
   join competition_imports i on i.competition_id = k.id
   where mine.id = p_comp
     and exists (select 1 from competition_dancers d where d.competition_id = p_comp and d.user_id = auth.uid())
-    and i.status in ('found', 'not_found', 'confirmed')
-    and jsonb_array_length(coalesce(i.parsed->'categories', '[]')) > 0;
+    and i.status = 'confirmed' and i.verified_at is not null and i.shared_from is null;
 $$;
 
 revoke execute on function public._competition_norm_name(text), public._competition_link_event(uuid, uuid),
@@ -211,6 +215,6 @@ commit;
 --   restore competition_add(uuid, text, text, jsonb) and competition_update from 20261212a (+ grants 20261212b);
 --   drop function public.competition_add(uuid, text, text, jsonb, uuid), public._competition_link_event(uuid, uuid),
 --     public._competition_norm_name(text);
---   alter table public.competition_imports drop column shared_from;
+--   alter table public.competition_imports drop column shared_from, drop column verified_at;
 --   alter table public.competitions drop column event_id;
 --   drop table public.competition_events;

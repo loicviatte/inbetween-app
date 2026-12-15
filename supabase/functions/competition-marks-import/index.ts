@@ -18,8 +18,9 @@
 //     ~110 s: the work goes on and the row is updated; poll with 'status'.
 //
 // POST { action: 'find', competition_id, shared: true, couple_number? }
-//   No document: the sheets other dancers of the same event (competitions.event_id)
-//   already sent are read for this dancer (up to 3, confirmed first). The import
+//   No document: the verified sheets of the same event (competitions.event_id) —
+//   two dancers of two couples sent results that agree, see crossCheck — are
+//   read for this dancer (up to 3, newest first). The import
 //   row points to the sheet used (shared_from) and is confirmed as usual.
 //   → same shape; 404 when nobody sent results for the event yet.
 //
@@ -48,6 +49,7 @@ import {
   linksToFollow,
   normNumber,
   type OurCategory,
+  sheetsAgree,
   type Who,
 } from './parse.ts'
 
@@ -195,7 +197,7 @@ async function runFind(
 type SharedSheet = { id: string; source_url: string | null; source_path: string | null; parsed: Parsed | null }
 const MAX_SHARED_SHEETS = 3
 
-/** Readable sheets of the same event, sent for another dancer's competition: confirmed ones first, newest first. */
+/** Verified sheets of the same event (two matching uploads, see crossCheck), newest first. */
 async function sharedSheets(sb: SupabaseClient, competitionId: string): Promise<SharedSheet[]> {
   const { data: comp } = await sb.from('competitions').select('event_id').eq('id', competitionId).maybeSingle()
   if (!comp?.event_id) return []
@@ -204,14 +206,14 @@ async function sharedSheets(sb: SupabaseClient, competitionId: string): Promise<
   if (!ids.length) return []
   const { data } = await sb.from('competition_imports')
     .select('id, status, source_url, source_path, parsed, updated_at')
-    .in('competition_id', ids).in('status', ['found', 'not_found', 'confirmed'])
+    .in('competition_id', ids).eq('status', 'confirmed').is('shared_from', null).not('verified_at', 'is', null)
     .order('updated_at', { ascending: false }).limit(20)
   const rows = ((data ?? []) as Array<SharedSheet & { status: string }>)
     .filter((r) => (r.source_url || r.source_path) && (r.parsed?.categories?.length ?? 0) > 0)
   // One per document (several dancers may have sent the same link).
   const seen = new Set<string>()
   const out: SharedSheet[] = []
-  for (const r of [...rows.filter((r) => r.status === 'confirmed'), ...rows.filter((r) => r.status !== 'confirmed')]) {
+  for (const r of rows) {
     const doc = r.source_url ?? r.source_path ?? ''
     if (seen.has(doc)) continue
     seen.add(doc)
@@ -373,8 +375,37 @@ async function confirm(sb: SupabaseClient, uid: string, body: Json): Promise<Res
 
   await notifyCoaches(sb, uid, imp.competition_id, saved)
   for (const s of saved) kickLessonIdeas(s.result_id)
+  try { await crossCheck(sb, uid, imp, parsed) } catch (e) {
+    console.error('[competition-marks-import] cross-check', imp.id, e instanceof Error ? e.message : e)
+  }
 
   return json({ import_id: imp.id, status: 'confirmed', saved: saved.map(({ category_id, result_id }) => ({ category_id, result_id })) })
+}
+
+// Two matching uploads (decision 2026-12-15): a sheet is shared with the other
+// dancers of the event only once a dancer of another couple sent her own
+// results, confirmed her line, and the two sheets agree (sheetsAgree, or the
+// same results link). Both sheets are then marked verified.
+async function crossCheck(sb: SupabaseClient, uid: string, imp: ImportRow, parsed: Parsed) {
+  if (imp.shared_from) return                       // read from a shared sheet: not an upload
+  const { data: comp } = await sb.from('competitions').select('event_id').eq('id', imp.competition_id).maybeSingle()
+  if (!comp?.event_id) return
+  const { data: comps } = await sb.from('competitions').select('id').eq('event_id', comp.event_id).neq('id', imp.competition_id)
+  const ids = (comps ?? []).map((c) => c.id as string)
+  if (!ids.length) return
+  // Her partner(s): the same couple is one dancer here.
+  const { data: couples } = await sb.from('couples').select('user_a_id, user_b_id').or(`user_a_id.eq.${uid},user_b_id.eq.${uid}`)
+  const same = new Set<string>([uid])
+  for (const c of couples ?? []) { if (c.user_a_id) same.add(c.user_a_id); if (c.user_b_id) same.add(c.user_b_id) }
+  const { data: others } = await sb.from('competition_imports')
+    .select('id, user_id, source_url, parsed').in('competition_id', ids)
+    .eq('status', 'confirmed').is('shared_from', null).limit(50)
+  const agreeing = ((others ?? []) as Array<{ id: string; user_id: string; source_url: string | null; parsed: Parsed | null }>)
+    .filter((o) => !same.has(o.user_id))
+    .filter((o) => (imp.source_url && o.source_url === imp.source_url) || sheetsAgree(parsed.categories, o.parsed?.categories ?? []))
+  if (!agreeing.length) return
+  await sb.from('competition_imports').update({ verified_at: new Date().toISOString() })
+    .in('id', [imp.id, ...agreeing.map((o) => o.id)]).is('verified_at', null)
 }
 
 function splitKey(key: string): [string, string] {
@@ -434,12 +465,12 @@ async function assertDancer(sb: SupabaseClient, competitionId: string, uid: stri
 
 type ImportRow = {
   id: string; competition_id: string; user_id: string; status: string
-  source_url: string | null; source_path: string | null; candidates: unknown; parsed: unknown
+  source_url: string | null; source_path: string | null; candidates: unknown; parsed: unknown; shared_from: string | null
 }
 async function loadImport(sb: SupabaseClient, uid: string, id: unknown): Promise<ImportRow> {
   if (typeof id !== 'string' || !UUID.test(id)) throw new HttpError(400, 'Which import?')
   const { data } = await sb.from('competition_imports')
-    .select('id, competition_id, user_id, status, source_url, source_path, candidates, parsed').eq('id', id).maybeSingle()
+    .select('id, competition_id, user_id, status, source_url, source_path, candidates, parsed, shared_from').eq('id', id).maybeSingle()
   if (!data || data.user_id !== uid) throw new HttpError(404, 'Not found.')
   await assertDancer(sb, data.competition_id, uid)   // still a dancer of it
   return data as ImportRow

@@ -180,7 +180,7 @@ export default function AddCompetitionScreen({ navigation, route }) {
             {event ? (
               <View>
                 <IconLine small icon={<CheckIcon color={Dome.fg2} />}>
-                  {`The same competition as other dancers${event.when ? ` (${event.when})` : ''}. When one of you sends the results, the others only give their number.`}
+                  {`The same competition as other dancers${event.when ? ` (${event.when})` : ''}. Once two of you have sent matching results, the others only give their number.`}
                 </IconLine>
                 <TextAction label="Not this one" onPress={() => setEvent(null)} />
               </View>

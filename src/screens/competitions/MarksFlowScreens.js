@@ -47,8 +47,8 @@ export function MarksAddScreen({ navigation, route }) {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const n = isLive ? comp?.categoryCount || 0 : N;
-  // Another dancer of the same competition already sent the results: her
-  // number is enough. She can still send her own (another sheet, a better one).
+  // Two dancers of the same competition (two couples) sent results that match:
+  // her number is enough. She can still send her own (another sheet, a better one).
   const [shared, setShared] = useState(0);
   const [ownSheet, setOwnSheet] = useState(false);
   useEffect(() => {
@@ -116,7 +116,7 @@ export function MarksAddScreen({ navigation, route }) {
           <Lead
             top={28}
             title="The results are already here"
-            body={`Another dancer sent the results of this competition. Give the number on your back and we find your marks in all ${n} ${n === 1 ? 'category' : 'categories'}. We ask you before saving anything.`}
+            body={`Two dancers of this competition sent results that match. Give the number on your back and we find your marks in all ${n} ${n === 1 ? 'category' : 'categories'}. We ask you before saving anything.`}
           />
           <View style={m.block}>
             <Field label="Your number" value={number} onChangeText={(t) => setNumber(t.replace(/[^0-9]/g, '').slice(0, 5))} placeholder="142" keyboardType="number-pad" hint="Leave empty if not sure: we look for your name." />
@@ -208,7 +208,7 @@ export function MarksLoadingScreen({ navigation, route }) {
         navigation?.replace?.(allMatched ? 'CompetitionMarksMatch' : 'CompetitionMarksPick', { id: params.id, importId: r.import_id, candidates: r.candidates });
       } else {
         setNotFound(r.status !== 'failed');
-        setFailed(r.status === 'failed' ? 'We could not read this document.' : params.shared ? 'We could not find you in the results another dancer sent.' : 'We could not find your lines in this document.');
+        setFailed(r.status === 'failed' ? 'We could not read this document.' : params.shared ? 'We could not find you in the results other dancers sent.' : 'We could not find your lines in this document.');
       }
     };
     const poll = (importId, started) => {
