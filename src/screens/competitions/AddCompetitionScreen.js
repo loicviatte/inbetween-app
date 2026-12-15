@@ -6,7 +6,7 @@
 // gets a notification and confirms; her partner gets it once she does.
 // Demonstration data, nothing is saved.
 import React, { useEffect, useState } from 'react';
-import { View, ScrollView, TouchableOpacity, Text, StyleSheet, Platform } from 'react-native';
+import { View, ScrollView, TouchableOpacity, Text, StyleSheet, Platform, Alert } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { DomeScreen, CoupleTone, GoldButton, Initials } from '../../components/dome';
 import {
@@ -74,7 +74,26 @@ export default function AddCompetitionScreen({ navigation, route }) {
       const coupleId = categories.some((c) => c.dancing === 'couple') && !forStudent ? await myCoupleId() : null;
       const cats = categories.map((c) => ({ ...c, coupleId: c.coupleId || coupleId }));
       if (editing) await updateCompetition(comp.id, { name: name.trim(), venue: where.trim(), categories: cats });
-      else await addCompetition({ forUserId: forStudent?.id, name: name.trim(), venue: where.trim(), categories: cats });
+      else {
+        const id = await addCompetition({ forUserId: forStudent?.id, name: name.trim(), venue: where.trim(), categories: cats });
+        competitionsChanged();
+        // Added afterwards (every day already past): straight to her results
+        // and how it felt. Not for a coach adding for a student: the debrief is hers.
+        const t = new Date();
+        const today = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+        if (id && !forStudent && cats.every((c) => c.iso && c.iso < today)) {
+          Alert.alert(
+            'This competition is over',
+            'Add your results and how it felt, while you remember.',
+            [
+              { text: 'Later', style: 'cancel', onPress: goBack },
+              { text: 'Add my results', onPress: () => navigation?.replace?.('CompetitionDebriefHub', { id }) },
+            ],
+            { cancelable: false },
+          );
+          return;
+        }
+      }
       competitionsChanged();
       goBack();
     } catch (e) {
