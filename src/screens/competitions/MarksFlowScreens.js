@@ -17,7 +17,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { DEMO_DEBRIEF_CATEGORIES, DEMO_NUMBER, DEMO_LOOKALIKES, DEMO_DANCER, DEMO_PARTNER } from '../../components/competitions/demo';
 import { useCompetition, useCompetitionsMode, competitionsChanged } from '../../components/competitions/data';
-import { findMarks, marksStatus, confirmMarks, uploadFile } from '../../components/competitions/live';
+import { findMarks, marksStatus, confirmMarks, uploadFile, sharedResults } from '../../components/competitions/live';
 import { Dome, DomeType } from '../../theme/dome';
 import { Fonts } from '../../theme';
 
@@ -47,8 +47,23 @@ export function MarksAddScreen({ navigation, route }) {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const n = isLive ? comp?.categoryCount || 0 : N;
+  // Two dancers of the same competition (two couples) sent results that match:
+  // her number is enough. She can still send her own (another sheet, a better one).
+  const [shared, setShared] = useState(0);
+  const [ownSheet, setOwnSheet] = useState(false);
+  useEffect(() => {
+    if (!isLive || !id) return undefined;
+    let off = false;
+    sharedResults(id).then((k) => { if (!off) setShared(k); });
+    return () => { off = true; };
+  }, [isLive, id]);
+  const useShared = shared > 0 && !ownSheet;
   // The number on her back: results sheets often print numbers, not names.
   const coupleNumber = number.trim() || undefined;
+  const findShared = () => {
+    setError(null);
+    navigation?.navigate?.('CompetitionMarksLoading', { id, shared: true, coupleNumber });
+  };
   const findLink = () => {
     if (!isLive) { navigation?.navigate?.('CompetitionMarksLoading'); return; }
     const url = link.trim();
@@ -94,8 +109,22 @@ export function MarksAddScreen({ navigation, route }) {
       navigation={navigation}
       sub={isLive ? comp?.name : COMP}
       couple={isLive ? !!comp?.couple : true}
-      bar={<GoldButton full height={52} label="Find my marks" onPress={busy ? undefined : findLink} />}
+      bar={<GoldButton full height={52} label="Find my marks" onPress={busy ? undefined : useShared ? findShared : findLink} />}
     >
+      {useShared ? (
+        <>
+          <Lead
+            top={28}
+            title="The results are already here"
+            body={`Two dancers of this competition sent results that match. Give the number on your back and we find your marks in all ${n} ${n === 1 ? 'category' : 'categories'}. We ask you before saving anything.`}
+          />
+          <View style={m.block}>
+            <Field label="Your number" value={number} onChangeText={(t) => setNumber(t.replace(/[^0-9]/g, '').slice(0, 5))} placeholder="142" keyboardType="number-pad" hint="Leave empty if not sure: we look for your name." />
+            <TextAction label="Send the results myself" onPress={() => setOwnSheet(true)} />
+          </View>
+        </>
+      ) : (
+      <>
       <Lead
         top={28}
         title="Where are the results?"
@@ -117,6 +146,8 @@ export function MarksAddScreen({ navigation, route }) {
         </View>
         {error ? <Text style={m.error}>{error}</Text> : null}
       </View>
+      </>
+      )}
     </Frame>
   );
 }
@@ -177,7 +208,7 @@ export function MarksLoadingScreen({ navigation, route }) {
         navigation?.replace?.(allMatched ? 'CompetitionMarksMatch' : 'CompetitionMarksPick', { id: params.id, importId: r.import_id, candidates: r.candidates });
       } else {
         setNotFound(r.status !== 'failed');
-        setFailed(r.status === 'failed' ? 'We could not read this document.' : 'We could not find your lines in this document.');
+        setFailed(r.status === 'failed' ? 'We could not read this document.' : params.shared ? 'We could not find you in the results other dancers sent.' : 'We could not find your lines in this document.');
       }
     };
     const poll = (importId, started) => {
@@ -190,12 +221,12 @@ export function MarksLoadingScreen({ navigation, route }) {
         } catch (e) { if (!off) setFailed('We could not read this document.'); }
       }, 5000);
     };
-    findMarks(params.id, { url: params.url, sourcePath: params.sourcePath, coupleNumber: params.coupleNumber })
+    findMarks(params.id, { url: params.url, sourcePath: params.sourcePath, coupleNumber: params.coupleNumber, shared: !!params.shared })
       .then((r) => (r.status === 'reading' ? poll(r.import_id, Date.now()) : done(r)))
       .catch(() => { if (!off) setFailed('We could not read this document.'); });
     return () => { off = true; clearTimeout(timer); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLive, params.id, params.url, params.sourcePath, params.coupleNumber]);
+  }, [isLive, params.id, params.url, params.sourcePath, params.coupleNumber, params.shared]);
   const n = isLive ? comp?.categoryCount || 0 : N;
   const steps = [
     { done: true, label: 'Document opened' },
@@ -221,7 +252,7 @@ export function MarksLoadingScreen({ navigation, route }) {
               full
               height={52}
               label={retryNumber ? `Look for number ${retryNumber}` : 'Look for my number'}
-              onPress={retryNumber ? () => navigation?.replace?.('CompetitionMarksLoading', { id: params.id, url: params.url, sourcePath: params.sourcePath, coupleNumber: retryNumber }) : undefined}
+              onPress={retryNumber ? () => navigation?.replace?.('CompetitionMarksLoading', { id: params.id, url: params.url, sourcePath: params.sourcePath, shared: params.shared, coupleNumber: retryNumber }) : undefined}
             />
           </View>
         ) : null}

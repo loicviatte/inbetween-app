@@ -169,10 +169,11 @@ const catJson = (cats) => cats.map((k) => ({
   day: k.iso,
 }));
 
-export async function addCompetition({ forUserId, name, venue, categories }) {
+export async function addCompetition({ forUserId, name, venue, categories, eventId }) {
   const uid = await me();
   const { data, error } = await supabase.rpc('competition_add', {
     p_for: forUserId || uid, p_name: name, p_venue: venue || '', p_categories: catJson(categories),
+    ...(eventId ? { p_event: eventId } : {}),
   });
   if (error) throw error;
   return data;
@@ -353,7 +354,27 @@ async function invoke(fn, body) {
 }
 export const fetchProgress = (studentId, style, viewer) => invoke('competition-progress', { student_id: studentId, style, viewer });
 export const fetchReading = (categoryId) => invoke('competition-progress', { action: 'reading', category_id: categoryId });
-export const findMarks = (competitionId, { url, sourcePath, coupleNumber }) => invoke('competition-marks-import', { action: 'find', competition_id: competitionId, url, source_path: sourcePath, couple_number: coupleNumber || undefined });
+export const findMarks = (competitionId, { url, sourcePath, coupleNumber, shared }) => invoke('competition-marks-import', shared
+  ? { action: 'find', competition_id: competitionId, shared: true, couple_number: coupleNumber || undefined }
+  : { action: 'find', competition_id: competitionId, url, source_path: sourcePath, couple_number: coupleNumber || undefined });
+
+// The same competition, added by other dancers: suggestions while typing its name.
+// [{ id, name, venue, firstDay, lastDay, hasResults }]
+export async function searchEvents(q) {
+  if (String(q || '').trim().length < 3) return [];
+  const { data, error } = await supabase.rpc('competition_event_search', { p_q: q });
+  if (error) throw error;
+  return (data || []).map((e) => ({
+    id: e.id, name: e.name, venue: e.venue || '', firstDay: e.first_day, lastDay: e.last_day, hasResults: !!e.has_results,
+    when: e.first_day ? dateRange([e.first_day, e.last_day || e.first_day]) : '',
+  }));
+}
+// How many verified result sheets (two matching uploads) the same event has (0 when none).
+export async function sharedResults(competitionId) {
+  const { data, error } = await supabase.rpc('competition_shared_results', { p_comp: competitionId });
+  if (error) return 0;
+  return data || 0;
+}
 // picks: [{ key, category_id }] — one confirmation for every category (rule 21).
 export const confirmMarks = (importId, picks) => invoke('competition-marks-import', { action: 'confirm', import_id: importId, picks });
 export const marksStatus = (importId) => invoke('competition-marks-import', { action: 'status', import_id: importId });

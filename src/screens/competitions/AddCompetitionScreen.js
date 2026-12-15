@@ -12,10 +12,10 @@ import { DomeScreen, CoupleTone, GoldButton, Initials } from '../../components/d
 import {
   CpHeader, CpSection, CpCard, CategoryRow, Divider, IconLine, Field, Choice, TextAction, BottomBar, BAR_SPACE, CpSheet,
 } from '../../components/competitions/parts';
-import { PeopleIcon, EditIcon, PlusIcon, ChevronRightIcon } from '../../components/competitions/icons';
+import { PeopleIcon, EditIcon, PlusIcon, ChevronRightIcon, CheckIcon } from '../../components/competitions/icons';
 import { demoCompetition, DEMO_COACH_STUDENT } from '../../components/competitions/demo';
 import { useCompetition, useCompetitionsMode, usePeople, competitionsChanged } from '../../components/competitions/data';
-import { addCompetition, updateCompetition, myCoupleId, dayLabel } from '../../components/competitions/live';
+import { addCompetition, updateCompetition, myCoupleId, dayLabel, searchEvents } from '../../components/competitions/live';
 import { Dome } from '../../theme/dome';
 import { Fonts } from '../../theme';
 
@@ -38,8 +38,39 @@ export default function AddCompetitionScreen({ navigation, route }) {
   // Her styles (profile): a Latin-only dancer is not asked Latin or Ballroom.
   // A coach adding for a student keeps both.
   const styles = forStudent ? ['Latin', 'Ballroom'] : people.styles || ['Latin', 'Ballroom'];
-  const fresh = () => ({ ...NEW_CATEGORY, discipline: styles[0] });
   const [name, setName] = useState(comp?.name || '');
+  // The same competition, added by other dancers (live, adding only): picking
+  // it shares the results one of them sends. Matched on the name typed; the
+  // suggestion shows the days and the venue so she can tell them apart.
+  const [event, setEvent] = useState(null);
+  const [suggestions, setSuggestions] = useState([]);
+  const suggesting = isLive && !editing;
+  useEffect(() => {
+    if (!suggesting || event) { setSuggestions([]); return undefined; }
+    const q = name.trim();
+    if (q.length < 3) { setSuggestions([]); return undefined; }
+    let off = false;
+    const t = setTimeout(() => {
+      searchEvents(q).then((list) => { if (!off) setSuggestions(list); }).catch(() => { if (!off) setSuggestions([]); });
+    }, 300);
+    return () => { off = true; clearTimeout(t); };
+  }, [name, event, suggesting]);
+  const pickEvent = (e) => {
+    setEvent(e);
+    setName(e.name);
+    if (!where.trim() && e.venue) setWhere(e.venue);
+    setSuggestions([]);
+  };
+  const onName = (t) => {
+    setName(t);
+    if (event && t.trim() !== event.name) setEvent(null);
+  };
+  // A new category starts on the event's day when the event has one day.
+  const fresh = () => ({
+    ...NEW_CATEGORY,
+    discipline: styles[0],
+    ...(event?.firstDay && event.firstDay === event.lastDay ? { iso: event.firstDay, day: dayLabel(event.firstDay) } : {}),
+  });
   const [where, setWhere] = useState(comp?.venue || '');
   const [categories, setCategories] = useState(comp?.categories || []);
   const [loaded, setLoaded] = useState(!!comp);
@@ -75,7 +106,7 @@ export default function AddCompetitionScreen({ navigation, route }) {
       const cats = categories.map((c) => ({ ...c, coupleId: c.coupleId || coupleId }));
       if (editing) await updateCompetition(comp.id, { name: name.trim(), venue: where.trim(), categories: cats });
       else {
-        const id = await addCompetition({ forUserId: forStudent?.id, name: name.trim(), venue: where.trim(), categories: cats });
+        const id = await addCompetition({ forUserId: forStudent?.id, name: name.trim(), venue: where.trim(), categories: cats, eventId: event?.id });
         competitionsChanged();
         // Added afterwards (every day already past): straight to her results
         // and how it felt. Not for a coach adding for a student: the debrief is hers.
@@ -120,7 +151,40 @@ export default function AddCompetitionScreen({ navigation, route }) {
             </>
           ) : null}
           <View style={f.fields}>
-            <Field label="Competition" value={name} onChangeText={setName} placeholder="UK Open" />
+            <Field label="Competition" value={name} onChangeText={onName} placeholder="UK Open" />
+            {suggestions.length ? (
+              <View>
+                <Text style={f.sugLabel}>Is it one of these?</Text>
+                <CpCard style={{ marginHorizontal: 0 }}>
+                  {suggestions.map((e, i) => (
+                    <React.Fragment key={e.id}>
+                      {i > 0 ? <Divider /> : null}
+                      <TouchableOpacity
+                        style={f.sugRow}
+                        onPress={() => pickEvent(e)}
+                        activeOpacity={0.7}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${e.name}, ${[e.when, e.venue].filter(Boolean).join(', ')}`}
+                      >
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={f.sugName} numberOfLines={2}>{e.name}</Text>
+                          <Text style={f.sugSub} numberOfLines={2}>{[e.when, e.venue, e.hasResults ? 'results in' : null].filter(Boolean).join(' · ')}</Text>
+                        </View>
+                        <ChevronRightIcon />
+                      </TouchableOpacity>
+                    </React.Fragment>
+                  ))}
+                </CpCard>
+              </View>
+            ) : null}
+            {event ? (
+              <View>
+                <IconLine small icon={<CheckIcon color={Dome.fg2} />}>
+                  {`The same competition as other dancers${event.when ? ` (${event.when})` : ''}. Once two of you have sent matching results, the others only give their number.`}
+                </IconLine>
+                <TextAction label="Not this one" onPress={() => setEvent(null)} />
+              </View>
+            ) : null}
             <Field label="Where" value={where} onChangeText={setWhere} placeholder="Venue or town" />
           </View>
 
@@ -220,4 +284,8 @@ const f = StyleSheet.create({
   dayBtn: { minHeight: 52, borderRadius: 16, paddingHorizontal: 16, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.32)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' },
   dayTxt: { fontFamily: Fonts.regular, fontSize: 16, color: Dome.fg1 },
   error: { fontFamily: Fonts.regular, fontSize: 13.5, color: '#FF8F80', paddingHorizontal: Dome.textSide, paddingTop: 10 },
+  sugLabel: { fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2, marginBottom: 8 },
+  sugRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 10, paddingLeft: 20, paddingRight: 14 },
+  sugName: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  sugSub: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2 },
 });

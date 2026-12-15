@@ -15,6 +15,7 @@ import {
   parsePlaceText,
   placeLabel,
   resolvePlaces,
+  sheetsAgree,
 } from './parse.ts'
 
 const OURS: OurCategory[] = [
@@ -223,4 +224,27 @@ Deno.test('category matching: the debrief count of couples breaks a tie', () => 
     { id: 'b', discipline: 'latin', level: 'Open', age_group: 'Adult', day: '2026-12-13', n_couples: 2 },
   ]
   assertEquals(matchCategory(doc, same)?.id, 'b')
+})
+
+// ─── sheetsAgree ────────────────────────────────────────────────────────────
+const sheet = (couples: Array<[string, string | null]>, ref = 'c1'): DocCategory => ({
+  ref, title: 'Pre-Champ Latin', discipline: 'latin', level: '', age_group: '', date: null, judges: [], rounds: [],
+  couples: couples.map(([number, place]) => ({ number, names: '', round_reached_index: null, place_text: place })),
+})
+
+Deno.test('sheetsAgree: same category, same places → agree', () => {
+  const a = [sheet([['13', '1'], ['61', '2'], ['40', '3'], ['22', null]])]
+  const b = [sheet([['013', '1st'], ['61', '=2'], ['40', '3'], ['7', null]])]
+  assert(sheetsAgree(a, b))
+})
+
+Deno.test('sheetsAgree: one couple placed differently → no', () => {
+  const a = [sheet([['13', '1'], ['61', '2'], ['40', '3']])]
+  const b = [sheet([['13', '2'], ['61', '1'], ['40', '3']])]
+  assert(!sheetsAgree(a, b))
+})
+
+Deno.test('sheetsAgree: different categories, or a one-couple category → no', () => {
+  assert(!sheetsAgree([sheet([['13', '1'], ['61', '2'], ['40', '3']])], [sheet([['101', '1'], ['102', '2'], ['103', '3']])]))
+  assert(!sheetsAgree([sheet([['13', '1']])], [sheet([['13', '1']])]))
 })

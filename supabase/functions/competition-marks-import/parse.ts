@@ -554,3 +554,38 @@ export function isFetchableUrl(raw: string): boolean {
   if (h.includes(':')) return false // IPv6 literals: refuse rather than classify
   return true
 }
+
+// ─── Two sheets agree ───────────────────────────────────────────────────────
+// A sheet is shared with the other dancers of an event only once two dancers
+// (two couples) each sent results that tell the same story. Two sheets agree
+// when at least one category is in both (mostly the same couple numbers, at
+// least 2 and up to 3 in common) and no category in both gives a couple two
+// different places.
+
+function normPlace(s: string | null | undefined): string | null {
+  const t = String(s ?? '').toLowerCase().replace(/\s+/g, '').replace(/^=/, '').replace(/(st|nd|rd|th)$/, '')
+  return t || null
+}
+
+export function sheetsAgree(a: DocCategory[], b: DocCategory[]): boolean {
+  const places = (c: DocCategory) => new Map(c.couples.map((x) => [normNumber(x.number), normPlace(x.place_text)] as const).filter(([n]) => n))
+  let matched = 0
+  for (const ca of a) {
+    const pa = places(ca)
+    if (pa.size < 2) continue
+    for (const cb of b) {
+      const pb = places(cb)
+      if (pb.size < 2) continue
+      const common = [...pa.keys()].filter((k) => pb.has(k))
+      const union = new Set([...pa.keys(), ...pb.keys()]).size
+      if (common.length < 2 || common.length / union < 0.6) continue
+      for (const k of common) {
+        const x = pa.get(k)
+        const y = pb.get(k)
+        if (x && y && x !== y) return false
+      }
+      if (common.length >= Math.min(3, pa.size, pb.size)) matched++
+    }
+  }
+  return matched > 0
+}

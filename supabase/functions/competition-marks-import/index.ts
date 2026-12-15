@@ -17,6 +17,13 @@
 //   → { import_id, status: 'reading' } (202) when the document takes longer than
 //     ~110 s: the work goes on and the row is updated; poll with 'status'.
 //
+// POST { action: 'find', competition_id, shared: true, couple_number? }
+//   No document: the verified sheets of the same event (competitions.event_id) —
+//   two dancers of two couples sent results that agree, see crossCheck — are
+//   read for this dancer (up to 3, newest first). The import
+//   row points to the sheet used (shared_from) and is confirmed as usual.
+//   → same shape; 404 when nobody sent results for the event yet.
+//
 // POST { action: 'status', import_id } → same shape as 'find' (or 'failed' + error).
 //
 // POST { action: 'confirm', import_id, key, category_id }
@@ -42,6 +49,7 @@ import {
   linksToFollow,
   normNumber,
   type OurCategory,
+  sheetsAgree,
   type Who,
 } from './parse.ts'
 
@@ -108,25 +116,35 @@ Deno.serve(async (req) => {
 async function find(sb: SupabaseClient, uid: string, body: Json): Promise<Response> {
   const competitionId = String(body.competition_id ?? '')
   if (!UUID.test(competitionId)) throw new HttpError(400, 'Which competition?')
-  const url = typeof body.url === 'string' && body.url.trim() ? body.url.trim() : null
-  const path = typeof body.source_path === 'string' && body.source_path.trim() ? body.source_path.trim() : null
-  if (!url === !path) throw new HttpError(400, 'Send a link or a file.')
+  const shared = body.shared === true
+  const url = !shared && typeof body.url === 'string' && body.url.trim() ? body.url.trim() : null
+  const path = !shared && typeof body.source_path === 'string' && body.source_path.trim() ? body.source_path.trim() : null
+  if (!shared && !url === !path) throw new HttpError(400, 'Send a link or a file.')
   if (url && !isFetchableUrl(url)) throw new HttpError(400, 'This link cannot be opened. Paste the address of the results page.')
   if (path && (!path.startsWith(`${uid}/`) || path.includes('..'))) throw new HttpError(403, 'This file is not yours.')
   await assertDancer(sb, competitionId, uid)
   const { count } = await sb.from('competition_imports').select('id', { count: 'exact', head: true })
     .eq('user_id', uid).gte('created_at', new Date(Date.now() - 86_400_000).toISOString())
   if ((count ?? 0) >= DAILY_IMPORTS) throw new HttpError(429, 'You have sent a lot of results today. Try again tomorrow.')
+  // Shared: the sheets other dancers of the same event already sent.
+  const sheets = shared ? await sharedSheets(sb, competitionId) : []
+  if (shared && !sheets.length) throw new HttpError(404, 'No results were sent for this competition yet.')
 
   const { data: row, error } = await sb.from('competition_imports')
-    .insert({ competition_id: competitionId, user_id: uid, source_url: url, source_path: path, status: 'reading' })
+    .insert({
+      competition_id: competitionId, user_id: uid, status: 'reading',
+      source_url: shared ? sheets[0].source_url : url, source_path: shared ? sheets[0].source_path : path,
+      shared_from: shared ? sheets[0].id : null,
+    })
     .select('id').single()
   if (error) throw new Error(`import: ${error.message}`)
   const importId = row.id as string
   const givenNumber = typeof body.couple_number === 'string' || typeof body.couple_number === 'number'
     ? normNumber(body.couple_number as string) || null : null
 
-  const work = runFind(sb, importId, competitionId, uid, url, path, givenNumber)
+  const work = shared
+    ? runShared(sb, importId, competitionId, uid, sheets, givenNumber)
+    : runFind(sb, importId, competitionId, uid, url, path, givenNumber)
   const timer = new Promise<null>((r) => setTimeout(() => r(null), WAIT_MS))
   const done = await Promise.race([work, timer])
   if (done === null) {
@@ -165,6 +183,95 @@ async function runFind(
   } catch (e) {
     const msg = e instanceof HttpError ? e.message : 'We could not read these results.'
     console.error('[competition-marks-import] find', importId, e instanceof Error ? e.message : e)
+    await update({ status: 'failed', error: (e instanceof Error ? e.message : String(e)).slice(0, 500) })
+    return { import_id: importId, status: 'failed', error: msg }
+  }
+}
+
+// ─── shared sheets ──────────────────────────────────────────────────────────
+// A sheet another dancer of the same event sent: read for this dancer without
+// her uploading anything. What was already read is reused (the categories the
+// first reader listed, the marks of lines already read); the document is read
+// again only for what is missing (another level, another line).
+
+type SharedSheet = { id: string; source_url: string | null; source_path: string | null; parsed: Parsed | null }
+const MAX_SHARED_SHEETS = 3
+
+/** Verified sheets of the same event (two matching uploads, see crossCheck), newest first. */
+async function sharedSheets(sb: SupabaseClient, competitionId: string): Promise<SharedSheet[]> {
+  const { data: comp } = await sb.from('competitions').select('event_id').eq('id', competitionId).maybeSingle()
+  if (!comp?.event_id) return []
+  const { data: others } = await sb.from('competitions').select('id').eq('event_id', comp.event_id).neq('id', competitionId)
+  const ids = (others ?? []).map((o) => o.id as string)
+  if (!ids.length) return []
+  const { data } = await sb.from('competition_imports')
+    .select('id, status, source_url, source_path, parsed, updated_at')
+    .in('competition_id', ids).eq('status', 'confirmed').is('shared_from', null).not('verified_at', 'is', null)
+    .order('updated_at', { ascending: false }).limit(20)
+  const rows = ((data ?? []) as Array<SharedSheet & { status: string }>)
+    .filter((r) => (r.source_url || r.source_path) && (r.parsed?.categories?.length ?? 0) > 0)
+  // One per document (several dancers may have sent the same link).
+  const seen = new Set<string>()
+  const out: SharedSheet[] = []
+  for (const r of rows) {
+    const doc = r.source_url ?? r.source_path ?? ''
+    if (seen.has(doc)) continue
+    seen.add(doc)
+    out.push({ id: r.id, source_url: r.source_url, source_path: r.source_path, parsed: r.parsed })
+    if (out.length >= MAX_SHARED_SHEETS) break
+  }
+  return out
+}
+
+async function runShared(
+  sb: SupabaseClient, importId: string, competitionId: string, uid: string,
+  sheets: SharedSheet[], givenNumber: string | null,
+): Promise<FindResult> {
+  const update = (patch: Json) =>
+    sb.from('competition_imports').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', importId)
+  try {
+    const [ours, who] = await Promise.all([ourCategories(sb, competitionId, uid), whoIsLookedFor(sb, competitionId, uid, givenNumber)])
+    let last: { sheet: SharedSheet; categories: DocCategory[]; candidates: Candidate[]; marks: Record<string, DocMarks> } | null = null
+    for (const sheet of sheets) {
+      let source: Source | null = null
+      const getSource = async () => (source ??= await loadSource(sb, sheet.source_url, sheet.source_path))
+      try {
+        // What the first reader listed, when the dancer is in it; else read the document for her categories.
+        let categories = sheet.parsed?.categories ?? []
+        let candidates = findCandidates(categories, ours, who)
+        if (!candidates.some((c) => c.best)) {
+          categories = await readCategories(sb, uid, await getSource(), ours, who)
+          candidates = findCandidates(categories, ours, who)
+        }
+        const marks: Record<string, DocMarks> = {}
+        const known = sheet.parsed?.marks ?? {}
+        const lines = pickLinesForMarks(candidates)
+        const missing = lines.filter((l) => {
+          const k = candidateKey(l.ref, l.number)
+          if (known[k] && categories === sheet.parsed?.categories) { marks[k] = known[k]; return false }
+          return true
+        })
+        if (missing.length) {
+          for (const m of await readMarks(sb, uid, await getSource(), categories, missing)) marks[candidateKey(m.ref, m.number)] = m
+        }
+        last = { sheet, categories, candidates, marks }
+        if (candidates.length) break
+      } catch (e) {
+        // A sheet whose file is gone (account erased) or unreadable: try the next one.
+        console.error('[competition-marks-import] shared sheet', sheet.id, e instanceof Error ? e.message : e)
+      }
+    }
+    if (!last) throw new HttpError(422, 'We could not read the results sent for this competition.')
+    const parsed: Parsed = { version: 1, who, categories: last.categories, marks: last.marks }
+    const status = last.candidates.length ? 'found' : 'not_found'
+    await update({
+      status, candidates: last.candidates, parsed, error: null,
+      source_url: last.sheet.source_url, source_path: last.sheet.source_path, shared_from: last.sheet.id,
+    })
+    return { import_id: importId, status, candidates: last.candidates.map(publicCandidate), categories_found: last.categories.length }
+  } catch (e) {
+    const msg = e instanceof HttpError ? e.message : 'We could not read these results.'
+    console.error('[competition-marks-import] shared', importId, e instanceof Error ? e.message : e)
     await update({ status: 'failed', error: (e instanceof Error ? e.message : String(e)).slice(0, 500) })
     return { import_id: importId, status: 'failed', error: msg }
   }
@@ -268,8 +375,37 @@ async function confirm(sb: SupabaseClient, uid: string, body: Json): Promise<Res
 
   await notifyCoaches(sb, uid, imp.competition_id, saved)
   for (const s of saved) kickLessonIdeas(s.result_id)
+  try { await crossCheck(sb, uid, imp, parsed) } catch (e) {
+    console.error('[competition-marks-import] cross-check', imp.id, e instanceof Error ? e.message : e)
+  }
 
   return json({ import_id: imp.id, status: 'confirmed', saved: saved.map(({ category_id, result_id }) => ({ category_id, result_id })) })
+}
+
+// Two matching uploads (decision 2026-12-15): a sheet is shared with the other
+// dancers of the event only once a dancer of another couple sent her own
+// results, confirmed her line, and the two sheets agree (sheetsAgree, or the
+// same results link). Both sheets are then marked verified.
+async function crossCheck(sb: SupabaseClient, uid: string, imp: ImportRow, parsed: Parsed) {
+  if (imp.shared_from) return                       // read from a shared sheet: not an upload
+  const { data: comp } = await sb.from('competitions').select('event_id').eq('id', imp.competition_id).maybeSingle()
+  if (!comp?.event_id) return
+  const { data: comps } = await sb.from('competitions').select('id').eq('event_id', comp.event_id).neq('id', imp.competition_id)
+  const ids = (comps ?? []).map((c) => c.id as string)
+  if (!ids.length) return
+  // Her partner(s): the same couple is one dancer here.
+  const { data: couples } = await sb.from('couples').select('user_a_id, user_b_id').or(`user_a_id.eq.${uid},user_b_id.eq.${uid}`)
+  const same = new Set<string>([uid])
+  for (const c of couples ?? []) { if (c.user_a_id) same.add(c.user_a_id); if (c.user_b_id) same.add(c.user_b_id) }
+  const { data: others } = await sb.from('competition_imports')
+    .select('id, user_id, source_url, parsed').in('competition_id', ids)
+    .eq('status', 'confirmed').is('shared_from', null).limit(50)
+  const agreeing = ((others ?? []) as Array<{ id: string; user_id: string; source_url: string | null; parsed: Parsed | null }>)
+    .filter((o) => !same.has(o.user_id))
+    .filter((o) => (imp.source_url && o.source_url === imp.source_url) || sheetsAgree(parsed.categories, o.parsed?.categories ?? []))
+  if (!agreeing.length) return
+  await sb.from('competition_imports').update({ verified_at: new Date().toISOString() })
+    .in('id', [imp.id, ...agreeing.map((o) => o.id)]).is('verified_at', null)
 }
 
 function splitKey(key: string): [string, string] {
@@ -329,12 +465,12 @@ async function assertDancer(sb: SupabaseClient, competitionId: string, uid: stri
 
 type ImportRow = {
   id: string; competition_id: string; user_id: string; status: string
-  source_url: string | null; source_path: string | null; candidates: unknown; parsed: unknown
+  source_url: string | null; source_path: string | null; candidates: unknown; parsed: unknown; shared_from: string | null
 }
 async function loadImport(sb: SupabaseClient, uid: string, id: unknown): Promise<ImportRow> {
   if (typeof id !== 'string' || !UUID.test(id)) throw new HttpError(400, 'Which import?')
   const { data } = await sb.from('competition_imports')
-    .select('id, competition_id, user_id, status, source_url, source_path, candidates, parsed').eq('id', id).maybeSingle()
+    .select('id, competition_id, user_id, status, source_url, source_path, candidates, parsed, shared_from').eq('id', id).maybeSingle()
   if (!data || data.user_id !== uid) throw new HttpError(404, 'Not found.')
   await assertDancer(sb, data.competition_id, uid)   // still a dancer of it
   return data as ImportRow
