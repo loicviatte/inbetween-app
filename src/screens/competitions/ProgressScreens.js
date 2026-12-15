@@ -21,7 +21,7 @@ import { ArcFigure } from '../../components/competitions/CountdownArc';
 import { JourneyChart, Markers, DancesCard } from '../../components/competitions/progress';
 import { ChevronRightIcon, ClockIcon, InfoIcon, SparkleIcon, ArrowUpRightIcon, PlusIcon } from '../../components/competitions/icons';
 import { DEMO_PROGRESS, DEMO_COACH_PROGRESS, DEMO_IDEAS, DEMO_PARTNER } from '../../components/competitions/demo';
-import { useLiveLoad, competitionsChanged } from '../../components/competitions/data';
+import { useLiveLoad, usePeople, competitionsChanged } from '../../components/competitions/data';
 import { fetchProgress, fetchIdeas, answerIdea } from '../../components/competitions/live';
 import { supabase } from '../../services/supabase/client';
 
@@ -35,7 +35,11 @@ const trendsOn = (route) => COMPETITION_TRENDS_ENABLED || (__DEV__ && !!route?.p
 
 export function StudentProgressScreen({ navigation, route }) {
   const trends = trendsOn(route);
-  const [style, setStyle] = useState('Latin');
+  const [picked, setStyle] = useState('Latin');
+  // A dancer of one style (her profile) sees that style only, no Latin/Ballroom switch.
+  const myStyles = usePeople().styles || ['Latin', 'Ballroom'];
+  const only = myStyles.length === 1 ? myStyles[0] : null;
+  const style = only || picked;
   const { mode, data, loading } = useLiveLoad(async () => {
     const { data: u } = await supabase.auth.getUser();
     return fetchProgress(u?.user?.id, STYLE_KEY[style], 'student');
@@ -52,12 +56,14 @@ export function StudentProgressScreen({ navigation, route }) {
       <DomeScreen>
         <ScrollView contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
           <CpHeader title="My progress" sub={partnerFirst ? `With ${partnerFirst}` : style} onBack={() => navigation?.goBack?.()} />
-          <Segmented
-            style={p.seg}
-            options={[{ key: 'Latin', label: 'Latin' }, { key: 'Ballroom', label: 'Ballroom' }]}
-            value={style}
-            onChange={setStyle}
-          />
+          {only ? null : (
+            <Segmented
+              style={p.seg}
+              options={[{ key: 'Latin', label: 'Latin' }, { key: 'Ballroom', label: 'Ballroom' }]}
+              value={style}
+              onChange={setStyle}
+            />
+          )}
           <ArcFigure value={fig.value} unit={fig.unit} caption={fig.caption} />
           <CpSection top={20} title="Journey" right="stage reached, place in a final" />
           <JourneyChart data={d} />
