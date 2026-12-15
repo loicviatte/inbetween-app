@@ -368,10 +368,18 @@ export async function uploadFile(localUri, ext, contentType) {
   return path;
 }
 
+// 'Latin' / 'Ballroom' from the profile; both when 'Latin & Ballroom' or unset.
+export function stylesOf(danceStyle) {
+  const ds = String(danceStyle || '').toLowerCase();
+  if (ds === 'latin') return ['Latin'];
+  if (ds === 'ballroom' || ds === 'standard') return ['Ballroom'];
+  return ['Latin', 'Ballroom'];
+}
+
 // My partner and my coach (first names) for the screens' sentences.
 export async function fetchMyPeople() {
   const uid = await me();
-  const { data: u } = await supabase.from('users').select('name, latin_coach_id, ballroom_coach_id, health_consent_withdrawn_at').eq('id', uid).maybeSingle();
+  const { data: u } = await supabase.from('users').select('name, dance_style, latin_coach_id, ballroom_coach_id, health_consent_withdrawn_at').eq('id', uid).maybeSingle();
   const { data: c } = await supabase.from('couples').select('user_a_id, user_b_id').or(`user_a_id.eq.${uid},user_b_id.eq.${uid}`).is('unpaired_at', null).limit(1);
   const partnerId = c?.[0] ? (c[0].user_a_id === uid ? c[0].user_b_id : c[0].user_a_id) : null;
   const ids = [u?.latin_coach_id, u?.ballroom_coach_id, partnerId].filter(Boolean);
@@ -386,6 +394,8 @@ export async function fetchMyPeople() {
     minor: links.some((x) => x.access !== 'focus_only'),
     teen: links.length > 0 && links.every((x) => x.access === 'focus_only'),
     healthWithdrawn: !!u?.health_consent_withdrawn_at,
+    // The styles she dances (profile): only these are offered in competitions.
+    styles: stylesOf(u?.dance_style),
     me: { name: u?.name || '', first: first(u?.name), initials: initialsOf(u?.name) },
     partner: partnerId ? { id: partnerId, name: name(partnerId), first: first(name(partnerId)), initials: initialsOf(name(partnerId)) } : null,
     coach: coachName ? { name: coachName, first: first(coachName), initials: initialsOf(coachName) } : null,

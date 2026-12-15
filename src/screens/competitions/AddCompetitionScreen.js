@@ -35,6 +35,10 @@ export default function AddCompetitionScreen({ navigation, route }) {
   const forStudent = params.forStudent ? (params.forStudent === true ? DEMO_COACH_STUDENT : params.forStudent) : null;
   const people = usePeople();
   const partner = people.partner?.first || 'Your partner';
+  // Her styles (profile): a Latin-only dancer is not asked Latin or Ballroom.
+  // A coach adding for a student keeps both.
+  const styles = forStudent ? ['Latin', 'Ballroom'] : people.styles || ['Latin', 'Ballroom'];
+  const fresh = () => ({ ...NEW_CATEGORY, discipline: styles[0] });
   const [name, setName] = useState(comp?.name || '');
   const [where, setWhere] = useState(comp?.venue || '');
   const [categories, setCategories] = useState(comp?.categories || []);
@@ -58,7 +62,7 @@ export default function AddCompetitionScreen({ navigation, route }) {
     setError(null);
     const cat = { ...draft, id: draft.id || `new-${++newId}`, name: [draft.ageGroup, draft.level, draft.discipline].filter(Boolean).join(' ') };
     setCategories((list) => (list.some((c) => c.id === cat.id) ? list.map((c) => (c.id === cat.id ? cat : c)) : [...list, cat]));
-    setDraft(andNew ? { ...NEW_CATEGORY } : null);
+    setDraft(andNew ? fresh() : null);
   };
 
   const save = async () => {
@@ -115,7 +119,7 @@ export default function AddCompetitionScreen({ navigation, route }) {
               </React.Fragment>
             ))}
             <Divider />
-            <TouchableOpacity style={f.addRow} onPress={() => setDraft({ ...NEW_CATEGORY })} activeOpacity={0.7} accessibilityRole="button">
+            <TouchableOpacity style={f.addRow} onPress={() => setDraft(fresh())} activeOpacity={0.7} accessibilityRole="button">
               <PlusIcon />
               <Text style={f.addTxt}>Add a category</Text>
             </TouchableOpacity>
@@ -142,7 +146,9 @@ export default function AddCompetitionScreen({ navigation, route }) {
         <CpSheet visible={!!draft} onClose={() => setDraft(null)} title="Category" avoidKeyboard>
           {draft ? (
             <View style={f.sheetBody}>
-              <Choice label="Discipline" options={['Latin', 'Ballroom']} value={draft.discipline} onChange={set('discipline')} />
+              {styles.length > 1 || draft.discipline !== styles[0] ? (
+                <Choice label="Discipline" options={['Latin', 'Ballroom']} value={draft.discipline} onChange={set('discipline')} />
+              ) : null}
               <Field label="Level" value={draft.level} onChangeText={set('level')} placeholder="Novice, Rising Star, Open…" />
               <Field label="Age group" value={draft.ageGroup} onChangeText={set('ageGroup')} placeholder="Juvenile, Junior, Under 21, Amateur…" />
               <Choice
@@ -161,7 +167,6 @@ export default function AddCompetitionScreen({ navigation, route }) {
                     value={draft.iso ? new Date(`${draft.iso}T12:00:00`) : new Date()}
                     mode="date"
                     display={Platform.OS === 'ios' ? 'inline' : 'default'}
-                    minimumDate={editing ? undefined : new Date()}
                     themeVariant="dark"
                     accentColor={Dome.gold}
                     onChange={(e, dt) => {

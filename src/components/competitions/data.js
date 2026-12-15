@@ -192,8 +192,9 @@ export function useLiveLoad(load, deps = []) {
 }
 
 // My partner and coach: { me, partner, coach } with name / first / initials.
-const DEMO_PEOPLE = { me: DEMO_DANCER, partner: DEMO_PARTNER, coach: DEMO_COACH };
-const NO_PEOPLE = { me: { name: '', first: '', initials: '' }, partner: null, coach: null };
+const BOTH_STYLES = ['Latin', 'Ballroom'];
+const DEMO_PEOPLE = { me: DEMO_DANCER, partner: DEMO_PARTNER, coach: DEMO_COACH, styles: BOTH_STYLES };
+const NO_PEOPLE = { me: { name: '', first: '', initials: '' }, partner: null, coach: null, styles: BOTH_STYLES };
 export function usePeople() {
   const mode = useCompetitionsMode();
   const s = useLive(mode, () => live.fetchMyPeople());
