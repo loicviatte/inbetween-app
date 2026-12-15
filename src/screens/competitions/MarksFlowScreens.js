@@ -12,7 +12,7 @@ import { View, Text, ScrollView, TouchableOpacity, Animated, Easing, StyleSheet,
 import Svg, { Circle } from 'react-native-svg';
 import { DomeScreen, CoupleTone, GoldButton, GhostButton } from '../../components/dome';
 import { CpHeader, CpCard, Field, IconLine, TextAction, BottomBar, BAR_SPACE, Lead } from '../../components/competitions/parts';
-import { DocIcon, LockIcon, CheckIcon, ClockIcon } from '../../components/competitions/icons';
+import { DocIcon, LockIcon, CheckIcon, ClockIcon, EditIcon } from '../../components/competitions/icons';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { DEMO_DEBRIEF_CATEGORIES, DEMO_NUMBER, DEMO_LOOKALIKES, DEMO_DANCER, DEMO_PARTNER } from '../../components/competitions/demo';
@@ -71,16 +71,21 @@ export function MarksAddScreen({ navigation, route }) {
     setError(null);
     navigation?.navigate?.('CompetitionMarksLoading', { id, url, coupleNumber });
   };
+  // Several PDFs at once: results are often one PDF per round (3 rounds, a
+  // semi-final and a final = 5 PDFs). They are read together, as one document.
+  const MAX_FILES = 10;
   const sendPdf = async () => {
     if (!isLive) { navigation?.navigate?.('CompetitionMarksLoading'); return; }
     try {
-      const r = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true });
-      if (r.canceled || !r.assets?.[0]) return;
+      const r = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true, multiple: true });
+      if (r.canceled || !r.assets?.length) return;
+      if (r.assets.length > MAX_FILES) { setError(`Send ${MAX_FILES} PDFs at most.`); return; }
       setBusy(true); setError(null);
-      const path = await uploadFile(r.assets[0].uri, 'pdf', 'application/pdf');
-      navigation?.navigate?.('CompetitionMarksLoading', { id, sourcePath: path, coupleNumber });
+      const paths = [];
+      for (const a of r.assets) paths.push(await uploadFile(a.uri, 'pdf', 'application/pdf'));
+      navigation?.navigate?.('CompetitionMarksLoading', { id, sourcePaths: paths, coupleNumber });
     } catch (e) {
-      setError('Could not send the PDF. Try again.');
+      setError('Could not send the PDFs. Try again.');
     } finally { setBusy(false); }
   };
   // A photo of the results (a screenshot, the board at the venue). Saved as a
@@ -90,18 +95,22 @@ export function MarksAddScreen({ navigation, route }) {
   const sendPhoto = async () => {
     if (!isLive) { navigation?.navigate?.('CompetitionMarksLoading'); return; }
     try {
-      const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, quality: 0.6 });
-      if (r.canceled || !r.assets?.[0]) return;
-      const a = r.assets[0];
-      if (a.fileSize && a.fileSize > 3_700_000) { setError('This photo is too large. Send a screenshot of it instead.'); return; }
+      const r = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'], allowsEditing: false, quality: 0.6, allowsMultipleSelection: true, selectionLimit: MAX_FILES, orderedSelection: true,
+      });
+      if (r.canceled || !r.assets?.length) return;
+      if (r.assets.some((a) => a.fileSize && a.fileSize > 3_700_000)) { setError('A photo is too large. Send a screenshot of it instead.'); return; }
       setBusy(true); setError(null);
-      // Android may keep a screenshot as PNG: the extension must match the bytes.
-      const mime = (a.mimeType || '').toLowerCase();
-      const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
-      const path = await uploadFile(a.uri, ext, 'application/octet-stream');
-      navigation?.navigate?.('CompetitionMarksLoading', { id, sourcePath: path, coupleNumber });
+      const paths = [];
+      for (const a of r.assets.slice(0, MAX_FILES)) {
+        // Android may keep a screenshot as PNG: the extension must match the bytes.
+        const mime = (a.mimeType || '').toLowerCase();
+        const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+        paths.push(await uploadFile(a.uri, ext, 'application/octet-stream'));
+      }
+      navigation?.navigate?.('CompetitionMarksLoading', { id, sourcePaths: paths, coupleNumber });
     } catch (e) {
-      setError('Could not send the photo. Try again.');
+      setError('Could not send the photos. Try again.');
     } finally { setBusy(false); }
   };
   return (
@@ -128,7 +137,7 @@ export function MarksAddScreen({ navigation, route }) {
       <Lead
         top={28}
         title="Where are the results?"
-        body={`Paste the link to the results page, or send the PDF or a photo. One link covers all ${n} ${n === 1 ? 'category' : 'categories'}. We find your lines and ask you before saving anything.`}
+        body={`Paste the link to the results page, or send the PDFs or photos. One link covers all ${n} ${n === 1 ? 'category' : 'categories'}. We find your lines and ask you before saving anything.`}
       />
       <View style={m.block}>
         {isLive ? (
@@ -141,13 +150,19 @@ export function MarksAddScreen({ navigation, route }) {
           <View style={m.orLine} />
         </View>
         <View style={m.files}>
-          <GhostButton full height={52} label="Send a PDF" icon={<DocIcon size={18} />} onPress={busy ? undefined : sendPdf} />
-          <GhostButton full height={52} label="Send a photo" icon={<DocIcon size={18} />} onPress={busy ? undefined : sendPhoto} />
+          <GhostButton full height={52} label={busy ? 'Sending…' : 'Send PDFs'} icon={<DocIcon size={18} />} onPress={busy ? undefined : sendPdf} />
+          <GhostButton full height={52} label={busy ? 'Sending…' : 'Send photos'} icon={<DocIcon size={18} />} onPress={busy ? undefined : sendPhoto} />
+          <Text style={m.filesHint}>One per round is fine: pick them all at once (up to 10).</Text>
         </View>
         {error ? <Text style={m.error}>{error}</Text> : null}
       </View>
       </>
       )}
+      {isLive ? (
+        <View style={{ paddingTop: 18 }}>
+          <TextAction label="Edit competition" icon={<EditIcon size={16} color={Dome.link} />} onPress={() => navigation?.navigate?.('CompetitionAdd', { id, edit: true })} />
+        </View>
+      ) : null}
     </Frame>
   );
 }
@@ -221,12 +236,12 @@ export function MarksLoadingScreen({ navigation, route }) {
         } catch (e) { if (!off) setFailed('We could not read this document.'); }
       }, 5000);
     };
-    findMarks(params.id, { url: params.url, sourcePath: params.sourcePath, coupleNumber: params.coupleNumber, shared: !!params.shared })
+    findMarks(params.id, { url: params.url, sourcePath: params.sourcePath, sourcePaths: params.sourcePaths, coupleNumber: params.coupleNumber, shared: !!params.shared })
       .then((r) => (r.status === 'reading' ? poll(r.import_id, Date.now()) : done(r)))
       .catch(() => { if (!off) setFailed('We could not read this document.'); });
     return () => { off = true; clearTimeout(timer); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLive, params.id, params.url, params.sourcePath, params.coupleNumber, params.shared]);
+  }, [isLive, params.id, params.url, params.sourcePath, (params.sourcePaths || []).join('|'), params.coupleNumber, params.shared]);
   const n = isLive ? comp?.categoryCount || 0 : N;
   const steps = [
     { done: true, label: 'Document opened' },
@@ -252,7 +267,7 @@ export function MarksLoadingScreen({ navigation, route }) {
               full
               height={52}
               label={retryNumber ? `Look for number ${retryNumber}` : 'Look for my number'}
-              onPress={retryNumber ? () => navigation?.replace?.('CompetitionMarksLoading', { id: params.id, url: params.url, sourcePath: params.sourcePath, shared: params.shared, coupleNumber: retryNumber }) : undefined}
+              onPress={retryNumber ? () => navigation?.replace?.('CompetitionMarksLoading', { id: params.id, url: params.url, sourcePath: params.sourcePath, sourcePaths: params.sourcePaths, shared: params.shared, coupleNumber: retryNumber }) : undefined}
             />
           </View>
         ) : null}
@@ -286,12 +301,16 @@ function useSave(navigation, id, importId) {
     try {
       await confirmMarks(importId, picks);
       competitionsChanged();
-      // The add / loading / match screens leave the stack: back from the marks
-      // returns to where she started (the competition), not to "Is this you?".
+      // Everything after the competitions list leaves the stack (the debrief
+      // she already did, add / loading / match): back from the marks returns
+      // to the list of competitions (Alexandra, 2026-12-15).
+      // Opened from Home (no list in the stack): the list goes in under the marks.
       const st = navigation?.getState?.();
-      const at = st?.routes?.findIndex?.((r) => r.name === 'CompetitionMarksAdd') ?? -1;
+      const list = st?.routes?.findIndex?.((r) => r.name === 'Competitions') ?? -1;
+      const first = st?.routes?.findIndex?.((r) => /^Competition[A-Z]/.test(r.name)) ?? -1;
+      const at = list >= 0 ? list + 1 : first;
       if (at > 0) {
-        const routes = [...st.routes.slice(0, at), { name: 'CompetitionMarks', params: { id } }];
+        const routes = [...st.routes.slice(0, at), ...(list >= 0 ? [] : [{ name: 'Competitions' }]), { name: 'CompetitionMarks', params: { id } }];
         navigation.dispatch(CommonActions.reset({ ...st, routes, index: routes.length - 1 }));
       } else navigation?.navigate?.('CompetitionMarks', { id });
     } catch (e) { setError('Could not save your marks. Try again.'); }
@@ -450,6 +469,7 @@ const m = StyleSheet.create({
   block: { paddingTop: 26, paddingHorizontal: Dome.side, gap: 18 },
   or: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   files: { gap: 10 },
+  filesHint: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: Dome.fg2, textAlign: 'center' },
   orLine: { flex: 1, height: 1, backgroundColor: 'rgba(255,255,255,0.13)' },
   orTxt: { fontFamily: Fonts.regular, fontSize: 14, color: Dome.fg2 },
   loading: { paddingTop: 110, alignItems: 'stretch' },

@@ -9,9 +9,9 @@ import React from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { DomeScreen, CoupleTone } from '../../components/dome';
-import { CpHeader, CpSection, CpCard, Divider, IconLine } from '../../components/competitions/parts';
+import { CpHeader, CpSection, CpCard, Divider, IconLine, TextAction } from '../../components/competitions/parts';
 import { ArcFigure } from '../../components/competitions/CountdownArc';
-import { ChevronRightIcon, LockIcon } from '../../components/competitions/icons';
+import { ChevronRightIcon, LockIcon, EditIcon } from '../../components/competitions/icons';
 import { ordinal } from '../../components/competitions/demo';
 import { useDebriefState, usePeople } from '../../components/competitions/data';
 import { Dome, DomeType } from '../../theme/dome';
@@ -74,6 +74,11 @@ export default function DebriefHubScreen({ navigation, route }) {
           <IconLine small icon={<LockIcon />} style={h.note}>
             {`Fill them in any order, now or later. ${coach}${couple && partner ? `, ${partner}` : ''} and your studio see places and rounds. Only ${coach} reads how it felt.`}
           </IconLine>
+          {mode === 'live' ? (
+            <View style={{ paddingTop: 18 }}>
+              <TextAction label="Edit competition" icon={<EditIcon size={16} color={Dome.link} />} onPress={() => navigation?.navigate?.('CompetitionAdd', { id: comp.id, edit: true })} />
+            </View>
+          ) : null}
         </ScrollView>
       </DomeScreen>
     </CoupleTone>

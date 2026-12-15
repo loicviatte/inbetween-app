@@ -50,7 +50,7 @@ async function loadRows(sb: SupabaseClient, categories: DbCategory[]): Promise<D
   if (!catIds.length) return empty
   const [comps, debriefs, results] = await Promise.all([
     must<{ id: string; name: string }[]>(sb.from('competitions').select('id, name').in('id', compIds), 'competitions'),
-    must<DbRows['debriefs']>(sb.from('competition_debriefs').select('category_id, user_id, round, place, place_tied, withdrew').in('category_id', catIds), 'debriefs'),
+    must<DbRows['debriefs']>(sb.from('competition_debriefs').select('category_id, user_id, round, place, place_tied, withdrew, n_couples').in('category_id', catIds), 'debriefs'),
     must<DbRows['results']>(sb.from('competition_results').select('id, category_id, n_couples, direct_final, final_place, final_place_tied').in('category_id', catIds), 'results'),
   ])
   const resIds = results.map((r) => r.id)
