@@ -533,3 +533,25 @@ Deno.test('rows: upcoming and "did not dance" left out, numeric strings read, se
   assertEquals(settingsFromRow(null), DEFAULT_SETTINGS)
   assertEquals(settingsFromRow({ trends_enabled: true, sigma_r: '0.3' }).sigmaR, 0.3)
 })
+
+Deno.test('rows: a sheet of the final alone — her debrief count wins, not a direct final (Stars of the Future)', async () => {
+  const { categoriesFromRows } = await import('./competitionStats.ts')
+  const marks = ['Cha Cha', 'Samba', 'Rumba'].flatMap((dance) => ['A', 'B', 'C'].map((j) => ({
+    result_id: 'r', round_index: 1, round: 'Final', dance, judge_letter: j, judge_name: null, crossed: null, place: 6,
+  })))
+  const rows = {
+    categories: [{ id: 'a', competition_id: 'c', discipline: 'latin', level: 'Intermediate', couple_id: null, day: '2026-06-06' }],
+    competitionNames: { c: 'Stars of the Future' },
+    debriefs: [{ category_id: 'a', user_id: 'me', round: 'final', place: 6, place_tied: false, withdrew: false, n_couples: 9 }],
+    results: [{ id: 'r', category_id: 'a', n_couples: 6, direct_final: true, final_place: '6', final_place_tied: false }],
+    rounds: [{ result_id: 'r', round_index: 1, round: 'Final', couples_in_round: 6, recalled: null }],
+    dances: [], marks,
+  }
+  const [c] = categoriesFromRows(rows, 'me', AS_OF)
+  assertEquals(c.nCouples, 9)
+  assertEquals(c.directFinal, false)
+  assertEquals(isDirectFinal(c), false)
+  const r = reading(c)
+  assertEquals(r?.couples, 9)
+  assertEquals(r?.kind === 'final' ? r.finalists : null, 6)
+})

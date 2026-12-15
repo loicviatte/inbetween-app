@@ -12,9 +12,9 @@
 import React, { useState } from 'react';
 import { View, Text, ScrollView, StyleSheet } from 'react-native';
 import { DomeScreen, CoupleTone, GlassIconButton } from '../../components/dome';
-import { CpHeader, CpSection, CpCard, CategoryNav, Divider, Pill, IconLine, HeaderInitials } from '../../components/competitions/parts';
+import { CpHeader, CpSection, CpCard, CategoryNav, Divider, Pill, IconLine, HeaderInitials, TextAction } from '../../components/competitions/parts';
 import { ArcFigure } from '../../components/competitions/CountdownArc';
-import { InfoIcon, PlayIcon } from '../../components/competitions/icons';
+import { InfoIcon, PlayIcon, EditIcon } from '../../components/competitions/icons';
 import { DEMO_DEBRIEF_CATEGORIES, DEMO_MARKS, DEMO_NUMBER, DEMO_COACH_STUDENT, ordinal, FEELINGS } from '../../components/competitions/demo';
 import { useCompetition, useLiveLoad } from '../../components/competitions/data';
 import { fetchReading, fetchFeelings } from '../../components/competitions/live';
@@ -38,38 +38,50 @@ function marksFor(i) {
 }
 
 const COL = 26;
+const HEAD_H = 32;
+const ROW_H = 46;
+// The judges' table: the dance names stay put on the left, the judges' columns
+// scroll sideways (14 judges do not fit on a phone).
 function Table({ m }) {
   const final = m.kind === 'final';
   return (
     <CpCard>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={t.scroll}>
-        <View style={t.table} accessibilityRole="grid" accessibilityLabel="Marks by judge and by dance">
-          <View style={t.head}>
-            <Text style={[t.hTxt, t.first]}>Judge</Text>
-            {m.judges.map((j) => <Text key={j} style={[t.hTxt, t.col]}>{j}</Text>)}
-            <Text style={[t.hTxt, t.last]}>{final ? 'Place' : 'Marks'}</Text>
-          </View>
-          {m.dances.map((d) => {
-            const total = final ? null : d.recalled.reduce((a, b) => a + b, 0);
-            return (
-              <View key={d.dance} style={t.row} accessible accessibilityLabel={final
-                ? `${d.dance}: ${d.marks.join(', ')}. ${ordinal(d.place)}`
-                : `${d.dance}: ${total} of ${m.judges.length} judges recalled you`}
-              >
-                <Text style={[t.dance, t.first]} numberOfLines={1}>{d.dance}</Text>
-                {final
-                  ? d.marks.map((v, k) => <Text key={k} style={[t.cell, t.col]}>{v}</Text>)
-                  : d.recalled.map((v, k) => (
-                    <View key={k} style={[t.col, t.dotCell]}>
-                      <View style={v ? t.dotOn : t.dotOff} />
-                    </View>
-                  ))}
-                <Text style={[t.total, t.last]}>{final ? ordinal(d.place) : total}</Text>
-              </View>
-            );
-          })}
+      <View style={t.wrap} accessibilityRole="grid" accessibilityLabel="Marks by judge and by dance">
+        <View style={t.fixed}>
+          <View style={t.head}><Text style={t.hTxt}>Judge</Text></View>
+          {m.dances.map((d) => (
+            <View key={d.dance} style={t.row}>
+              <Text style={t.dance} numberOfLines={1}>{d.dance}</Text>
+            </View>
+          ))}
         </View>
-      </ScrollView>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={t.scroll}>
+          <View style={t.table}>
+            <View style={t.head}>
+              {m.judges.map((j) => <Text key={j} style={[t.hTxt, t.col]}>{j}</Text>)}
+              <Text style={[t.hTxt, t.last]}>{final ? 'Place' : 'Marks'}</Text>
+            </View>
+            {m.dances.map((d) => {
+              const total = final ? null : d.recalled.reduce((a, b) => a + b, 0);
+              return (
+                <View key={d.dance} style={t.row} accessible accessibilityLabel={final
+                  ? `${d.dance}: ${d.marks.join(', ')}. ${ordinal(d.place)}`
+                  : `${d.dance}: ${total} of ${m.judges.length} judges recalled you`}
+                >
+                  {final
+                    ? d.marks.map((v, k) => <Text key={k} style={[t.cell, t.col]}>{v}</Text>)
+                    : d.recalled.map((v, k) => (
+                      <View key={k} style={[t.col, t.dotCell]}>
+                        <View style={v ? t.dotOn : t.dotOff} />
+                      </View>
+                    ))}
+                  <Text style={[t.total, t.last]}>{final ? ordinal(d.place) : total}</Text>
+                </View>
+              );
+            })}
+          </View>
+        </ScrollView>
+      </View>
     </CpCard>
   );
 }
@@ -182,6 +194,11 @@ export default function MarksScreen({ navigation, route }) {
               ? `Each number is where one judge placed you in that dance, from 1 to ${m.finalists}.`
               : `A white dot is a judge who wanted you in the next round. ${possible} marks were possible.`}
           </IconLine>}
+          {isLive && !coach ? (
+            <View style={{ paddingTop: 18 }}>
+              <TextAction label="Edit competition" icon={<EditIcon size={16} color={Dome.link} />} onPress={() => navigation?.navigate?.('CompetitionAdd', { id: comp.id, edit: true })} />
+            </View>
+          ) : null}
         </ScrollView>
       </DomeScreen>
     </CoupleTone>
@@ -202,15 +219,16 @@ const s = StyleSheet.create({
 });
 
 const t = StyleSheet.create({
+  wrap: { flexDirection: 'row', paddingTop: 16, paddingBottom: 6 },
+  fixed: { width: 128, paddingLeft: 20 },
   scroll: { flexGrow: 1 },
-  table: { flexGrow: 1, minWidth: 322, paddingTop: 16, paddingRight: 18, paddingBottom: 6, paddingLeft: 20 },
-  head: { flexDirection: 'row', alignItems: 'center', paddingBottom: 8 },
+  table: { flexGrow: 1, paddingRight: 18 },
+  head: { flexDirection: 'row', alignItems: 'center', height: HEAD_H },
   hTxt: { fontFamily: Fonts.regular, fontSize: 12.5, color: Dome.fg2 },
-  first: { flexGrow: 1, flexBasis: 92, flexShrink: 0 },
   col: { width: COL, textAlign: 'center' },
   last: { width: 48, textAlign: 'right' },
-  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 11, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.10)' },
-  dance: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.fg1 },
+  row: { flexDirection: 'row', alignItems: 'center', height: ROW_H, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.10)' },
+  dance: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.fg1, paddingRight: 8 },
   cell: { fontFamily: Fonts.regular, fontSize: 15, color: Dome.link, fontVariant: ['tabular-nums'] },
   total: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.fg1 },
   dotCell: { alignItems: 'center', justifyContent: 'center', height: 20 },

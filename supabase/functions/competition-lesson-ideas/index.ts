@@ -138,7 +138,7 @@ async function run(resultId: string) {
     sb.from('competitions').select('id, name').eq('id', category.competition_id).maybeSingle().then((r) => r.data),
     must<{ user_id: string; role: string }[]>(sb.from('competition_dancers').select('user_id, role')
       .eq('competition_id', category.competition_id).not('confirmed_at', 'is', null), 'dancers'),
-    must<DbRows['debriefs']>(sb.from('competition_debriefs').select('category_id, user_id, round, place, place_tied, withdrew').eq('category_id', category.id), 'debriefs'),
+    must<DbRows['debriefs']>(sb.from('competition_debriefs').select('category_id, user_id, round, place, place_tied, withdrew, n_couples').eq('category_id', category.id), 'debriefs'),
     must<DbRows['results']>(sb.from('competition_results').select('id, category_id, n_couples, direct_final, final_place, final_place_tied').eq('id', resultId), 'results'),
     must<DbRows['rounds']>(sb.from('competition_result_rounds').select('result_id, round_index, round, couples_in_round, recalled').eq('result_id', resultId), 'rounds'),
     must<DbRows['dances']>(sb.from('competition_result_dances').select('result_id, dance, place').eq('result_id', resultId), 'dances'),

@@ -354,9 +354,12 @@ async function invoke(fn, body) {
 }
 export const fetchProgress = (studentId, style, viewer) => invoke('competition-progress', { student_id: studentId, style, viewer });
 export const fetchReading = (categoryId) => invoke('competition-progress', { action: 'reading', category_id: categoryId });
-export const findMarks = (competitionId, { url, sourcePath, coupleNumber, shared }) => invoke('competition-marks-import', shared
+// sourcePaths: several files read as one document (one PDF per round).
+export const findMarks = (competitionId, { url, sourcePath, sourcePaths, coupleNumber, shared }) => invoke('competition-marks-import', shared
   ? { action: 'find', competition_id: competitionId, shared: true, couple_number: coupleNumber || undefined }
-  : { action: 'find', competition_id: competitionId, url, source_path: sourcePath, couple_number: coupleNumber || undefined });
+  : sourcePaths?.length > 1
+    ? { action: 'find', competition_id: competitionId, source_paths: sourcePaths, couple_number: coupleNumber || undefined }
+    : { action: 'find', competition_id: competitionId, url, source_path: sourcePath || sourcePaths?.[0], couple_number: coupleNumber || undefined });
 
 // The same competition, added by other dancers: suggestions while typing its name.
 // [{ id, name, venue, firstDay, lastDay, hasResults }]
@@ -382,7 +385,8 @@ export const marksStatus = (importId) => invoke('competition-marks-import', { ac
 // Upload a voice note or a result PDF to the private bucket, under my id.
 export async function uploadFile(localUri, ext, contentType) {
   const uid = await me();
-  const path = `${uid}/${Date.now()}.${ext}`;
+  // Several files go up one after the other: a random tail keeps their names apart.
+  const path = `${uid}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
   const body = await (await fetch(localUri)).arrayBuffer();
   const { error } = await supabase.storage.from('competition-files').upload(path, body, { contentType, upsert: false });
   if (error) throw error;

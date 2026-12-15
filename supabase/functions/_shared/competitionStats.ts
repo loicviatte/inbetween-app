@@ -262,7 +262,10 @@ function stageRank(r: RoundCode | null): number {
 export function isDirectFinal(c: CategoryResult): boolean {
   if (c.directFinal) return true
   const idx = new Set([...(c.rounds ?? []).map((r) => r.roundIndex), ...(c.marks ?? []).map((m) => m.roundIndex)])
-  return reachedFinal(c) && idx.size === 1 && c.resultId != null && (c.rounds?.length ?? 0) + (c.marks?.length ?? 0) > 0
+  if (!(reachedFinal(c) && idx.size === 1 && c.resultId != null && (c.rounds?.length ?? 0) + (c.marks?.length ?? 0) > 0)) return false
+  // Only the final was sent, but the category had more couples than the final.
+  const inFinal = (c.rounds ?? []).find((r) => [...idx][0] === r.roundIndex)?.couplesInRound ?? null
+  return !(inFinal != null && c.nCouples != null && c.nCouples > inFinal)
 }
 
 /** Couples in the final. */
@@ -1363,7 +1366,7 @@ export function buildCoachExtras(cats: CategoryResult[], opts: ProgressOptions):
 // ─── database rows → CategoryResult (pure mapping) ───────────────────────────
 
 export interface DbCategory { id: string; competition_id: string; discipline: string; level: string | null; couple_id: string | null; day: string }
-export interface DbDebrief { category_id: string; user_id: string; round: string; place: number | null; place_tied: boolean | null; withdrew: boolean | null }
+export interface DbDebrief { category_id: string; user_id: string; round: string; place: number | null; place_tied: boolean | null; withdrew: boolean | null; n_couples?: number | null }
 export interface DbResult { id: string; category_id: string; n_couples: number | null; direct_final: boolean | null; final_place: number | string | null; final_place_tied: boolean | null }
 export interface DbRound { result_id: string; round_index: number; round: string; couples_in_round: number | null; recalled: boolean | null }
 export interface DbDance { result_id: string; dance: string; place: number | string | null }
@@ -1393,6 +1396,12 @@ export function categoriesFromRows(rows: DbRows, dancerId: string, asOf?: string
     const res = rows.results.find((r) => r.category_id === k.id) ?? null
     if (!deb && !res) continue
     if (deb?.round === 'did_not_dance' && !res) continue
+    // A sheet of the final alone counts the finalists only: the dancer's own
+    // count of the category (her debrief) wins when larger, and then the final
+    // was not a direct final.
+    const sheetN = res?.n_couples ?? null
+    const debN = deb?.n_couples ?? null
+    const moreThanSheet = debN != null && sheetN != null && debN > sheetN
     out.push({
       categoryId: k.id,
       competitionId: k.competition_id,
@@ -1406,8 +1415,8 @@ export function categoriesFromRows(rows: DbRows, dancerId: string, asOf?: string
       debriefPlaceTied: !!deb?.place_tied,
       withdrew: !!deb?.withdrew,
       resultId: res?.id ?? null,
-      nCouples: res?.n_couples ?? null,
-      directFinal: !!res?.direct_final,
+      nCouples: moreThanSheet ? debN : sheetN ?? (res ? debN : null),
+      directFinal: !!res?.direct_final && !moreThanSheet,
       finalPlace: num(res?.final_place),
       finalPlaceTied: !!res?.final_place_tied,
       rounds: res ? rows.rounds.filter((r) => r.result_id === res.id).map((r) => ({ roundIndex: r.round_index, round: r.round, couplesInRound: r.couples_in_round, recalled: r.recalled })) : [],

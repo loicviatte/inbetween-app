@@ -6,8 +6,8 @@
 import React from 'react';
 import { View, Text, ScrollView, StyleSheet } from 'react-native';
 import { DomeScreen, CoupleTone } from '../../components/dome';
-import { CpHeader, CpSection, CpCard, Divider } from '../../components/competitions/parts';
-import { DocIcon, ArrowUpRightIcon } from '../../components/competitions/icons';
+import { CpHeader, CpSection, CpCard, Divider, TextAction } from '../../components/competitions/parts';
+import { DocIcon, ArrowUpRightIcon, EditIcon } from '../../components/competitions/icons';
 import { ordinal } from '../../components/competitions/demo';
 import { useDebriefState, usePeople } from '../../components/competitions/data';
 import { Dome, DomeType } from '../../theme/dome';
@@ -73,6 +73,11 @@ export default function DebriefDoneScreen({ navigation, route }) {
             </View>
             <View style={r.go}><ArrowUpRightIcon /></View>
           </CpCard>
+          {mode === 'live' ? (
+            <View style={{ paddingTop: 18 }}>
+              <TextAction label="Edit competition" icon={<EditIcon size={16} color={Dome.link} />} onPress={() => navigation?.navigate?.('CompetitionAdd', { id: comp.id, edit: true })} />
+            </View>
+          ) : null}
         </ScrollView>
       </DomeScreen>
     </CoupleTone>

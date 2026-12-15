@@ -4,8 +4,9 @@
 // their lines; only then are the marks saved (spec rules 20, 21, 30-32).
 // Caller: the dancer (user JWT), who must be a dancer of the competition.
 //
-// POST { action: 'find', competition_id, url?, source_path?, couple_number? }
-//   One of url / source_path. source_path is in the private bucket
+// POST { action: 'find', competition_id, url?, source_path?, source_paths?, couple_number? }
+//   One of url / source_path / source_paths (several files read as one document:
+//   results are often one PDF per round). Files are in the private bucket
 //   'competition-files' and must start with the caller's uid.
 //   Creates a competition_imports row, reads the document with Claude (first:
 //   categories, rounds, judges, every couple of the categories that could be
@@ -59,6 +60,8 @@ const MAX_PAGE_BYTES = 3_000_000        // one HTML page
 const MAX_PAGES = 10                    // the page + the tabs/frames followed
 const MAX_TEXT_CHARS = 400_000          // all pages, as text (~100k tokens)
 const MAX_FILE_BYTES = 20 * 1024 * 1024 // the bucket's own limit
+const MAX_FILES = 10                    // one import: a PDF or a photo per round
+const MAX_TOTAL_BYTES = 20 * 1024 * 1024 // all files together (the model request stays under its limit)
 const FETCH_TIMEOUT_MS = 15_000
 const MAX_MARK_LINES = 8                // lines whose full marks are read in 'find'
 const WAIT_MS = 110_000                 // answer 'reading' after this, keep working
@@ -81,10 +84,14 @@ class HttpError extends Error {
 
 type Json = Record<string, unknown>
 type Parsed = { version: 1; who: Who; categories: DocCategory[]; marks: Record<string, DocMarks> }
+type FileSource =
+  | { kind: 'pdf'; data: string }
+  | { kind: 'image'; data: string; media_type: string }
 type Source =
   | { kind: 'text'; text: string; url: string }
   | { kind: 'pdf'; data: string }
   | { kind: 'image'; data: string; media_type: string }
+  | { kind: 'many'; parts: FileSource[] }
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
@@ -118,10 +125,12 @@ async function find(sb: SupabaseClient, uid: string, body: Json): Promise<Respon
   if (!UUID.test(competitionId)) throw new HttpError(400, 'Which competition?')
   const shared = body.shared === true
   const url = !shared && typeof body.url === 'string' && body.url.trim() ? body.url.trim() : null
-  const path = !shared && typeof body.source_path === 'string' && body.source_path.trim() ? body.source_path.trim() : null
-  if (!shared && !url === !path) throw new HttpError(400, 'Send a link or a file.')
+  const listed = Array.isArray(body.source_paths) ? (body.source_paths as unknown[]) : [body.source_path]
+  const paths = shared ? [] : [...new Set(listed.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()))]
+  if (!shared && !url === !paths.length) throw new HttpError(400, 'Send a link or a file.')
+  if (paths.length > MAX_FILES) throw new HttpError(400, `Send ${MAX_FILES} files at most.`)
   if (url && !isFetchableUrl(url)) throw new HttpError(400, 'This link cannot be opened. Paste the address of the results page.')
-  if (path && (!path.startsWith(`${uid}/`) || path.includes('..'))) throw new HttpError(403, 'This file is not yours.')
+  if (paths.some((p) => !p.startsWith(`${uid}/`) || p.includes('..'))) throw new HttpError(403, 'This file is not yours.')
   await assertDancer(sb, competitionId, uid)
   const { count } = await sb.from('competition_imports').select('id', { count: 'exact', head: true })
     .eq('user_id', uid).gte('created_at', new Date(Date.now() - 86_400_000).toISOString())
@@ -133,7 +142,9 @@ async function find(sb: SupabaseClient, uid: string, body: Json): Promise<Respon
   const { data: row, error } = await sb.from('competition_imports')
     .insert({
       competition_id: competitionId, user_id: uid, status: 'reading',
-      source_url: shared ? sheets[0].source_url : url, source_path: shared ? sheets[0].source_path : path,
+      source_url: shared ? sheets[0].source_url : url,
+      source_path: shared ? sheets[0].source_path : paths[0] ?? null,
+      source_paths: shared ? sheets[0].source_paths : paths.length > 1 ? paths : null,
       shared_from: shared ? sheets[0].id : null,
     })
     .select('id').single()
@@ -144,7 +155,7 @@ async function find(sb: SupabaseClient, uid: string, body: Json): Promise<Respon
 
   const work = shared
     ? runShared(sb, importId, competitionId, uid, sheets, givenNumber)
-    : runFind(sb, importId, competitionId, uid, url, path, givenNumber)
+    : runFind(sb, importId, competitionId, uid, url, paths, givenNumber)
   const timer = new Promise<null>((r) => setTimeout(() => r(null), WAIT_MS))
   const done = await Promise.race([work, timer])
   if (done === null) {
@@ -159,7 +170,7 @@ type FindResult = { import_id: string; status: string; candidates?: PublicCandid
 
 async function runFind(
   sb: SupabaseClient, importId: string, competitionId: string, uid: string,
-  url: string | null, path: string | null, givenNumber: string | null,
+  url: string | null, paths: string[], givenNumber: string | null,
 ): Promise<FindResult> {
   const update = (patch: Json) =>
     sb.from('competition_imports').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', importId)
@@ -167,7 +178,7 @@ async function runFind(
     const [ours, who, source] = await Promise.all([
       ourCategories(sb, competitionId, uid),
       whoIsLookedFor(sb, competitionId, uid, givenNumber),
-      loadSource(sb, url, path),
+      loadSource(sb, url, paths),
     ])
     const categories = await readCategories(sb, uid, source, ours, who)
     const candidates = findCandidates(categories, ours, who)
@@ -194,7 +205,7 @@ async function runFind(
 // first reader listed, the marks of lines already read); the document is read
 // again only for what is missing (another level, another line).
 
-type SharedSheet = { id: string; source_url: string | null; source_path: string | null; parsed: Parsed | null }
+type SharedSheet = { id: string; source_url: string | null; source_path: string | null; source_paths: string[] | null; parsed: Parsed | null }
 const MAX_SHARED_SHEETS = 3
 
 /** Verified sheets of the same event (two matching uploads, see crossCheck), newest first. */
@@ -205,7 +216,7 @@ async function sharedSheets(sb: SupabaseClient, competitionId: string): Promise<
   const ids = (others ?? []).map((o) => o.id as string)
   if (!ids.length) return []
   const { data } = await sb.from('competition_imports')
-    .select('id, status, source_url, source_path, parsed, updated_at')
+    .select('id, status, source_url, source_path, source_paths, parsed, updated_at')
     .in('competition_id', ids).eq('status', 'confirmed').is('shared_from', null).not('verified_at', 'is', null)
     .order('updated_at', { ascending: false }).limit(20)
   const rows = ((data ?? []) as Array<SharedSheet & { status: string }>)
@@ -214,10 +225,10 @@ async function sharedSheets(sb: SupabaseClient, competitionId: string): Promise<
   const seen = new Set<string>()
   const out: SharedSheet[] = []
   for (const r of rows) {
-    const doc = r.source_url ?? r.source_path ?? ''
+    const doc = r.source_url ?? pathsOf(r).join('|')
     if (seen.has(doc)) continue
     seen.add(doc)
-    out.push({ id: r.id, source_url: r.source_url, source_path: r.source_path, parsed: r.parsed })
+    out.push({ id: r.id, source_url: r.source_url, source_path: r.source_path, source_paths: r.source_paths, parsed: r.parsed })
     if (out.length >= MAX_SHARED_SHEETS) break
   }
   return out
@@ -234,7 +245,7 @@ async function runShared(
     let last: { sheet: SharedSheet; categories: DocCategory[]; candidates: Candidate[]; marks: Record<string, DocMarks> } | null = null
     for (const sheet of sheets) {
       let source: Source | null = null
-      const getSource = async () => (source ??= await loadSource(sb, sheet.source_url, sheet.source_path))
+      const getSource = async () => (source ??= await loadSource(sb, sheet.source_url, pathsOf(sheet)))
       try {
         // What the first reader listed, when the dancer is in it; else read the document for her categories.
         let categories = sheet.parsed?.categories ?? []
@@ -266,7 +277,7 @@ async function runShared(
     const status = last.candidates.length ? 'found' : 'not_found'
     await update({
       status, candidates: last.candidates, parsed, error: null,
-      source_url: last.sheet.source_url, source_path: last.sheet.source_path, shared_from: last.sheet.id,
+      source_url: last.sheet.source_url, source_path: last.sheet.source_path, source_paths: last.sheet.source_paths, shared_from: last.sheet.id,
     })
     return { import_id: importId, status, candidates: last.candidates.map(publicCandidate), categories_found: last.categories.length }
   } catch (e) {
@@ -335,7 +346,7 @@ async function confirm(sb: SupabaseClient, uid: string, body: Json): Promise<Res
   // Marks not read yet (a line picked among the others): read them now.
   const missing = lines.filter((l) => !parsed.marks[l.key])
   if (missing.length) {
-    const source = await loadSource(sb, imp.source_url, imp.source_path)
+    const source = await loadSource(sb, imp.source_url, pathsOf(imp))
     const got = await readMarks(sb, uid, source, parsed.categories,
       missing.map((l) => ({ ref: l.doc.ref, number: normNumber(l.couple.number) })))
     for (const m of got) parsed.marks[candidateKey(m.ref, m.number)] = m
@@ -465,12 +476,12 @@ async function assertDancer(sb: SupabaseClient, competitionId: string, uid: stri
 
 type ImportRow = {
   id: string; competition_id: string; user_id: string; status: string
-  source_url: string | null; source_path: string | null; candidates: unknown; parsed: unknown; shared_from: string | null
+  source_url: string | null; source_path: string | null; source_paths: string[] | null; candidates: unknown; parsed: unknown; shared_from: string | null
 }
 async function loadImport(sb: SupabaseClient, uid: string, id: unknown): Promise<ImportRow> {
   if (typeof id !== 'string' || !UUID.test(id)) throw new HttpError(400, 'Which import?')
   const { data } = await sb.from('competition_imports')
-    .select('id, competition_id, user_id, status, source_url, source_path, candidates, parsed, shared_from').eq('id', id).maybeSingle()
+    .select('id, competition_id, user_id, status, source_url, source_path, source_paths, candidates, parsed, shared_from').eq('id', id).maybeSingle()
   if (!data || data.user_id !== uid) throw new HttpError(404, 'Not found.')
   await assertDancer(sb, data.competition_id, uid)   // still a dancer of it
   return data as ImportRow
@@ -528,23 +539,42 @@ async function whoIsLookedFor(sb: SupabaseClient, competitionId: string, uid: st
 
 // ─── The document ───────────────────────────────────────────────────────────
 
-async function loadSource(sb: SupabaseClient, url: string | null, path: string | null): Promise<Source> {
-  if (path) {
-    const { data, error } = await sb.storage.from(BUCKET).download(path)
-    if (error || !data) throw new HttpError(404, 'The file could not be opened. Send it again.')
-    if (data.size > MAX_FILE_BYTES) throw new HttpError(413, 'This file is too large (20 MB at most).')
-    const bytes = new Uint8Array(await data.arrayBuffer())
-    const b64 = toBase64(bytes)
-    const ext = path.toLowerCase().split('.').pop() ?? ''
-    const type = (data.type || '').toLowerCase()
-    if (type === 'application/pdf' || ext === 'pdf' || isPdf(bytes)) return { kind: 'pdf', data: b64 }
-    const media = ext === 'png' || type === 'image/png' ? 'image/png'
-      : ext === 'webp' || type === 'image/webp' ? 'image/webp'
-      : ext === 'jpg' || ext === 'jpeg' || type === 'image/jpeg' ? 'image/jpeg' : null
-    if (media) return { kind: 'image', data: b64, media_type: media }
-    throw new HttpError(415, 'Send the results as a PDF or a photo.')
+/** The files of an import: source_paths when several, else source_path. */
+function pathsOf(r: { source_path: string | null; source_paths?: string[] | null }): string[] {
+  return r.source_paths?.length ? r.source_paths : r.source_path ? [r.source_path] : []
+}
+
+async function loadSource(sb: SupabaseClient, url: string | null, paths: string[]): Promise<Source> {
+  if (paths.length > 1) {
+    const files = await Promise.all(paths.map((p) => downloadFile(sb, p)))
+    if (files.reduce((n, f) => n + f.bytes.length, 0) > MAX_TOTAL_BYTES) {
+      throw new HttpError(413, 'These files are too large together (20 MB at most). Send fewer, or smaller ones.')
+    }
+    return { kind: 'many', parts: files.map((f) => fileSource(f.path, f.bytes, f.type)) }
+  }
+  if (paths.length === 1) {
+    const f = await downloadFile(sb, paths[0])
+    return fileSource(f.path, f.bytes, f.type)
   }
   return await fetchPages(url!)
+}
+
+async function downloadFile(sb: SupabaseClient, path: string): Promise<{ path: string; bytes: Uint8Array; type: string }> {
+  const { data, error } = await sb.storage.from(BUCKET).download(path)
+  if (error || !data) throw new HttpError(404, 'The file could not be opened. Send it again.')
+  if (data.size > MAX_FILE_BYTES) throw new HttpError(413, 'This file is too large (20 MB at most).')
+  return { path, bytes: new Uint8Array(await data.arrayBuffer()), type: (data.type || '').toLowerCase() }
+}
+
+function fileSource(path: string, bytes: Uint8Array, type: string): FileSource {
+  const b64 = toBase64(bytes)
+  const ext = path.toLowerCase().split('.').pop() ?? ''
+  if (type === 'application/pdf' || ext === 'pdf' || isPdf(bytes)) return { kind: 'pdf', data: b64 }
+  const media = ext === 'png' || type === 'image/png' ? 'image/png'
+    : ext === 'webp' || type === 'image/webp' ? 'image/webp'
+    : ext === 'jpg' || ext === 'jpeg' || type === 'image/jpeg' ? 'image/jpeg' : null
+  if (media) return { kind: 'image', data: b64, media_type: media }
+  throw new HttpError(415, 'Send the results as a PDF or a photo.')
 }
 
 const isPdf = (b: Uint8Array) => b.length > 4 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46
@@ -610,7 +640,18 @@ function decode(bytes: Uint8Array, type: string): string {
 }
 
 /** The document block, cached: both reads of the same document share it. */
-function documentBlock(s: Source): Json {
+/** The document as content blocks; several files: one block each, cached once (after the last). */
+function documentBlocks(s: Source): Json[] {
+  if (s.kind !== 'many') return [documentBlock(s)]
+  const blocks = s.parts.map((p) => {
+    const { cache_control: _c, ...b } = documentBlock(p) as Json & { cache_control?: unknown }
+    return b
+  })
+  blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: { type: 'ephemeral' } }
+  return blocks
+}
+
+function documentBlock(s: Exclude<Source, { kind: 'many' }>): Json {
   const cache_control = { type: 'ephemeral' }
   if (s.kind === 'pdf') return { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: s.data }, cache_control }
   if (s.kind === 'image') return { type: 'image', source: { type: 'base64', media_type: s.media_type, data: s.data }, cache_control }
@@ -767,7 +808,7 @@ async function ask<T>(sb: SupabaseClient, uid: string, source: Source, task: str
       model: MODEL,
       max_tokens: maxTokens,
       system: SYSTEM,
-      messages: [{ role: 'user', content: [documentBlock(source), { type: 'text', text: task }] }],
+      messages: [{ role: 'user', content: [...documentBlocks(source), { type: 'text', text: task }] }],
       output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
       fallbacks: 'default',
       betas: ['server-side-fallback-2026-07-01'],
