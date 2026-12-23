@@ -102,3 +102,31 @@ export function isAdminEmail(email) {
 export function isAdminReviewer(user) {
   return isAdminEmail(user?.email);
 }
+
+// Competitions · My progress (CP-S-Progress-Trends, CP-C-Progress): trends,
+// arrows and the dance groups ("Dances", "To watch") are built but stay off
+// until switched on here (decision 2026-12-12).
+export const COMPETITION_TRENDS_ENABLED = false;
+
+// ─── Competitions: early access ──────────────────────────────────────────
+// The competition screens show (with demonstration data) only to these
+// accounts: the demo/presentation accounts and the people trying them.
+// Everyone else sees nothing new. No competition data is stored yet.
+const COMPETITIONS_ACCESS_EMAILS = new Set([
+  'viatteloic@gmail.com', // David Yates, the presentation coach
+  'loicstudent@useinbetween.com', // test student
+  'alexandralukey@gmail.com',
+  'testmarius@gmail.com', // Marius Iepure, Alexandra's Latin coach
+]);
+const COMPETITIONS_ACCESS_DOMAINS = ['@demo.useinbetween.com']; // David Yates' demo students
+
+// Real data (tables of migration 20261212a) instead of the demonstration data,
+// for the accounts above. Switched ON 2026-12-12 at Loïc's request, for the
+// early-access accounts only (privacy-policy text drafted the same day).
+export const COMPETITIONS_LIVE_DATA = true;
+
+export function hasCompetitionsAccess(email) {
+  const e = (email || '').trim().toLowerCase();
+  if (!e) return false;
+  return COMPETITIONS_ACCESS_EMAILS.has(e) || COMPETITIONS_ACCESS_DOMAINS.some((d) => e.endsWith(d));
+}

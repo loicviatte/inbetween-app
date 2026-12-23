@@ -52,6 +52,8 @@ import { StyleMenu } from '../../components/StyleTitle';
 import { Pulse, FadeIn } from '../../components/GroupSwitchSkeleton';
 import { useIntroOnce, RollNumber, IntroBarFill, AnimatedPath, useDrawOffset } from '../../components/motion/coachMotion';
 import { useCoachData } from '../../context/CoachDataContext';
+import { NextCompetitionCard } from '../../components/competitions/coach';
+import { useNextCompetition } from '../../components/competitions/data';
 import { daysAgo, dayLabel, agoLabel } from '../../utils/dates';
 
 // ─── Coach ▸ Student (Dome · DC-StudentDetail) ──────────────────────────────
@@ -443,6 +445,9 @@ function StudentDetailSkeleton({ name, onBack }) {
 // ── Screen ──────────────────────────────────────────────────────────────────
 export default function StudentDetailScreen({ route, navigation }) {
   const { studentId, studentName } = route.params;
+  // The student's next competition (CP-C-Student): none until the competition
+  // data is wired, so the page is unchanged today.
+  const nextCompetition = useNextCompetition(studentId);
   // Every other way in (a feed, a notification, a deep link) lands here: a
   // student still waiting on their age check turns the coach straight back.
   useEffect(() => {
@@ -954,6 +959,12 @@ export default function StudentDetailScreen({ route, navigation }) {
             </>
           ) : null}
           {focusSetting ? <FocusSettingRow setting={focusSetting} onPress={() => setSettingOpen(true)} /> : null}
+
+          {/* ── Competitions: one card, after the focus points ── */}
+          <NextCompetitionCard
+            next={nextCompetition}
+            onPress={() => navigation.navigate('CoachStudentCompetitions', { studentId, studentName })}
+          />
 
           {/* ── Practice since the last private, down to the lesson ── */}
           <SectionTitle

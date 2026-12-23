@@ -44,6 +44,9 @@ import { dayLabel } from '../utils/dates';
 import { lessonPrep } from '../components/lessons/lessonReadiness';
 import NotReadySheet from '../components/lessons/NotReadySheet';
 import { lessonFocusCount, isCoupleLessonItem, getCoupleLessonFocusCounts } from '../components/lessons/lessonFocusPoints';
+import { CpSection, CpCard, Divider, DateBadge, Pill } from '../components/competitions/parts';
+import { ChevronRightIcon } from '../components/competitions/icons';
+import { useCalendarCompetitions } from '../components/competitions/data';
 
 const LOG_CACHE_KEY = '@cache_log';
 const SKIP_ADD_REMINDER_KEY = '@skip_add_class_reminder';
@@ -348,13 +351,16 @@ function EmptyState({ title, body, action, style }) {
 // into a tab around the button (DL-Cal-A). Drawn as one path at screen width.
 const CAL_TAB = 60; // the tab's height above the card body
 const CAL_ROW = 44;
+const CAL_KEY = 31; // the Lesson / Competition key under the days
 function calendarShape(w, h) {
   return `M 28 ${CAL_TAB} L ${w - 62} ${CAL_TAB} A 14 14 0 0 0 ${w - 48} ${CAL_TAB - 14} L ${w - 48} 24 `
     + `A 24 24 0 0 1 ${w} 24 L ${w} ${h - 28} A 28 28 0 0 1 ${w - 28} ${h} L 28 ${h} `
     + `A 28 28 0 0 1 0 ${h - 28} L 0 ${CAL_TAB + 28} A 28 28 0 0 1 28 ${CAL_TAB} Z`;
 }
 
-function LessonCalendar({ month, canPrev, canNext, onPrev, onNext, lessons, day, onDay }) {
+// `comps` (competitions, CP-S-Calendar): a competition day is a square, a
+// lesson stays round; a month with one gets the Lesson / Competition key.
+function LessonCalendar({ month, canPrev, canNext, onPrev, onNext, lessons, day, onDay, comps = [] }) {
   const { width: winW } = useWindowDimensions();
   const year = month.getFullYear();
   const m = month.getMonth();
@@ -371,9 +377,16 @@ function LessonCalendar({ month, canPrev, canNext, onPrev, onNext, lessons, day,
   }
   const cells = [...Array(lead).fill(null), ...Array.from({ length: daysIn }, (_, i) => i + 1)];
   while (cells.length % 7) cells.push(null);
+  const compDays = new Map();
+  for (const c of comps) {
+    for (let t = new Date(`${c.start}T12:00:00`); t <= new Date(`${c.end}T12:00:00`); t.setDate(t.getDate() + 1)) {
+      if (t.getFullYear() === year && t.getMonth() === m) compDays.set(t.getDate(), c);
+    }
+  }
+  const withKey = compDays.size > 0;
 
   const w = winW - Dome.side * 2;
-  const h = CAL_TAB + 8 + 44 + 22 + (cells.length / 7) * CAL_ROW + 12;
+  const h = CAL_TAB + 8 + 44 + 22 + (cells.length / 7) * CAL_ROW + 12 + (withKey ? CAL_KEY : 0);
   const path = calendarShape(w, h);
 
   return (
@@ -417,6 +430,16 @@ function LessonCalendar({ month, canPrev, canNext, onPrev, onNext, lessons, day,
             const priv = items.some((l) => isPrivateLesson(l.lesson_type));
             const on = day === d;
             const today = isThisMonth && d === now.getDate();
+            const comp = compDays.get(d);
+            if (comp && !has) {
+              return (
+                <View key={d} style={cal.cellSlot} accessible accessibilityLabel={`${MONTH_FULL[m]} ${d}, ${comp.name}`}>
+                  <View style={[cal.cell, cal.cellComp]}>
+                    <Text style={[cal.cellNum, cal.cellNumHas]} allowFontScaling={false}>{d}</Text>
+                  </View>
+                </View>
+              );
+            }
             return (
               <View key={d} style={cal.cellSlot}>
                 <TouchableOpacity
@@ -436,13 +459,19 @@ function LessonCalendar({ month, canPrev, canNext, onPrev, onNext, lessons, day,
             );
           })}
         </View>
+        {withKey ? (
+          <View style={cal.compKey}>
+            <View style={cal.keyItem}><View style={cal.keyLesson} /><Text style={cal.compKeyTxt}>Lesson</Text></View>
+            <View style={cal.keyItem}><View style={cal.keyComp} /><Text style={cal.compKeyTxt}>Competition</Text></View>
+          </View>
+        ) : null}
       </View>
     </View>
   );
 }
 
 // Under the calendar: how many, the dot key, or back to the whole month.
-function CalendarListHead({ title, day, onWhole }) {
+function CalendarListHead({ title, day, onWhole, noKey = false }) {
   return (
     <View style={cal.listHead}>
       <Text style={[DomeText.h2, { flex: 1 }]} numberOfLines={1}>{title}</Text>
@@ -450,7 +479,7 @@ function CalendarListHead({ title, day, onWhole }) {
         <TouchableOpacity onPress={onWhole} hitSlop={{ top: 12, bottom: 12, left: 12, right: 8 }} accessibilityRole="button">
           <Text style={DomeText.link}>Show whole month</Text>
         </TouchableOpacity>
-      ) : (
+      ) : noKey ? null : (
         <View style={cal.key}>
           <View style={cal.keyItem}><View style={[cal.keyDot, { backgroundColor: Dome.gold }]} /><Text style={cal.keyTxt}>Group</Text></View>
           <View style={cal.keyItem}><View style={[cal.keyDot, { backgroundColor: Dome.blueSoft }]} /><Text style={cal.keyTxt}>Private</Text></View>
@@ -482,7 +511,9 @@ export default function LogScreen({ navigation, preview: previewProp }) {
   const [view, setView] = useState(preview?.view || 'list'); // 'list' | 'calendar' | 'notes'
   const [notReady, setNotReady] = useState(null);    // the lesson whose "Not ready yet" sheet is up
   const [filter, setFilter] = useState('all');       // 'all' | 'group' | 'private'
-  const [calMonth, setCalMonth] = useState(() => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), 1); });
+  // Competition days: a preview hands them in; otherwise early access only.
+  const liveCalComps = useCalendarCompetitions();
+  const [calMonth, setCalMonth] = useState(() => { const n = preview?.month ? new Date(preview.month) : new Date(); return new Date(n.getFullYear(), n.getMonth(), 1); });
   const [calDay, setCalDay] = useState(null);
   const [noteQuery, setNoteQuery] = useState('');
 
@@ -717,6 +748,14 @@ export default function LogScreen({ navigation, preview: previewProp }) {
     : calMonth;
   const nowMonth = (() => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), 1); })();
   const monthLessons = filtered.filter((l) => monthKey(new Date(l.created_at)) === monthKey(calMonth));
+  // Competitions in the month shown.
+  const monthComps = (preview?.competitions || liveCalComps).filter((c) => {
+    const a = new Date(`${c.start}T12:00:00`);
+    const b = new Date(`${c.end}T12:00:00`);
+    const first = new Date(calMonth.getFullYear(), calMonth.getMonth(), 1);
+    const last = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 0, 23);
+    return a <= last && b >= first;
+  });
   const q = noteQuery.trim().toLowerCase();
   const shownNotes = q
     ? notes.filter((n) => `${n.title || ''} ${n.content || ''}`.toLowerCase().includes(q))
@@ -933,8 +972,31 @@ export default function LogScreen({ navigation, preview: previewProp }) {
                   lessons={monthLessons}
                   day={calDay}
                   onDay={setCalDay}
+                  comps={monthComps}
                 />
+                {monthComps.length > 0 && calDay == null ? (
+                  <>
+                    <CpSection top={34} title={monthComps.length === 1 ? 'Competition' : 'Competitions'} right={monthComps.length === 1 ? monthComps[0].range : monthComps.length} />
+                    <CpCard>
+                      {monthComps.map((c, i) => (
+                        <React.Fragment key={c.id}>
+                          {i > 0 ? <Divider /> : null}
+                          <View style={s.compRow} accessible accessibilityLabel={`${c.name}. ${c.meta}. ${c.result || ''}`}>
+                            <DateBadge day={c.badge.day} month={c.badge.month} />
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <Text style={s.compName} numberOfLines={2}>{c.name}</Text>
+                              <Text style={s.compMeta} numberOfLines={2}>{c.meta}</Text>
+                              {c.result ? <View style={{ flexDirection: 'row', marginTop: 8 }}><Pill label={c.result} /></View> : null}
+                            </View>
+                            <ChevronRightIcon />
+                          </View>
+                        </React.Fragment>
+                      ))}
+                    </CpCard>
+                  </>
+                ) : null}
                 <CalendarListHead
+                  noKey={monthComps.length > 0}
                   title={calDay == null ? countLabel : `${MONTH_FULL[calMonth.getMonth()]} ${calDay} · ${plural(calShown.length, 'lesson')}`}
                   day={calDay}
                   onWhole={() => setCalDay(null)}
@@ -1104,6 +1166,9 @@ const s = StyleSheet.create({
   // Bottom room so the last row clears the round + button.
   feed: { paddingBottom: 96 },
   calScroll: { paddingBottom: 96 },
+  compRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingLeft: 16, paddingRight: 14, minHeight: 44 },
+  compName: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  compMeta: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2, marginTop: 2 },
   notesFeed: { paddingTop: 0, paddingBottom: 16 },
   pullLogo: { position: 'absolute', top: 14, left: 0, right: 0, alignItems: 'center' },
   empty: { alignSelf: 'stretch' },
@@ -1226,6 +1291,11 @@ const cal = StyleSheet.create({
   cellNum: { fontFamily: Fonts.regular, fontSize: 15, color: DAY_DIM, fontVariant: ['tabular-nums'] },
   cellNumHas: { fontFamily: Fonts.medium, color: Dome.fg1 },
   dot: { position: 'absolute', bottom: 4, width: 4, height: 4, borderRadius: 2 },
+  cellComp: { borderRadius: 10, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.75)' },
+  compKey: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 6, paddingTop: 12, paddingBottom: 2 },
+  keyLesson: { width: 12, height: 12, borderRadius: 6, backgroundColor: 'rgba(255,255,255,0.3)' },
+  keyComp: { width: 12, height: 12, borderRadius: 4, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.75)' },
+  compKeyTxt: { fontFamily: Fonts.regular, fontSize: 12.5, color: Dome.fg2 },
   listHead: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 24, paddingBottom: 10, paddingHorizontal: Dome.textSide },
   key: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   keyItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },

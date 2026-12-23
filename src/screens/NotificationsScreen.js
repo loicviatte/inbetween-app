@@ -34,6 +34,7 @@ const DOME_GLYPHS = {
   copy: () => <><Rect x="8" y="8" width="11.5" height="11.5" rx="2.5" /><Path d="M16 5.5A1.5 1.5 0 0 0 14.5 4h-8A2.5 2.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16" /></>,
   bars: () => <Path d="M5 19V11M12 19V5M19 19v-6" />,
   doc: () => <><Path d="M6.5 3.5h8l4 4v11a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z" /><Path d="M14.5 3.5v4h4M8.5 12.5h7M8.5 16.5h5" /></>,
+  trophy: () => <Path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7M10 17h4" />,
 };
 // Which drawn glyph a type takes in the dark list (others keep their Ionicon).
 const DOME_GLYPH_OF = {
@@ -45,6 +46,11 @@ const DOME_GLYPH_OF = {
   merge_request_student: 'copy',
   merge_request: 'copy',
   transcript_ready: 'doc',
+  competition_marks_saved: 'doc',
+  competition_debrief_due: 'trophy',
+  competition_added_by_partner: 'people',
+  competition_added_by_coach: 'trophy',
+  competition_plan_set: 'trophy',
   coach_request_accepted: 'check',
   age_check_adult_confirmed: 'check',
 };
@@ -117,6 +123,14 @@ const TYPE_META = {
   age_review_requested:    { group: 'coach', icon: 'person-circle-outline', cta: 'Review' },
   age_check_unlocked:      { group: 'coach', icon: 'lock-open-outline' },
   age_review_declined:     { group: 'coach', icon: 'lock-closed-outline' },
+  // Competitions (CP-S-Notifications). Lot 1 is design only: nothing sends
+  // these yet. A coach's "added for you" waits on the dancer: its "Review" is
+  // a gold pill, as drawn.
+  competition_added_by_coach:   { group: 'coach', icon: 'trophy-outline', cta: 'Review', pill: true },
+  competition_plan_set:         { group: 'coach', icon: 'trophy-outline' },
+  competition_added_by_partner: { group: 'other', icon: 'people-outline' },
+  competition_debrief_due:      { group: 'other', icon: 'trophy-outline' },
+  competition_marks_saved:      { group: 'other', icon: 'document-text-outline' },
 };
 const DEFAULT_META = { group: 'other', icon: 'notifications-outline' };
 
@@ -291,7 +305,10 @@ const swipeStyles = StyleSheet.create({
 
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
-export default function NotificationsScreen({ navigation }) {
+// `route.params.preview` (DEV only, src/dev/DevCompetitions): { notifications }
+// handed in instead of fetched — nothing is loaded or marked read.
+export default function NotificationsScreen({ navigation, route }) {
+  const preview = __DEV__ ? (route?.params?.preview || null) : null;
   const insets = useSafeAreaInsets();
   const domeTop = useDomeTop();
   // Dancers and coaches alike: the dark Dome look.
@@ -390,7 +407,15 @@ export default function NotificationsScreen({ navigation }) {
   }
 
   function handleNotificationPress(notif) {
-    markRead(notif);
+    if (!preview) markRead(notif);
+    if (notif.type?.startsWith('competition_')) {
+      const id = notif.data?.competition_id;
+      if (notif.type === 'competition_added_by_coach') navigation.navigate('CompetitionConfirm', { id });
+      else if (notif.type === 'competition_plan_set' || notif.type === 'competition_added_by_partner') navigation.navigate('CompetitionDetail', { id });
+      else if (notif.type === 'competition_debrief_due') navigation.navigate('CompetitionDebriefHub', { id });
+      else if (notif.type === 'competition_marks_saved') navigation.navigate('CompetitionMarks', { id });
+      return;
+    }
     if (notif.type === 'attendance_check' || notif.type === 'group_class_attendance') {
       if (!notif.data) return;
       const prior = getPriorAttendance(notif.data.class_input_id);
@@ -491,6 +516,13 @@ export default function NotificationsScreen({ navigation }) {
   }
 
   useEffect(() => {
+    if (preview) {
+      const list = preview.notifications || [];
+      setNotifications(list);
+      setUnreadIds(new Set(list.filter((n) => !n.read).map((n) => n.id)));
+      setLoading(false);
+      return;
+    }
     (async () => {
       try { await load({ first: true }); } catch {}
       setLoading(false);
@@ -513,6 +545,7 @@ export default function NotificationsScreen({ navigation }) {
 
   useEffect(() => {
     const unsub = navigation.addListener('focus', () => {
+      if (preview) return;
       refreshResponded();
       refreshCoachPending();
       refreshMergePending(notificationsRef.current).catch(() => {});
@@ -639,8 +672,8 @@ export default function NotificationsScreen({ navigation }) {
       >
         <View style={[dm.rowInner, !lookUnread && dm.rowRead]}>
           <View style={dm.tile}>
-            {fromCoach ? (
-              <Text style={dm.tileTxt}>{initialsOf(coachName)}</Text>
+            {fromCoach || notif.data?.from_name ? (
+              <Text style={dm.tileTxt}>{initialsOf(notif.data?.from_name || coachName)}</Text>
             ) : DOME_GLYPH_OF[notif.type] ? (
               <Glyph color={isActionable ? Dome.gold : Dome.fg1}>{DOME_GLYPHS[DOME_GLYPH_OF[notif.type]]()}</Glyph>
             ) : (
@@ -650,7 +683,13 @@ export default function NotificationsScreen({ navigation }) {
           <View style={dm.body}>
             <Text style={[dm.title, !lookUnread && dm.titleRead]} numberOfLines={2}>{notif.title}</Text>
             {!!notif.body && <Text style={dm.text} numberOfLines={2}>{notif.body}</Text>}
-            {cta ? <Text style={dm.cta}>{cta} →</Text> : null}
+            {cta && meta.pill ? (
+              <View style={dm.pillRow}>
+                <LinearGradient colors={[Dome.goldTop, Dome.gold]} style={dm.pill}>
+                  <Text style={dm.pillTxt}>{cta}</Text>
+                </LinearGradient>
+              </View>
+            ) : cta ? <Text style={dm.cta}>{cta} →</Text> : null}
           </View>
           <View style={dm.side}>
             <Text style={dm.time}>{time}</Text>
@@ -994,6 +1033,9 @@ const dm = StyleSheet.create({
   titleRead: { fontFamily: Fonts.regular },
   text: { fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 18, color: Dome.fg2 },
   cta: { marginTop: 3, fontFamily: Fonts.medium, fontSize: 13.5, color: Dome.gold },
+  pillRow: { flexDirection: 'row', marginTop: 4 },
+  pill: { height: 28, paddingHorizontal: 14, borderRadius: 14, justifyContent: 'center' },
+  pillTxt: { fontFamily: Fonts.semiBold, fontSize: 13.5, color: Dome.onGold },
   side: { flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 0 },
   time: { fontFamily: Fonts.regular, fontSize: 13, color: Dome.fg2 },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Dome.fg1 },

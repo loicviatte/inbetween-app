@@ -18,6 +18,7 @@ const GROUPS = {
   motion: () => require('./DevBonusMotion').default,
   more: () => require('./DevMoreFocus').default,
   morecoach: () => require('./DevMoreFocusCoach').default,
+  comp: () => require('./DevCompetitions').default,
 };
 
 export default function DevCouple(props) {

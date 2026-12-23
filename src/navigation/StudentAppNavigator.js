@@ -153,6 +153,21 @@ export default function StudentAppNavigator() {
           getComponent={() => require('../screens/invite/InviteLinkedScreen').default}
           options={{ animation: 'fade', presentation: 'fullScreenModal', contentStyle: { backgroundColor: '#06060c' } }}
         />
+        {/* Competitions (lot 1: design with demonstration data; nothing links here yet). */}
+        <Stack.Screen name="Competitions" getComponent={() => require('../screens/competitions/CompetitionsScreen').default} />
+        <Stack.Screen name="CompetitionDetail" getComponent={() => require('../screens/competitions/CompetitionDetailScreen').default} />
+        <Stack.Screen name="CompetitionAdd" getComponent={() => require('../screens/competitions/AddCompetitionScreen').default} options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="CompetitionConfirm" getComponent={() => require('../screens/competitions/ConfirmCompetitionScreen').default} />
+        <Stack.Screen name="CompetitionDebriefHub" getComponent={() => require('../screens/competitions/DebriefHubScreen').default} />
+        <Stack.Screen name="CompetitionDebrief" getComponent={() => require('../screens/competitions/DebriefScreen').default} />
+        <Stack.Screen name="CompetitionDebriefDone" getComponent={() => require('../screens/competitions/DebriefDoneScreen').default} />
+        <Stack.Screen name="CompetitionMarksAdd" getComponent={() => require('../screens/competitions/MarksFlowScreens').MarksAddScreen} />
+        <Stack.Screen name="CompetitionMarksLoading" getComponent={() => require('../screens/competitions/MarksFlowScreens').MarksLoadingScreen} />
+        <Stack.Screen name="CompetitionMarksMatch" getComponent={() => require('../screens/competitions/MarksFlowScreens').MarksMatchScreen} />
+        <Stack.Screen name="CompetitionMarksPick" getComponent={() => require('../screens/competitions/MarksFlowScreens').MarksPickScreen} />
+        <Stack.Screen name="CompetitionProgress" getComponent={() => require('../screens/competitions/ProgressScreens').StudentProgressScreen} />
+        <Stack.Screen name="ParentCompetitions" getComponent={() => require('../screens/competitions/ParentCompetitionsScreen').default} />
+        <Stack.Screen name="CompetitionMarks" getComponent={() => require('../screens/competitions/MarksScreen').default} />
         <Stack.Screen
           name="AttendanceConfirm"
           getComponent={() => require('../screens/AttendanceConfirmScreen').default}

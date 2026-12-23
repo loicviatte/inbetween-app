@@ -25,7 +25,7 @@ import { RollingNumber, reduceMotion, EASE } from '../components/motion/studentM
 import { DomeBackground, DomeCard, GlassIconButton, GoldButton, GhostButton, SectionHead, CoupleTone } from '../components/dome';
 import PairAvatars, { initialsOf } from '../components/couple/home/PairAvatars';
 import { PlayIcon, ReplayIcon, ArrowUpRight } from '../components/dome/icons';
-import { Dome, DomeType } from '../theme/dome';
+import { Dome, DomeType, DomeText } from '../theme/dome';
 import PullLogo, { usePullRefresh } from '../components/PullLogo';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -72,6 +72,11 @@ import { moreFocus, bonusPointsDone, markBonusSeen, respondLevelOffer } from '..
 import { legacyRings, cycleRings, ringsKey } from '../components/morefocus/rings';
 import { BonusTag, BonusFrame, BonusPill } from '../components/morefocus/BonusBits';
 import LevelSheet from '../components/morefocus/LevelSheet';
+import CountdownCard from '../components/competitions/CountdownCard';
+import { NextLessonIdeaCard } from '../components/competitions/progress';
+import { Pill } from '../components/competitions/parts';
+import { TrophyIcon } from '../components/competitions/icons';
+import { useHomeCompetition, useMyPlan, useMyNextIdea } from '../components/competitions/data';
 
 // The bonus unlock motion (src/components/motion/BonusUnlockMotion), built apart:
 // required defensively, Train simply goes without it if it fails to load.
@@ -260,7 +265,9 @@ const DOME_START = 120;                                   // ms after the data l
 const DOME_ARC_MS = 1100;                                 // arcs: 1200→2300 on the board
 const DOME_ROLL = { units: [DOME_START, 750], others: [DOME_START + 50, 500], samples: 6 };
 const DOME_MARK_DELAY = DOME_START + 1300;         // a newly drilled mark: 2500→3000
-const Dome3 = React.memo(function Dome3({ percent, rows, plus, fs100 = 66, onPress, disabled, label, animKey, introRef }) {
+// `plan` ({ done, total }): an accepted competition plan — the figure reads
+// "1 of 4 / plan points done" in place of the percentage (CP-S-Home-Plan).
+const Dome3 = React.memo(function Dome3({ percent, rows, plus, fs100 = 66, onPress, disabled, label, animKey, introRef, plan }) {
   const W = Dimensions.get('window').width;
   const k = W / 390;
   const H = 182 * k;
@@ -409,6 +416,12 @@ const Dome3 = React.memo(function Dome3({ percent, rows, plus, fs100 = 66, onPre
           })}
         </Svg>
       </View>
+      {plan ? (
+        <View style={[dm.figure, { top: (76 + 0.705 * 78 - 39) * k }]} pointerEvents="none">
+          <Text style={[dm.num, { fontSize: 78 * k, lineHeight: 78 * k }]} allowFontScaling={false}>{plan.done}</Text>
+          <Text style={[dm.pct, { fontSize: 28 * k, marginLeft: 10 }]} allowFontScaling={false}>of {plan.total}</Text>
+        </View>
+      ) : (
       <View style={[dm.figure, { top: figTop * k }]} pointerEvents="none">
         <RollingNumber
           ref={numRef}
@@ -424,11 +437,13 @@ const Dome3 = React.memo(function Dome3({ percent, rows, plus, fs100 = 66, onPre
           onLayout={(e) => setPctW(e.nativeEvent.layout.width)}
         >{plus ? <Text style={dm.plus}>+</Text> : null}{plus ? ' ' : ''}%</Text>
       </View>
-      <Text style={[dm.ready, { top: 158 * k }]} allowFontScaling={false}>ready</Text>
+      )}
+      <Text style={[dm.ready, { top: 158 * k }]} allowFontScaling={false}>{plan ? 'plan points done' : 'ready'}</Text>
     </TouchableOpacity>
   );
 }, (a, b) => a.percent === b.percent && a.disabled === b.disabled && a.label === b.label
   && a.onPress === b.onPress && a.animKey === b.animKey && a.plus === b.plus && a.fs100 === b.fs100
+  && a.plan?.done === b.plan?.done && a.plan?.total === b.plan?.total
   && ringsKey(a.rows) === ringsKey(b.rows));
 // Memoized on what it draws: its blurred SVG glow is costly to redraw, and the
 // Train tab re-renders for many unrelated reasons.
@@ -502,7 +517,9 @@ function DrillTicks({ done, target }) {
     </View>
   );
 }
-function FocusSlide({ width, height, couple, focus, done, target, action, who, bonus = false }) {
+// `planTag`: the pill a plan point carries during an accepted competition plan
+// ("UK Open plan · 1 of 4", CP-S-Home-Plan).
+function FocusSlide({ width, height, couple, focus, done, target, action, who, bonus = false, planTag }) {
   const full = target > 0 && done >= target;
   const frac = target > 0 ? Math.min(1, done / target) : 0;
   // The design says min(184, 100% - 132); its render shows the box ~26pt shorter
@@ -541,9 +558,11 @@ function FocusSlide({ width, height, couple, focus, done, target, action, who, b
       {couple && who ? (
         <PairAvatars initials={who.initials} size={24} label={`with ${who.partner}`} style={fc.who} />
       ) : null}
+      {planTag ? <Pill label={planTag} icon={<TrophyIcon size={13} color={Dome.link} />} style={fc.plan} /> : null}
       <Text style={[fc.title, bonus && { paddingRight: 84 }]} numberOfLines={2} accessibilityLabel={bonus ? `Bonus focus: ${focus.name}` : undefined}>{focus.name}</Text>
-      {focus.subtitle ? <Text style={fc.desc} numberOfLines={2}>{focus.subtitle}</Text> : null}
-      <View style={fc.foot}>
+      {/* A plan point's pill takes a row: on a short card its line runs to one. */}
+      {focus.subtitle ? <Text style={fc.desc} numberOfLines={planTag && (!height || height < 236) ? 1 : 2}>{focus.subtitle}</Text> : null}
+      <View style={[fc.foot, planTag && { paddingTop: 10 }]}>
         {target > 0 ? (
           <View style={fc.steps}>
             {target > TICKS_MAX ? (
@@ -693,6 +712,19 @@ export default function HomeScreen({ navigation, preview }) {
   const [levelSheet, setLevelSheet] = useState(null);
   const [levelBusy, setLevelBusy] = useState(false);
   const [unlockOn, setUnlockOn] = useState(false);
+  // Competitions (lot 1, design only): the countdown card and an accepted
+  // plan. Only a preview hands them in for now — the live Home is unchanged.
+  const [previewCard, setCompCard] = useState(null);
+  // Early access only (featureFlags.hasCompetitionsAccess): demo data.
+  const liveCompCard = useHomeCompetition();
+  const compCard = preview ? previewCard : liveCompCard;
+  const [previewPlan, setCompPlan] = useState(null);
+  const livePlan = useMyPlan();
+  const compPlan = preview ? previewPlan : livePlan;
+  // A lesson idea the coach accepted (CP-S-Home-Idea), in the same slot.
+  const [previewIdea, setCompIdea] = useState(null);
+  const liveIdea = useMyNextIdea();
+  const compIdea = preview ? previewIdea : liveIdea;
   const levelShownRef = useRef(null);
   const readinessLiveRef = useRef(false);
   const unlockPlayedRef = useRef(null);
@@ -1144,6 +1176,9 @@ export default function HomeScreen({ navigation, preview }) {
       setCoupleReadiness(preview.coupleReadiness || null);
       setLessons(preview.lessons || { solo: null, couple: null });
       setWeekActivity(preview.weekActivity || {});
+      setCompCard(preview.competitionCard || null);
+      setCompPlan(preview.competitionPlan || null);
+      setCompIdea(preview.lessonIdea || null);
       setUnseenAnswers(0);
       hasLoadedRef.current = true;
       setIsLoading(false);
@@ -1506,7 +1541,13 @@ export default function HomeScreen({ navigation, preview }) {
     ? moreSolo.bonus.map((b) => extraRows[b.focusPointId] || { id: b.focusPointId, name: b.name, subtitle: null })
     : [];
   const soloItems = isCouple ? [] : [...bonusItems, ...slotItems, ...baseExtra];
-  const items = [...coupleItems, ...soloItems];
+  const allItems = [...coupleItems, ...soloItems];
+  // An accepted competition plan: its points take the place of the others
+  // (rule 15). Only when they are among the dancer's points (never empty).
+  const planIds = compPlan?.pointIds;
+  const items = planIds?.length && allItems.some((f) => planIds.includes(f.id))
+    ? allItems.filter((f) => planIds.includes(f.id))
+    : allItems;
   // Which cards are the pair's (ids are uuids from two tables, never shared).
   const coupleIds = new Set(coupleItems.map((f) => f.id));
   // A session started on a focus that isn't among the cards (e.g. from All
@@ -1552,7 +1593,8 @@ export default function HomeScreen({ navigation, preview }) {
     waiting: { lead: `Waiting for ${coachFirst} to accept`, sub: 'Your focus points arrive once they accept you.' },
   };
   const bonusN = more.plus ? more.bonus.length : 0;
-  const lead = setupStep ? SETUP[setupStep].lead : focuses.length === 0
+  const lead = compPlan && !setupStep ? `${compPlan.total - compPlan.done} left before the ${compPlan.competitionName}`
+    : setupStep ? SETUP[setupStep].lead : focuses.length === 0
     ? (soloPending ? 'Your latest lesson is being reviewed' : 'Nothing to prepare yet')
     : bonusN > 0
       ? `You’re ready. ${plural(bonusN, 'bonus focus point')} unlocked`
@@ -1844,8 +1886,9 @@ export default function HomeScreen({ navigation, preview }) {
                 onPress={onDomePress}
                 animKey={`${shownMode}:${category || 'all'}`}
                 introRef={domeIntroRef}
+                plan={compPlan}
                 disabled={focuses.length === 0}
-                label={`${bonusN > 0 ? '100 plus percent' : `${sideReadiness?.percent ?? 0}%`} ready. ${lead}.${bonusN > 0 ? ` Bonus ${bonusPointsDone(more)} of ${bonusN} done.` : ''} Open readiness`}
+                label={compPlan ? `${compPlan.done} of ${compPlan.total} plan points done. ${lead}. Open readiness` : `${bonusN > 0 ? '100 plus percent' : `${sideReadiness?.percent ?? 0}%`} ready. ${lead}.${bonusN > 0 ? ` Bonus ${bonusPointsDone(more)} of ${bonusN} done.` : ''} Open readiness`}
               />
               <Text style={s.lead} numberOfLines={2}>{lead}</Text>
               {focuses.length === 0 || setupStep ? <Text style={s.sub} numberOfLines={3}>{sub}</Text> : null}
@@ -1871,7 +1914,17 @@ export default function HomeScreen({ navigation, preview }) {
               </View>
             ) : null}
 
-            <View style={[s.tiles, bonusN > 0 && { paddingTop: 16 }]}>
+            {compCard ? (
+              <CountdownCard
+                card={compCard}
+                onPress={() => (compCard.state === 'add'
+                  ? navigation.navigate('Competitions')
+                  : navigation.navigate(compCard.state === 'pending' ? 'CompetitionConfirm' : 'CompetitionDetail', { id: compCard.competitionId }))}
+              />
+            ) : null}
+            <NextLessonIdeaCard idea={compIdea} />
+
+            <View style={[s.tiles, bonusN > 0 && { paddingTop: 16 }, (compCard || compIdea) && { paddingTop: 10 }]}>
               <WeekTile
                 activity={weekActivity}
                 goal={weeklySessionGoal(user?.solo_practice_frequency)}
@@ -1889,12 +1942,29 @@ export default function HomeScreen({ navigation, preview }) {
 
             {items.length > 0 ? (
               <>
+                {compPlan ? (
+                  <View style={s.planHead}>
+                    <View style={s.planTitle}>
+                      <Text style={[DomeText.h2, { flexShrink: 1 }]} numberOfLines={1}>{compPlan.competitionName} plan</Text>
+                      <Pill label={`approved by ${compPlan.approvedBy}`} style={{ flexShrink: 0 }} />
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => navigation.navigate('AllFocusPoints', { category, tab: isCouple ? 'couple' : 'solo', canSwitch: showFilter })}
+                      hitSlop={{ top: 12, bottom: 12, left: 12, right: 8 }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`See all ${compPlan.total} plan points`}
+                    >
+                      <Text style={DomeText.link}>See all {compPlan.total}</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
                 <SectionHead
                   top={24}
                   title="Focus points"
                   link={`See all ${seeAllCount}`}
                   onLink={() => navigation.navigate('AllFocusPoints', { category, tab: isCouple ? 'couple' : 'solo', canSwitch: showFilter })}
                 />
+                )}
 
                 <ScrollView
                   key={carouselKey}
@@ -1930,6 +2000,7 @@ export default function HomeScreen({ navigation, preview }) {
                         target={target}
                         action={actionFor(f, i, target > 0 && done >= target)}
                         bonus={bonusIds.has(f.id)}
+                        planTag={compPlan ? `${compPlan.competitionName} plan · ${i + 1} of ${compPlan.total}` : undefined}
                       />
                     );
                   })}
@@ -1989,6 +2060,8 @@ const s = StyleSheet.create({
   ctaTxt: { fontFamily: Fonts.medium, fontSize: 15, color: Dome.gold },
   setup: { paddingHorizontal: Dome.side, paddingTop: 20 },
   tiles: { flexDirection: 'row', gap: 10, paddingHorizontal: Dome.side, paddingTop: 24 },
+  planHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 24, paddingBottom: 10, paddingHorizontal: Dome.textSide },
+  planTitle: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
 });
 
 // ─── Tiles (this week, last lesson) ───────────────────────────────────────────
@@ -2030,6 +2103,7 @@ const fc = StyleSheet.create({
   inner: { flex: 1, paddingTop: 22, paddingRight: 18, paddingBottom: 18, paddingLeft: 22 },
   corner: { position: 'absolute', right: 0, bottom: 0, width: 130 },
   who: { marginTop: -4, marginBottom: 10 },
+  plan: { marginBottom: 10 },
   title: { fontFamily: Fonts.medium, fontSize: 22, lineHeight: 27, color: Dome.fg1 },
   desc: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21, color: Dome.fg2, marginTop: 8, paddingRight: 6 },
   foot: { marginTop: 'auto', paddingTop: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },

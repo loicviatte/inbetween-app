@@ -19,6 +19,7 @@ const PRICING: Record<
   'claude-sonnet-4-5': { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 },
   'claude-haiku-4-5': { input: 0.8, output: 4, cacheWrite: 1, cacheRead: 0.08 },
   'claude-opus-4-7': { input: 15, output: 75, cacheWrite: 18.75, cacheRead: 1.5 },
+  'claude-opus-5-5': { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
   default: { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 },
 }
 
@@ -54,7 +55,14 @@ export type AnthropicCallArgs = {
   model: string
   max_tokens: number
   system?: string
-  messages: Array<{ role: string; content: string }>
+  /** Text, or content blocks (document / image / text with cache_control). */
+  messages: Array<{ role: string; content: string | Array<Record<string, unknown>> }>
+  /** Effort, structured output format… sent as-is. */
+  output_config?: Record<string, unknown>
+  /** Server-side refusal fallbacks ("default" routes by refusal category). Needs the beta below. */
+  fallbacks?: 'default' | Array<{ model: string }>
+  /** Beta headers; not sent in the body. */
+  betas?: string[]
 }
 
 export type LogContext = {
@@ -66,6 +74,7 @@ export type LogContext = {
 }
 
 export type AnthropicResponse = {
+  model?: string
   content?: Array<{ type: string; text?: string }>
   usage?: AnthropicUsage
   stop_reason?: string
@@ -90,8 +99,9 @@ export async function callAnthropic(
         'Content-Type': 'application/json',
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
+        ...(args.betas?.length ? { 'anthropic-beta': args.betas.join(',') } : {}),
       },
-      body: JSON.stringify(args),
+      body: JSON.stringify({ ...args, betas: undefined }),
     })
     if (!res.ok) {
       status = 'error'

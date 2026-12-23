@@ -13,7 +13,7 @@ import { ArrowUpRight } from '../../components/dome/icons';
 import { useCoachData } from '../../context/CoachDataContext';
 import { useDjiSync } from '../../context/DjiSyncContext';
 import { saveUserProfile } from '../../storage/storage';
-import { changeCoachStudio } from '../../storage/coachStorage';
+import { changeCoachStudio, getMyStudioSharing, setMyStudioSharing } from '../../storage/coachStorage';
 import { getMyCouples } from '../../storage/coupleStorage';
 import HoldToConfirm from '../../components/HoldToConfirm';
 import { logOutCoachWithChecks } from '../../services/logout';
@@ -24,10 +24,25 @@ import { HEALTH_CONSENT, healthConsentState, giveHealthConsent, withdrawHealthCo
 import { isLa367Enabled } from '../../services/la367';
 import { supabase } from '../../services/supabase/client';
 
-// The app's version, under Log out.
-const APP_VERSION = require('../../../app.json')?.expo?.version;
+// The app's version, under Log out: version, build and the OTA update in use.
+import { appVersionLine } from '../../utils/appVersion';
 
 // The style sheet's choices (as Stats ▸ Settings).
+// What the studio's dashboard (www.useinbetween.com/studio) sees of your students.
+const SHARING_CHOICES = [
+  {
+    key: 'private',
+    label: 'Numbers only',
+    sub: 'Your studio sees how many students you have and how they are doing overall. No names, no lesson dates.',
+  },
+  {
+    key: 'shares_details',
+    label: 'Names and progress',
+    sub: 'Your studio sees each student’s name, readiness, lessons and the topics you work on. Never recordings, transcripts or your notes.',
+  },
+];
+const SHARING_LABEL = { private: 'Numbers only', shares_details: 'Names and progress' };
+
 const STYLE_CHOICES = [
   { key: 'Latin', label: 'Latin', sub: 'Cha-cha, samba, rumba, paso doble, jive' },
   { key: 'Ballroom', label: 'Ballroom', sub: 'Waltz, tango, Viennese waltz, foxtrot, quickstep' },
@@ -39,7 +54,7 @@ export default function CoachSettingsScreen({ navigation, route }) {
   const djiPhase = useDjiSync()?.phase;
   const top = useDomeTop();
   const [accountOpen, setAccountOpen] = useState(false);
-  const [sheet, setSheet] = useState(null);          // 'style' | 'studio' | 'studioConfirm' | null
+  const [sheet, setSheet] = useState(null);          // 'style' | 'studio' | 'studioConfirm' | 'sharing' | null
   const [editStyle, setEditStyle] = useState('');
   const [editStudio, setEditStudio] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -50,6 +65,37 @@ export default function CoachSettingsScreen({ navigation, route }) {
   const [authUser, setAuthUser] = useState(null);
   useEffect(() => { supabase.auth.getUser().then(({ data }) => setAuthUser(data?.user ?? null), () => {}); }, []);
   const la367On = isLa367Enabled(authUser);
+
+  // The studio dashboard's view of this coach: read on open and after a studio change.
+  const [sharing, setSharing] = useState(null);
+  const [editSharing, setEditSharing] = useState('private');
+  const [sharingError, setSharingError] = useState('');
+  const studioId = user?.studio?.id || null;
+  useEffect(() => {
+    let live = true;
+    if (!studioId) { setSharing(null); return undefined; }
+    getMyStudioSharing().then((v) => { if (live) setSharing(v); }).catch(() => {});
+    return () => { live = false; };
+  }, [studioId]);
+  function openSharing() {
+    setEditSharing(sharing || 'private');
+    setSharingError('');
+    setSheet('sharing');
+  }
+  async function saveSharing() {
+    if (saving) return;
+    if (editSharing === (sharing || 'private')) { setSheet(null); return; }
+    setSaving(true);
+    setSharingError('');
+    try {
+      setSharing(await setMyStudioSharing(editSharing));
+      setSheet(null);
+    } catch (e) {
+      setSharingError(e.message || 'Nothing was changed. Check your connection and try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
 
   // The coach's own health-data permission. Withdrawing it stops them starting
   // a lesson at all — their voice is on every recording they make — and deletes
@@ -140,7 +186,7 @@ export default function CoachSettingsScreen({ navigation, route }) {
   }
 
   const initial = (user?.name || '').trim()[0]?.toUpperCase() || 'C';
-  const version = APP_VERSION;
+  const version = appVersionLine();
 
   return (
     <View style={{ flex: 1, backgroundColor: Dome.bg }}>
@@ -179,6 +225,9 @@ export default function CoachSettingsScreen({ navigation, route }) {
           <Group>
             <SettingRow icon="style" label="Dance style" value={user?.dance_style} onPress={openStyle} />
             <SettingRow icon="studio" label="Dance studio" value={user?.studio?.name} onPress={openStudio} />
+            {studioId ? (
+              <SettingRow icon="eye" label="Studio dashboard" value={SHARING_LABEL[sharing] || SHARING_LABEL.private} onPress={openSharing} />
+            ) : null}
           </Group>
 
           <Group>
@@ -205,7 +254,7 @@ export default function CoachSettingsScreen({ navigation, route }) {
           >
             <Text style={st.logoutText}>Log out</Text>
           </TouchableOpacity>
-          {version ? <Text style={st.version}>InBetween {version}</Text> : null}
+          {version ? <Text style={st.version} selectable>{version}</Text> : null}
         </ScrollView>
       </View>
 
@@ -259,6 +308,44 @@ export default function CoachSettingsScreen({ navigation, route }) {
             <GoldButton label={saving ? 'Saving…' : 'Save'} full height={58} onPress={saveStudio} disabled={saving} />
           </>
         )}
+        {sheet === 'sharing' && (
+          <>
+            <Text style={em.h1}>Studio dashboard</Text>
+            <Text style={em.lead}>
+              {user?.studio?.name || 'Your studio'} can follow how the studio is doing. You choose what it sees of your students.
+            </Text>
+            <View style={em.radios} accessibilityRole="radiogroup">
+              {SHARING_CHOICES.map((c) => {
+                const on = editSharing === c.key;
+                return (
+                  <DomeCard
+                    key={c.key}
+                    tone={on ? 'warm' : 'cool'}
+                    radius={26}
+                    style={[em.radio, on && em.radioOn]}
+                    contentStyle={em.radioIn}
+                    onPress={() => setEditSharing(c.key)}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`${c.label}. ${c.sub}${on ? '. Selected' : ''}`}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={em.radioLabel}>{c.label}</Text>
+                      <Text style={em.radioSub}>{c.sub}</Text>
+                    </View>
+                    {on ? (
+                      <View style={em.tickOn}><LineIcon size={13} color="#000000" strokeWidth={3.2} d="M5 12.5l4.5 4.5L19 7.5" /></View>
+                    ) : (
+                      <View style={em.tickOff} />
+                    )}
+                  </DomeCard>
+                );
+              })}
+            </View>
+            <Text style={[em.holdHint, { marginTop: -8, marginBottom: 18 }]}>Change it at any time. Moving to another studio sets it back to Numbers only.</Text>
+            {!!sharingError && <Text style={em.error}>{sharingError}</Text>}
+            <GoldButton label={saving ? 'Saving…' : 'Save'} full height={58} onPress={saveSharing} disabled={saving} />
+          </>
+        )}
         {sheet === 'studioConfirm' && (
           <>
             <Text style={em.h1}>Change studio?</Text>
@@ -298,6 +385,7 @@ const ICONS = {
   studio: <LineIcon d="M4.2 10.4L12 3.8l7.8 6.6v8.3a1.6 1.6 0 0 1-1.6 1.6H5.8a1.6 1.6 0 0 1-1.6-1.6zM9.5 20.3v-5.6h5v5.6" />,
   bell: <LineIcon d="M6 9a6 6 0 1 1 12 0c0 6.5 2.5 8 2.5 8h-17S6 15.5 6 9ZM10 20.5a2.2 2.2 0 0 0 4 0" />,
   mic: <LineIcon d="M12 3.5a2.8 2.8 0 0 1 2.8 2.8v5.4a2.8 2.8 0 0 1-5.6 0V6.3A2.8 2.8 0 0 1 12 3.5zM6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.5" />,
+  eye: <LineIcon d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"><Circle cx="12" cy="12" r="2.8" /></LineIcon>,
   heart: <LineIcon d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.3a4.3 4.3 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z" />,
 };
 

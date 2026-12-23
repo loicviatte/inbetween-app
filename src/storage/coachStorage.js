@@ -108,6 +108,26 @@ export async function changeCoachStudio(studioId) {
   return data;
 }
 
+// What the studio's dashboard sees of this coach's students: 'private' (numbers
+// only, the default) or 'shares_details' (names and progress). Null without a studio.
+export async function getMyStudioSharing() {
+  const { data: { user } = {} } = await supabase.auth.getUser();
+  if (!user?.id) return null;
+  const { data, error } = await supabase
+    .from('studio_coach_sharing')
+    .select('sharing')
+    .eq('coach_id', user.id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data?.sharing ?? null;
+}
+
+export async function setMyStudioSharing(sharing) {
+  const { data, error } = await supabase.rpc('coach_set_studio_sharing', { p_sharing: sharing });
+  if (error) throw new Error(error.message);
+  return data?.sharing ?? sharing;
+}
+
 // ─── Students ─────────────────────────────────────────────────────────────────
 
 // In-flight dedup: on a cold start BOTH CoachDataContext.loadAll AND
