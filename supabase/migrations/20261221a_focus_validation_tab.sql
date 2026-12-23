@@ -1,10 +1,10 @@
 -- ════════════════════════════════════════════════════════════════════════════
--- PROPOSAL — NOT APPLIED. Waiting for Loïc's go-ahead (page 13, focus point
+-- APPLIED to production 2026-12-23, with Loïc's go-ahead (page 13, focus point
 -- validation in the lesson's Focus points tab). Written against the
 -- production state read on 2026-12-21, not only against this folder.
 -- ════════════════════════════════════════════════════════════════════════════
 --
--- WHO: nobody, until a coach is added to public.focus_tab_coaches (section 0).
+-- WHO: David Yates only since 2026-12-23. Nobody else, until a coach is added to public.focus_tab_coaches (section 0).
 -- Everything below that changes a behaviour asks focus_tab_on(lesson) first, so
 -- the lessons, dancers and app of every other coach stay exactly as they are.
 --   Switch a coach on:   insert into focus_tab_coaches (coach_id)

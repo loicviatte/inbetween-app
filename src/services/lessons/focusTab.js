@@ -3,7 +3,7 @@
 //
 // On for the coaches listed in public.focus_tab_coaches (and for their dancers,
 // in their lessons); everyone else keeps the old tabs and the old Action
-// needed. Before migration 20261221a is applied the questions below fail, which
+// needed. On a database without migration 20261221a the questions below fail, which
 // also means "off": the app can ship first.
 //
 // A point, as the tab draws it:
