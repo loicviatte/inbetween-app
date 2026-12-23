@@ -207,7 +207,8 @@
       "./plugins/withWidgetVersionMatchesApp.js",
       "@bacons/apple-targets",
       "./plugins/withGradleMemory.js",
-      "./plugins/withPodsDeploymentTarget.js"
+      "./plugins/withPodsDeploymentTarget.js",
+      "./plugins/withLinkedSdk26.js"
     ],
     "extra": {
       "eas": {
