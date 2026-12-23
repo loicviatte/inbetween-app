@@ -13,6 +13,7 @@ import {
   BackHandler,
 } from 'react-native';
 import { Pressable } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Stop, Circle, Path } from 'react-native-svg';
@@ -50,6 +51,9 @@ import { supabase } from '../../services/supabase/client';
 import { RollNumber, Collapsible, isReduceMotion } from '../../components/motion/ActionNeededMotion';
 import CoupleValidateView, { pointToCheck } from '../../components/couple/coach/CoupleValidateView';
 import { AUDIENCE_LIVE, getPendingCoupleLessons, setFocusAudience } from '../../services/couple/coachAudience';
+import { FOCUS_TAB_LIVE, getLessonsToValidate } from '../../services/lessons/focusTab';
+import { LessonsToValidate, ListHead, NeedYouHead } from '../../components/coach/LessonsToValidate';
+import { QuestionRow } from '../../components/coach/QuestionRow';
 import { PlanTodoCard, DeletedNoticeCard, IdeasTodoCard } from '../../components/competitions/coach';
 import { useCompetitionTodos } from '../../components/competitions/data';
 import { dismissNotice } from '../../components/competitions/live';
@@ -100,18 +104,32 @@ export default function ActionNeededScreen({ navigation, route }) {
   // each one for?" view, whose Back returns here. A notification naming a
   // lesson (route.params.classInputId) opens that lesson straight away.
   const [coupleLessons, setCoupleLessons] = useState([]);
-  const [coupleLessonsLoaded, setCoupleLessonsLoaded] = useState(!AUDIENCE_LIVE);
+  const [coupleLessonsLoaded, setCoupleLessonsLoaded] = useState(!AUDIENCE_LIVE || FOCUS_TAB_LIVE);
   const [openLessonId, setOpenLessonId] = useState(route?.params?.classInputId || null);
   const [coupleBusy, setCoupleBusy] = useState(false);
   const [editingCouplePoint, setEditingCouplePoint] = useState(null); // { point, apply }
   const loadCoupleLessons = useCallback(() => {
-    if (!AUDIENCE_LIVE) return;
+    if (!AUDIENCE_LIVE || FOCUS_TAB_LIVE) return;
     getPendingCoupleLessons()
       .then(setCoupleLessons)
       .catch(() => setCoupleLessons([]))
       .finally(() => setCoupleLessonsLoaded(true));
   }, []);
   useEffect(() => { loadCoupleLessons(); }, [loadCoupleLessons]);
+  // Design page 13: one line per lesson, reviewed in the lesson itself. Off
+  // until its migration is applied; then the cards above stay empty.
+  const [lessons, setLessons] = useState([]);
+  const [lessonsLoaded, setLessonsLoaded] = useState(!FOCUS_TAB_LIVE);
+  useFocusEffect(useCallback(() => {
+    if (!FOCUS_TAB_LIVE) return;
+    getLessonsToValidate().then(setLessons).catch(() => {}).finally(() => setLessonsLoaded(true));
+  }, []));
+  const openLesson = (l) => navigation.navigate('CoachClassDetail', { classId: l.classId, tab: 'focus' });
+  // A notification naming a lesson goes straight to it.
+  useEffect(() => {
+    if (FOCUS_TAB_LIVE && route?.params?.classInputId) navigation.replace('CoachClassDetail', { classId: route.params.classInputId, tab: 'focus' });
+  }, [route?.params?.classInputId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // A new deep link (same screen, new params) opens its lesson.
   useEffect(() => {
     if (route?.params?.classInputId) setOpenLessonId(route.params.classInputId);
@@ -195,8 +213,8 @@ export default function ActionNeededScreen({ navigation, route }) {
     setFpLoading(true);
     try {
       const [fps, coupleFps, qs, { data: merges }] = await Promise.all([
-        getPendingFocusPoints(null).catch(() => []),
-        getPendingCoupleFocusPoints().catch(() => []),
+        FOCUS_TAB_LIVE ? [] : getPendingFocusPoints(null).catch(() => []),
+        FOCUS_TAB_LIVE ? [] : getPendingCoupleFocusPoints().catch(() => []),
         getPendingQuestions().catch(() => []),
         supabase
           .from('merge_requests')
@@ -471,10 +489,10 @@ export default function ActionNeededScreen({ navigation, route }) {
     ...soloFPs.map((fp) => `fp-${fp.id}`),
     ...listCoupleFPs.map((fp) => `c-${fp.id}`),
   ];
-  const toValidateAll = validateKeys.length + lessonCards.length;
+  const toValidateAll = validateKeys.length + lessonCards.length + lessons.length;
   // …but the counts drop as soon as it is on its way out. A couple lesson
   // counts its points, as Home does (CoachDataContext · countToValidate).
-  const toValidate = validateKeys.filter((k) => leaving[k] !== 'gone').length + lessonPoints;
+  const toValidate = validateKeys.filter((k) => leaving[k] !== 'gone').length + lessonPoints + lessons.length;
   // Competitions (CP-C-Todo, CP-C-Deleted): none until the data is wired.
   const compTodos = useCompetitionTodos();
   const [seenDeleted, setSeenDeleted] = useState(new Set());
@@ -483,7 +501,7 @@ export default function ActionNeededScreen({ navigation, route }) {
   const otherWaiting = questions.length + mergeRequests.length + reconcileGroups.length
     + compTodos.plans.length + deletedShown.length + (compIdeas > 0 ? 1 : 0);
   const totalCount = toValidate + otherWaiting;
-  const loadingAny = fpLoading || !coupleLessonsLoaded;
+  const loadingAny = fpLoading || !coupleLessonsLoaded || !lessonsLoaded;
   const allClear = !loadingAny && toValidateAll + otherWaiting === 0;
   // The last card going takes the whole section with it.
   const validateClosing = validateKeys.length > 0 && lessonCards.length === 0
@@ -681,6 +699,18 @@ export default function ActionNeededScreen({ navigation, route }) {
               <BackPill label="Home" onPress={() => navigation.goBack()} />
             </View>
             {/* Hero: everything waiting, then what it is */}
+            {FOCUS_TAB_LIVE ? (
+              <NeedYouHead
+                total={loadingAny && totalCount === 0 ? '–' : totalCount}
+                stats={[
+                  [compTodos.plans.length, compTodos.plans.length === 1 ? 'plan to answer' : 'plans to answer'],
+                  [lessons.filter((l) => !l.flagged).length, 'to validate'],
+                  [lessons.filter((l) => l.flagged).length, 'to check'],
+                  [questions.length, questions.length === 1 ? 'question' : 'questions'],
+                  [otherCount, 'to tidy up'],
+                ]}
+              />
+            ) : (
             <View style={s.hero}>
               <View style={{ flexShrink: 1 }}>
                 <RollNumber
@@ -704,6 +734,7 @@ export default function ActionNeededScreen({ navigation, route }) {
                 ))}
               </View>
             </View>
+            )}
 
             {loadingAny && totalCount === 0 && (
               <Pulse>
@@ -739,7 +770,13 @@ export default function ActionNeededScreen({ navigation, route }) {
             )}
 
             {/* ── Focus points to validate ── */}
-            {toValidateAll > 0 && (
+            {lessons.length > 0 && (
+              <View onLayout={onSectionLayout('focus')}>
+                <ListHead title="To validate" count={lessons.length} />
+                <LessonsToValidate lessons={lessons} onOpen={openLesson} />
+              </View>
+            )}
+            {toValidateAll > lessons.length && (
               <Collapsible
                 closing={validateClosing}
                 onClosed={() => validateKeys.forEach(finishLeave)}
@@ -819,7 +856,39 @@ export default function ActionNeededScreen({ navigation, route }) {
             )}
 
             {/* ── Questions students asked ── */}
-            {questions.length > 0 && (
+            {FOCUS_TAB_LIVE && questions.length > 0 && (
+              <View onLayout={onSectionLayout('questions')}>
+                <ListHead title="Questions" count={questions.length} />
+                <DomeCard tone="cool" radius={26} style={s.card}>
+                  {questions.map((q, i) => {
+                    const { text, focusName } = splitFocusTag(q.message);
+                    return (
+                      <QuestionRow
+                        key={q.id}
+                        first={i === 0}
+                        name={q.studentName}
+                        text={text || q.message}
+                        when={daysAgoLabel(q.created_at)}
+                        onPress={() => {
+                          if (q.id !== activeQuestion?.id) setQuestionReply('');
+                          setActiveQuestion(q);
+                          setQuestionSheetVisible(true);
+                        }}
+                      >
+                        {focusName ? (
+                          <Pressable style={({ pressed }) => [s.fpx, pressed && { opacity: 0.6 }]} onPress={() => openQuestionFocus(q, focusName)} hitSlop={{ top: 8, bottom: 8 }} accessibilityRole="button" accessibilityLabel={`About ${focusName}`}>
+                            <View style={s.fpxDot} />
+                            <Text style={s.fpxT} numberOfLines={1}>{focusName}</Text>
+                            <Ionicons name="chevron-forward" size={12} color={Dome.fg3} />
+                          </Pressable>
+                        ) : null}
+                      </QuestionRow>
+                    );
+                  })}
+                </DomeCard>
+              </View>
+            )}
+            {!FOCUS_TAB_LIVE && questions.length > 0 && (
               <>
                 <View onLayout={onSectionLayout('questions')}>
                   <SectionHead title="Questions" count={questions.length} style={s.sectionHead} />

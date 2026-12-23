@@ -16,14 +16,14 @@ import { GoldButton, TopSheen } from './dome';
 
 // The Dome sheet surface (DC-Approval): a cool card — blue light top-left over
 // the card gradient — with rounded top corners and the glass rim. The coach
-// sheets (edit, decline, reconcile) sit on it.
+// sheets (edit, decline, reconcile) sit on it. `violet`: a couple's sheet.
 export const SHEET_OVERLAY = 'rgba(3,5,9,0.66)';
-export function SheetSurface({ radius = 32 }) {
+export function SheetSurface({ radius = 32, violet = false }) {
   const top = { borderTopLeftRadius: radius, borderTopRightRadius: radius };
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, top, { overflow: 'hidden' }]}>
       <LinearGradient
-        colors={[Dome.glassTop, Dome.cardMid, Dome.cardBottom]}
+        colors={violet ? ['#242432', '#171722', '#101018'] : [Dome.glassTop, Dome.cardMid, Dome.cardBottom]}
         locations={[0, 0.55, 1]}
         start={{ x: 0.37, y: 0 }}
         end={{ x: 0.63, y: 1 }}
@@ -32,9 +32,9 @@ export function SheetSurface({ radius = 32 }) {
       <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
         <Defs>
           <RadialGradient id="sheetCool" gradientUnits="userSpaceOnUse" cx="0" cy="0" rx="120" ry="120" fx="0" fy="0">
-            <Stop offset="0" stopColor="#4a6a9a" stopOpacity="0.42" />
-            <Stop offset="0.42" stopColor="#2e4670" stopOpacity="0.14" />
-            <Stop offset="0.7" stopColor="#2e4670" stopOpacity="0" />
+            <Stop offset="0" stopColor={violet ? '#7064be' : '#4a6a9a'} stopOpacity="0.42" />
+            <Stop offset="0.42" stopColor={violet ? '#463c82' : '#2e4670'} stopOpacity="0.14" />
+            <Stop offset="0.7" stopColor={violet ? '#463c82' : '#2e4670'} stopOpacity="0" />
           </RadialGradient>
         </Defs>
         <Rect x="0" y="0" width="100" height="100" fill="url(#sheetCool)" />

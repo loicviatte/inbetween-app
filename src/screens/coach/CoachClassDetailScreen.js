@@ -23,6 +23,9 @@ import { Dome, DomeText } from '../../theme/dome';
 import { DomeScreen, DomeCard, Glass, BackPill, Segmented, GoldButton, Initials } from '../../components/dome';
 import { ArrowUpRight } from '../../components/dome/icons';
 import { Pulse } from '../../components/GroupSwitchSkeleton';
+import { FOCUS_TAB_LIVE } from '../../services/lessons/focusTab';
+import CoachFocusTab from '../../components/lessons/focus/CoachFocusTab';
+import { useCoachData } from '../../context/CoachDataContext';
 import {
   getCoachClassDetail,
   setStudentAttendance,
@@ -422,6 +425,7 @@ function NotePickerModal({ visible, onClose, onSelect, onCreateNew }) {
 
 export default function CoachClassDetailScreen({ route, navigation }) {
   const { classId } = route.params;
+  const { refresh } = useCoachData();
   const insets = useSafeAreaInsets();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -724,6 +728,45 @@ export default function CoachClassDetailScreen({ route, navigation }) {
   // attendance edits takes the foot when there are any.
   const footBottom = Math.max(insets.bottom - 8, 14);
   const bottomPad = footBottom + 60 + 38;
+
+  // Design page 13: Summary / Focus points / Notes under a compact head;
+  // attendance moves behind a button. Off until its migration is applied.
+  if (FOCUS_TAB_LIVE) {
+    return (
+      <DomeScreen>
+        <CoachFocusTab
+          key={classId}
+          navigation={navigation}
+          detail={data}
+          reload={loadDetail}
+          onChanged={refresh}
+          title={title}
+          meta={[formatDay(cls.created_at), isPrivate ? 'Private' : isCouple ? 'Couple' : 'Group', !isPrivate && !isCouple ? null : cls.durationMin != null ? `${cls.durationMin} min` : null].filter(Boolean).join(' · ')}
+          backLabel={backLabel}
+          initialTab={isProcessing ? 'summary' : route.params?.tab}
+          notesCount={linkedNotes.length}
+        >
+          {(shown) => (
+            <>
+              <ScrollView contentContainerStyle={{ paddingBottom: bottomPad }} style={{ marginTop: -14 }} showsVerticalScrollIndicator={false}>
+                {shown === 'summary' ? (
+                  <SummaryTab cls={cls} isProcessing={isProcessing} focusPoints={[]} focusCount={0} onOpenFocus={null} />
+                ) : (
+                  <NotesTab notes={linkedNotes} onOpen={(n) => navigation.navigate('CoachNoteDetail', { noteId: n.id })} onUnlink={handleUnlinkNote} />
+                )}
+              </ScrollView>
+              {shown === 'notes' ? (
+                <TouchableOpacity style={[s.noteBtn, { bottom: footBottom }]} onPress={() => setNotePickerOpen(true)} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Add a note to this lesson">
+                  <Glass radius={30} style={s.noteBtnIn}><PlusIcon /><Text style={s.noteBtnTxt}>Note</Text></Glass>
+                </TouchableOpacity>
+              ) : null}
+            </>
+          )}
+        </CoachFocusTab>
+        <NotePickerModal visible={notePickerOpen} onClose={() => setNotePickerOpen(false)} onSelect={handleLinkExistingNote} onCreateNew={handleCreateNoteForClass} />
+      </DomeScreen>
+    );
+  }
 
   return (
     <DomeScreen>
