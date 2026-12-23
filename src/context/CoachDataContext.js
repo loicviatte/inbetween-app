@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { getMyStudents, getCoachActivityFeed, getPendingCoachRequests, getCoachNotes, getPendingFocusPoints, getReconcileNeeded, getPendingQuestions, countToValidate } from '../storage/coachStorage';
-import { FOCUS_TAB_LIVE, getLessonsToValidate } from '../services/lessons/focusTab';
+import { coachFocusTabNow, getLessonsToValidate } from '../services/lessons/focusTab';
 import { getPendingCoupleFocusPoints } from '../storage/coupleStorage';
 import { getUser } from '../storage/storage';
 import { getNotifications } from '../storage/notificationsStorage';
@@ -114,7 +114,7 @@ export function CoachDataProvider({ children }) {
 
       // The same counts Action needed shows (a group focus point is one card):
       // Home, Students and Action needed all read these.
-      const focusCount = FOCUS_TAB_LIVE ? lessons.length : countToValidate(fps, coupleFps);
+      const focusCount = coachFocusTabNow() ? lessons.length : countToValidate(fps, coupleFps);
       const questionCount = (questions || []).length;
       const mergeCount = mergesRes?.count || 0;
       const reconcileCount = (reconcileGroups || []).length;

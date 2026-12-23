@@ -1,9 +1,10 @@
 // The Focus points tab of a lesson (design page 13): what the coach reviews,
 // approves group by group and sends, and what the dancer then finds.
 //
-// FOCUS_TAB_LIVE stays false until migration 20261221a_focus_validation_tab is
-// applied: everything here calls its columns and RPCs. While false the app
-// keeps the old Summary / Attendance / Notes tabs and the old Action needed.
+// On for the coaches listed in public.focus_tab_coaches (and for their dancers,
+// in their lessons); everyone else keeps the old tabs and the old Action
+// needed. Before migration 20261221a is applied the questions below fail, which
+// also means "off": the app can ship first.
 //
 // A point, as the tab draws it:
 //   { key, table, id, rowIds, name, subtitle, drill, offsetSec,
@@ -16,7 +17,27 @@ import { normalizeFocusName } from '../../utils/normalizeFocusName';
 import { markFocusAddedNotificationsReadForStudent } from '../../storage/coachStorage';
 import { markCoupleFocusAddedRead } from '../../storage/coupleStorage';
 
-export const FOCUS_TAB_LIVE = false;
+// Is the signed-in coach on the list? Asked once per account, then remembered;
+// a failed call is not remembered.
+let coachAnswer = { uid: null, on: null };
+export async function coachHasFocusTab() {
+  const { data } = await supabase.auth.getSession();
+  const uid = data?.session?.user?.id || null;
+  if (!uid) return false;
+  if (coachAnswer.uid === uid) return coachAnswer.on;
+  const { data: on, error } = await supabase.rpc('my_focus_tab');
+  if (error) return false;
+  coachAnswer = { uid, on: on === true };
+  return coachAnswer.on;
+}
+// The remembered answer: true, false, or null while unknown.
+export const coachFocusTabNow = () => coachAnswer.on;
+
+// Is this lesson reviewed the new way? (dancer's side: it depends on the coach)
+export async function lessonHasFocusTab(classId) {
+  const { data, error } = await supabase.rpc('focus_tab_on', { p_class: classId });
+  return !error && data === true;
+}
 
 const FP_COLS = 'id, user_id, guest_id, name, subtitle, drill, status, is_deleted, is_other, group_fp, shared_group_id, normalized_name, needs_check, student_flag, pending_audience, coach_approved_at, sent_at, lesson_offset_sec';
 const CFP_COLS = 'id, couple_id, name, subtitle, drill, status, is_deleted, is_other, needs_check, student_flag, student_flagged_by, pending_audience, coach_approved_at, sent_at, lesson_offset_sec';
@@ -197,7 +218,7 @@ export function isPresent(att) {
 // Lessons waiting on the coach, oldest first:
 //   { classId, kind, date, title, names: [..], toValidate, flagged, toSend }
 export async function getLessonsToValidate() {
-  if (!FOCUS_TAB_LIVE) return [];
+  if (!await coachHasFocusTab()) return [];
   const rows = await supabase.rpc('coach_action_needed').then(check) || [];
   const coupleIds = [...new Set(rows.map((r) => r.couple_id).filter(Boolean))];
   const couples = coupleIds.length

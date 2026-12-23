@@ -23,7 +23,7 @@ import { Dome, DomeText } from '../../theme/dome';
 import { DomeScreen, DomeCard, Glass, BackPill, Segmented, GoldButton, Initials } from '../../components/dome';
 import { ArrowUpRight } from '../../components/dome/icons';
 import { Pulse } from '../../components/GroupSwitchSkeleton';
-import { FOCUS_TAB_LIVE } from '../../services/lessons/focusTab';
+import { coachHasFocusTab } from '../../services/lessons/focusTab';
 import CoachFocusTab from '../../components/lessons/focus/CoachFocusTab';
 import { useCoachData } from '../../context/CoachDataContext';
 import {
@@ -434,9 +434,11 @@ export default function CoachClassDetailScreen({ route, navigation }) {
   const [studentPickerOpen, setStudentPickerOpen] = useState(false);
   const [notePickerOpen, setNotePickerOpen] = useState(false);
 
+  const [focusTab, setFocusTab] = useState(false);
   const loadDetail = useCallback(async () => {
     try {
-      const detail = await getCoachClassDetail(classId);
+      const [detail, on] = await Promise.all([getCoachClassDetail(classId), coachHasFocusTab().catch(() => false)]);
+      setFocusTab(on);
       setData(detail);
     } catch (err) {
       console.warn('[CoachClassDetail] load failed:', err);
@@ -730,8 +732,8 @@ export default function CoachClassDetailScreen({ route, navigation }) {
   const bottomPad = footBottom + 60 + 38;
 
   // Design page 13: Summary / Focus points / Notes under a compact head;
-  // attendance moves behind a button. Off until its migration is applied.
-  if (FOCUS_TAB_LIVE) {
+  // attendance moves behind a button. For the coaches it is switched on for.
+  if (focusTab) {
     return (
       <DomeScreen>
         <CoachFocusTab

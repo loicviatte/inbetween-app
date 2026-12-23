@@ -4,7 +4,14 @@
 -- production state read on 2026-12-21, not only against this folder.
 -- ════════════════════════════════════════════════════════════════════════════
 --
--- What changes, in product terms:
+-- WHO: nobody, until a coach is added to public.focus_tab_coaches (section 0).
+-- Everything below that changes a behaviour asks focus_tab_on(lesson) first, so
+-- the lessons, dancers and app of every other coach stay exactly as they are.
+--   Switch a coach on:   insert into focus_tab_coaches (coach_id)
+--                        select id from users where email = '…';
+--   Switch it off again: delete from focus_tab_coaches where coach_id = '…';
+--
+-- What changes for them, in product terms:
 --   · Approving no longer publishes. The coach approves a group (dancer A,
 --     dancer B, together; the student; the class), then taps Send: only Send
 --     makes the points `active` (and fires the existing student notification
@@ -27,6 +34,34 @@
 -- ════════════════════════════════════════════════════════════════════════════
 
 begin;
+
+-- ─── 0. For whom ────────────────────────────────────────────────────────────
+
+-- Its own table, not a column of users: people can update their own users row.
+-- RLS on and no policy: only the server and the functions below read it.
+create table if not exists public.focus_tab_coaches (
+  coach_id uuid primary key references public.users(id) on delete cascade,
+  added_at timestamptz not null default now()
+);
+alter table public.focus_tab_coaches enable row level security;
+revoke all on public.focus_tab_coaches from anon, authenticated;
+
+-- Is this lesson given by a coach on the list? (null lesson: no)
+create or replace function public.focus_tab_on(p_class uuid)
+returns boolean language sql stable security definer
+set search_path = public, pg_temp as $$
+  select exists (
+    select 1 from class_inputs ci join focus_tab_coaches t on t.coach_id in (ci.user_id, ci.reviewer_coach_id)
+     where ci.id = p_class
+  );
+$$;
+
+-- Is the caller a coach on the list?
+create or replace function public.my_focus_tab()
+returns boolean language sql stable security definer
+set search_path = public, pg_temp as $$
+  select exists (select 1 from focus_tab_coaches where coach_id = auth.uid());
+$$;
 
 -- ─── 1. Columns ─────────────────────────────────────────────────────────────
 
@@ -108,6 +143,9 @@ begin
   if current_user in ('postgres', 'service_role', 'supabase_admin') then
     return new;
   end if;
+  if not focus_tab_on(new.class_input_id) then
+    return new;
+  end if;
   -- A coach of this point may review it.
   if new.user_id is not null and coach_sees_focus(new.user_id, new.dance, new.class_input_id)
      and new.user_id is distinct from auth.uid() then
@@ -142,6 +180,7 @@ create policy focus_points_hide_unsent on public.focus_points
   using (
     status <> 'pending_coach'
     or student_flag is not null
+    or not focus_tab_on(class_input_id)
     or ((select auth.jwt()) ->> 'email') = admin_email()
     or (user_id is distinct from (select auth.uid())
         and not is_guardian_of(user_id)
@@ -153,13 +192,14 @@ create policy couple_focus_points_hide_unsent on public.couple_focus_points
   as restrictive for select to public
   using (
     status <> 'pending_coach'
+    or not focus_tab_on(class_input_id)
     or ((select auth.jwt()) ->> 'email') = admin_email()
     or coach_sees_couple_focus(couple_id, dance)
   );
 
 -- ─── 4. The dancer's "?" keeps the point with the dancer ────────────────────
--- Same function as in production, one branch changed: 'unsure' no longer
--- moves the point back to pending_coach (it used to vanish for the dancer).
+-- Same function as in production, one branch added: for a coach on the list,
+-- 'unsure' no longer moves the point back to pending_coach (it used to vanish for the dancer).
 -- It stays as it was, flagged; the lesson goes back to the coach's list.
 -- 'partner' and 'couple' are unchanged (the new app only offers "?").
 
@@ -226,10 +266,15 @@ begin
        set is_deleted = true, status = 'past',
            redirect_prev = redirect_prev || jsonb_build_object('couple_fp_id', v_cfp, 'couple_status', v_cstatus)
      where id = f.id;
-  else
-    -- CHANGED: status and deadline untouched; the point stays the dancer's.
+  elsif focus_tab_on(f.class_input_id) then
+    -- NEW: status and deadline untouched; the point stays the dancer's.
     update focus_points
        set student_flag = 'unsure', student_flagged_at = now(), needs_check = true
+     where id = f.id;
+  else
+    update focus_points
+       set status = 'pending_coach', coach_review_deadline = null,
+           student_flag = 'unsure', student_flagged_at = now(), needs_check = true
      where id = f.id;
   end if;
 
@@ -256,6 +301,9 @@ begin
         where c.id = cf.couple_id and c.unpaired_at is null and c.guest_id is null
           and v_me in (c.user_a_id, c.user_b_id)) then
     raise exception 'not your focus point' using errcode = '42501';
+  end if;
+  if not focus_tab_on(cf.class_input_id) then
+    raise exception 'Not available for this lesson.' using errcode = 'P0001';
   end if;
   if cf.is_deleted or cf.status not in ('active', 'past_candidate') or cf.student_flag is not null then
     raise exception 'This focus point was already sent.' using errcode = 'P0001';
@@ -628,7 +676,7 @@ returns trigger language plpgsql security definer
 set search_path = public, pg_temp as $$
 begin
   if new.attended and (tg_op = 'INSERT' or old.attended is distinct from true)
-     and was_at_lesson(new.class_input_id, new.student_id) then
+     and focus_tab_on(new.class_input_id) and was_at_lesson(new.class_input_id, new.student_id) then
     perform give_group_points(new.class_input_id, new.student_id);
   end if;
   return new;

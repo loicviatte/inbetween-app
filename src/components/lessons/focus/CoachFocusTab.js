@@ -1,4 +1,4 @@
-// The coach's lesson page once the Focus points tab is live (design page 13):
+// The coach's lesson page for a coach who has the Focus points tab (design page 13):
 // the compact head, Summary / Focus points / Notes, and — in a group lesson —
 // attendance behind the button top right. Loads the points, does the writing,
 // and stops the coach who leaves with everything approved but nothing sent.

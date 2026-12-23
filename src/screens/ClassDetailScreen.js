@@ -30,7 +30,7 @@ import { summaryFrom, isSummaryEmpty } from '../components/lessons/lessonSummary
 import { backLabelFor } from '../utils/backLabel';
 import NotReadySheet from '../components/lessons/NotReadySheet';
 import { lessonPrep } from '../components/lessons/lessonReadiness';
-import { FOCUS_TAB_LIVE, firstName } from '../services/lessons/focusTab';
+import { firstName, lessonHasFocusTab } from '../services/lessons/focusTab';
 import LessonHeader from '../components/lessons/focus/LessonHeader';
 import StudentFocusTab, { useStudentLessonFocus } from '../components/lessons/focus/StudentFocusTab';
 import { ownLessonFocusPoints, isCoupleLessonItem, getCoupleLessonFocusPoints } from '../components/lessons/lessonFocusPoints';
@@ -358,6 +358,7 @@ export default function ClassDetailScreen({ route, navigation }) {
       setCoveredQuestions(covered || []);
       if (!found) { setNotFound(true); return; }
       setNotFound(false);
+      setFocusTab(await lessonHasFocusTab(found.id).catch(() => false));
       setItem(found);
       if (lessonPrep(found)) setNotReady(true);
       if (isCoupleLessonItem(found)) {
@@ -370,8 +371,9 @@ export default function ClassDetailScreen({ route, navigation }) {
   const itemRef = useRef(null);
   itemRef.current = item;
 
-  // Design page 13: the timeline and cards. Off until its migration is applied.
-  const live = FOCUS_TAB_LIVE && !preview;
+  // Design page 13: the timeline and cards, when the lesson's coach has them.
+  const [focusTab, setFocusTab] = useState(false);
+  const live = focusTab && !preview;
   const lessonFocus = useStudentLessonFocus(item, live);
 
   // On every focus: a note added from here (NoteDetail) shows at once.

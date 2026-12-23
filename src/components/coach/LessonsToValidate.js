@@ -1,4 +1,4 @@
-// Action needed, once the Focus points tab is live (design page 13, row 5):
+// Action needed, for a coach who has the Focus points tab (design page 13, row 5):
 // one line per lesson, oldest first. A tap opens the lesson on Focus points.
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';

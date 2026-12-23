@@ -51,7 +51,7 @@ import { supabase } from '../../services/supabase/client';
 import { RollNumber, Collapsible, isReduceMotion } from '../../components/motion/ActionNeededMotion';
 import CoupleValidateView, { pointToCheck } from '../../components/couple/coach/CoupleValidateView';
 import { AUDIENCE_LIVE, getPendingCoupleLessons, setFocusAudience } from '../../services/couple/coachAudience';
-import { FOCUS_TAB_LIVE, getLessonsToValidate } from '../../services/lessons/focusTab';
+import { coachFocusTabNow, coachHasFocusTab, getLessonsToValidate } from '../../services/lessons/focusTab';
 import { LessonsToValidate, ListHead, NeedYouHead } from '../../components/coach/LessonsToValidate';
 import { QuestionRow } from '../../components/coach/QuestionRow';
 import { PlanTodoCard, DeletedNoticeCard, IdeasTodoCard } from '../../components/competitions/coach';
@@ -104,31 +104,35 @@ export default function ActionNeededScreen({ navigation, route }) {
   // each one for?" view, whose Back returns here. A notification naming a
   // lesson (route.params.classInputId) opens that lesson straight away.
   const [coupleLessons, setCoupleLessons] = useState([]);
-  const [coupleLessonsLoaded, setCoupleLessonsLoaded] = useState(!AUDIENCE_LIVE || FOCUS_TAB_LIVE);
+  const [coupleLessonsLoaded, setCoupleLessonsLoaded] = useState(!AUDIENCE_LIVE);
   const [openLessonId, setOpenLessonId] = useState(route?.params?.classInputId || null);
   const [coupleBusy, setCoupleBusy] = useState(false);
   const [editingCouplePoint, setEditingCouplePoint] = useState(null); // { point, apply }
-  const loadCoupleLessons = useCallback(() => {
-    if (!AUDIENCE_LIVE || FOCUS_TAB_LIVE) return;
+  const loadCoupleLessons = useCallback(async () => {
+    if (!AUDIENCE_LIVE) return;
+    if (await coachHasFocusTab().catch(() => false)) { setCoupleLessonsLoaded(true); return; }
     getPendingCoupleLessons()
       .then(setCoupleLessons)
       .catch(() => setCoupleLessons([]))
       .finally(() => setCoupleLessonsLoaded(true));
   }, []);
   useEffect(() => { loadCoupleLessons(); }, [loadCoupleLessons]);
-  // Design page 13: one line per lesson, reviewed in the lesson itself. Off
-  // until its migration is applied; then the cards above stay empty.
+  // Design page 13: one line per lesson, reviewed in the lesson itself, for
+  // the coaches it is switched on for; the cards above then stay empty.
+  const [focusTab, setFocusTab] = useState(coachFocusTabNow() === true);
   const [lessons, setLessons] = useState([]);
-  const [lessonsLoaded, setLessonsLoaded] = useState(!FOCUS_TAB_LIVE);
+  const [lessonsLoaded, setLessonsLoaded] = useState(coachFocusTabNow() === false);
   useFocusEffect(useCallback(() => {
-    if (!FOCUS_TAB_LIVE) return;
-    getLessonsToValidate().then(setLessons).catch(() => {}).finally(() => setLessonsLoaded(true));
+    coachHasFocusTab()
+      .then((on) => { setFocusTab(on); return on ? getLessonsToValidate().then(setLessons) : null; })
+      .catch(() => {})
+      .finally(() => setLessonsLoaded(true));
   }, []));
   const openLesson = (l) => navigation.navigate('CoachClassDetail', { classId: l.classId, tab: 'focus' });
   // A notification naming a lesson goes straight to it.
   useEffect(() => {
-    if (FOCUS_TAB_LIVE && route?.params?.classInputId) navigation.replace('CoachClassDetail', { classId: route.params.classInputId, tab: 'focus' });
-  }, [route?.params?.classInputId]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (focusTab && route?.params?.classInputId) navigation.replace('CoachClassDetail', { classId: route.params.classInputId, tab: 'focus' });
+  }, [focusTab, route?.params?.classInputId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A new deep link (same screen, new params) opens its lesson.
   useEffect(() => {
@@ -211,10 +215,11 @@ export default function ActionNeededScreen({ navigation, route }) {
 
   const loadData = useCallback(async () => {
     setFpLoading(true);
+    const byLesson = await coachHasFocusTab().catch(() => false);
     try {
       const [fps, coupleFps, qs, { data: merges }] = await Promise.all([
-        FOCUS_TAB_LIVE ? [] : getPendingFocusPoints(null).catch(() => []),
-        FOCUS_TAB_LIVE ? [] : getPendingCoupleFocusPoints().catch(() => []),
+        byLesson ? [] : getPendingFocusPoints(null).catch(() => []),
+        byLesson ? [] : getPendingCoupleFocusPoints().catch(() => []),
         getPendingQuestions().catch(() => []),
         supabase
           .from('merge_requests')
@@ -699,7 +704,7 @@ export default function ActionNeededScreen({ navigation, route }) {
               <BackPill label="Home" onPress={() => navigation.goBack()} />
             </View>
             {/* Hero: everything waiting, then what it is */}
-            {FOCUS_TAB_LIVE ? (
+            {focusTab ? (
               <NeedYouHead
                 total={loadingAny && totalCount === 0 ? '–' : totalCount}
                 stats={[
@@ -856,7 +861,7 @@ export default function ActionNeededScreen({ navigation, route }) {
             )}
 
             {/* ── Questions students asked ── */}
-            {FOCUS_TAB_LIVE && questions.length > 0 && (
+            {focusTab && questions.length > 0 && (
               <View onLayout={onSectionLayout('questions')}>
                 <ListHead title="Questions" count={questions.length} />
                 <DomeCard tone="cool" radius={26} style={s.card}>
@@ -888,7 +893,7 @@ export default function ActionNeededScreen({ navigation, route }) {
                 </DomeCard>
               </View>
             )}
-            {!FOCUS_TAB_LIVE && questions.length > 0 && (
+            {!focusTab && questions.length > 0 && (
               <>
                 <View onLayout={onSectionLayout('questions')}>
                   <SectionHead title="Questions" count={questions.length} style={s.sectionHead} />
