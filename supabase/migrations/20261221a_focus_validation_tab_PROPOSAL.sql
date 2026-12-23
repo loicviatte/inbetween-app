@@ -45,7 +45,14 @@ alter table public.focus_points
 alter table public.couple_focus_points
   add column if not exists coach_approved_at timestamptz,
   add column if not exists coach_approved_by uuid references public.users(id) on delete set null,
-  add column if not exists sent_at          timestamptz;
+  add column if not exists sent_at          timestamptz,
+  -- The "?" also exists on a together point (board r2-02): same meaning as on
+  -- focus_points, plus which of the two dancers asked.
+  add column if not exists student_flag       text check (student_flag is null or student_flag = 'unsure'),
+  add column if not exists student_flagged_at timestamptz,
+  add column if not exists student_flagged_by uuid references public.users(id) on delete set null,
+  add column if not exists pending_audience   text
+    check (pending_audience is null or pending_audience in ('keep', 'a', 'b', 'together'));
 
 -- Seconds into the lesson, from the AI's "MM:SS" (100 % filled on recorded
 -- lessons in production; null on lessons typed by hand, where the timeline
@@ -233,6 +240,45 @@ begin
    where x.id = f.id;
 end; $function$;
 
+-- 4b. The same "?" on a together point. The pair keeps it until the coach decides.
+create or replace function public.student_flag_together(p_focus uuid)
+returns void language plpgsql security definer
+set search_path = public, pg_temp as $$
+declare
+  v_me uuid := auth.uid();
+  cf couple_focus_points;
+begin
+  if v_me is null or is_parent_account(v_me) then
+    raise exception 'not your focus point' using errcode = '42501';
+  end if;
+  select * into cf from couple_focus_points where id = p_focus for update;
+  if not found or not exists (select 1 from couples c
+        where c.id = cf.couple_id and c.unpaired_at is null and c.guest_id is null
+          and v_me in (c.user_a_id, c.user_b_id)) then
+    raise exception 'not your focus point' using errcode = '42501';
+  end if;
+  if cf.is_deleted or cf.status not in ('active', 'past_candidate') or cf.student_flag is not null then
+    raise exception 'This focus point was already sent.' using errcode = 'P0001';
+  end if;
+  update couple_focus_points
+     set student_flag = 'unsure', student_flagged_at = now(), student_flagged_by = v_me, needs_check = true
+   where id = cf.id;
+end $$;
+
+-- Was this student at this group lesson? The coach's mark decides; without
+-- one, the student's own answer (both are kept, Loïc 2026-12-21).
+create or replace function public.was_at_lesson(p_class uuid, p_student uuid)
+returns boolean language sql stable security definer
+set search_path = public, pg_temp as $$
+  select case (select attendance from class_input_students
+                where class_input_id = p_class and student_id = p_student)
+           when 'yes' then true
+           when 'no'  then false
+           else coalesce((select attended from attendance_responses
+                           where class_input_id = p_class and student_id = p_student), false)
+         end;
+$$;
+
 -- ─── 5. Coach RPCs for the Focus points tab ─────────────────────────────────
 
 -- Is the caller the coach of this lesson? (recorded it, or named reviewer)
@@ -262,8 +308,8 @@ begin
 
   if p_target = 'together' then
     if exists (select 1 from couple_focus_points
-                where class_input_id = p_class and status = 'pending_coach'
-                  and is_deleted is not true and needs_check) then
+                where class_input_id = p_class and is_deleted is not true and needs_check
+                  and (status = 'pending_coach' or pending_audience is null and student_flag is not null)) then
       raise exception 'Choose who the red point is for first.' using errcode = 'P0001';
     end if;
     update couple_focus_points
@@ -292,8 +338,7 @@ end $$;
 -- 5b. Send. Everything approved and nothing red, or it refuses. Applies the
 -- answers to the dancers' "?" (pending_audience), then makes the approved
 -- points active: that fires the existing student notifications.
--- Group lessons: only students marked present (attendance_responses.attended,
--- by the student or by the coach — both kept, Loïc 2026-12-21) get them; the
+-- Group lessons: only students who were there (was_at_lesson) get them; the
 -- others' rows stay approved-not-sent and go out if they confirm later.
 create or replace function public.coach_send_lesson(p_class uuid)
 returns integer language plpgsql security definer
@@ -316,7 +361,8 @@ begin
                      or (student_flag is not null and pending_audience is null)))
      or exists (select 1 from couple_focus_points
               where class_input_id = p_class and is_deleted is not true
-                and status = 'pending_coach' and (coach_approved_at is null or needs_check)) then
+                and ((status = 'pending_coach' and (coach_approved_at is null or needs_check))
+                     or (student_flag is not null and pending_audience is null))) then
     raise exception 'Approve every point before sending.' using errcode = 'P0001';
   end if;
 
@@ -366,13 +412,29 @@ begin
     v_answered := v_answered + 1;
   end loop;
 
+  -- Same for a together point. Both dancers already had it: whoever keeps it
+  -- needs no new notification.
+  for r in select id, pending_audience from couple_focus_points
+            where class_input_id = p_class and pending_audience is not null loop
+    if r.pending_audience in ('a', 'b') then
+      v_moved := coach_set_focus_audience('couple_focus_points', r.id, r.pending_audience, true, null, null);
+      update focus_points
+         set coach_approved_at = now(), coach_approved_by = auth.uid(), sent_at = now()
+       where id = (v_moved ->> 'id')::uuid;
+    end if;
+    update couple_focus_points
+       set pending_audience = null, student_flag = null, student_flagged_by = null,
+           needs_check = false, sent_at = now()
+     where id = r.id;
+    v_answered := v_answered + 1;
+  end loop;
+
   update focus_points fp
      set status = 'active', sent_at = now(), coach_review_deadline = null
    where fp.class_input_id = p_class and fp.status = 'pending_coach'
      and fp.is_deleted is not true and fp.coach_approved_at is not null and fp.guest_id is null
      and (fp.group_fp is not true
-          or exists (select 1 from attendance_responses ar
-                      where ar.class_input_id = p_class and ar.student_id = fp.user_id and ar.attended));
+          or was_at_lesson(p_class, fp.user_id));
   get diagnostics v_n = row_count;
 
   update couple_focus_points
@@ -398,16 +460,22 @@ declare
   cf couple_focus_points;
 begin
   if p_table = 'couple_focus_points' then
-    -- Only the AI marks a together point red, always before Send.
     select * into cf from couple_focus_points where id = p_focus for update;
     if not found or not is_lesson_coach(cf.class_input_id) then
       raise exception 'not your lesson' using errcode = '42501';
     end if;
-    if p_audience not in ('a', 'b', 'together') then
-      raise exception 'audience must be a, b or together';
+    if p_audience not in ('a', 'b', 'together', 'keep') then
+      raise exception 'audience must be a, b, together or keep';
+    end if;
+    if cf.status <> 'pending_coach' then
+      update couple_focus_points
+         set pending_audience = p_audience, needs_check = false, coach_approved_at = now(),
+             coach_approved_by = auth.uid(), sent_at = null
+       where id = cf.id;
+      return;
     end if;
     update couple_focus_points set needs_check = false, audience_confidence = null where id = cf.id;
-    if p_audience <> 'together' then
+    if p_audience in ('a', 'b') then
       perform coach_set_focus_audience('couple_focus_points', cf.id, p_audience, false, null, null);
     end if;
     return;
@@ -475,15 +543,15 @@ set search_path = public, pg_temp as $$
   ),
   fp as (
     select f.class_input_id,
-           count(*) filter (where f.status = 'pending_coach' and f.coach_approved_at is null) as open_n,
+           -- a group point is one row per student: count it once
+           count(distinct coalesce(case when f.group_fp then f.shared_group_id end, f.id))
+             filter (where f.status = 'pending_coach' and f.coach_approved_at is null) as open_n,
            count(*) filter (where f.student_flag is not null and f.pending_audience is null) as flag_n,
            -- an absent student's group point is not "to send": it goes out
            -- by itself if they confirm (trigger in 5f)
            count(*) filter (where f.coach_approved_at is not null and f.sent_at is null
                               and (f.group_fp is not true
-                                   or exists (select 1 from attendance_responses ar
-                                               where ar.class_input_id = f.class_input_id
-                                                 and ar.student_id = f.user_id and ar.attended))) as unsent_n,
+                                   or was_at_lesson(f.class_input_id, f.user_id))) as unsent_n,
            array_agg(distinct f.user_id) filter (where f.user_id is not null) as students
       from focus_points f join mine m on m.id = f.class_input_id
      where f.is_deleted is not true and f.is_other is not true and f.guest_id is null
@@ -492,40 +560,76 @@ set search_path = public, pg_temp as $$
   ),
   cfp as (
     select f.class_input_id,
-           count(*) filter (where f.coach_approved_at is null) as open_n,
-           count(*) filter (where f.coach_approved_at is not null) as unsent_n
+           count(*) filter (where f.status = 'pending_coach' and f.coach_approved_at is null) as open_n,
+           count(*) filter (where f.student_flag is not null and f.pending_audience is null) as flag_n,
+           count(*) filter (where f.coach_approved_at is not null and f.sent_at is null) as unsent_n
       from couple_focus_points f join mine m on m.id = f.class_input_id
-     where f.is_deleted is not true and f.status = 'pending_coach'
+     where f.is_deleted is not true
+       and (f.status = 'pending_coach' or f.student_flag is not null or f.pending_audience is not null)
      group by f.class_input_id
   )
   select m.id, m.lesson_type, m.created_at, m.title, m.couple_id,
          coalesce(fp.students, '{}'),
          (coalesce(fp.open_n, 0) + coalesce(cfp.open_n, 0))::int,
-         coalesce(fp.flag_n, 0)::int,
-         (coalesce(fp.open_n, 0) + coalesce(cfp.open_n, 0) + coalesce(fp.flag_n, 0) = 0
+         (coalesce(fp.flag_n, 0) + coalesce(cfp.flag_n, 0))::int,
+         (coalesce(fp.open_n, 0) + coalesce(cfp.open_n, 0) + coalesce(fp.flag_n, 0) + coalesce(cfp.flag_n, 0) = 0
           and coalesce(fp.unsent_n, 0) + coalesce(cfp.unsent_n, 0) > 0)
     from mine m
     left join fp  on fp.class_input_id  = m.id
     left join cfp on cfp.class_input_id = m.id
    where coalesce(fp.open_n, 0) + coalesce(fp.flag_n, 0) + coalesce(fp.unsent_n, 0)
-       + coalesce(cfp.open_n, 0) + coalesce(cfp.unsent_n, 0) > 0
+       + coalesce(cfp.open_n, 0) + coalesce(cfp.flag_n, 0) + coalesce(cfp.unsent_n, 0) > 0
    order by m.created_at asc;
 $$;
 
--- 5f. A group student who confirms "I was there" after Send gets the points
--- the coach already approved and sent to the others.
+-- 5f. Who was at a group lesson, and what they get.
+-- Gives one student the lesson's group points: brings back the rows an earlier
+-- "absent" removed, copies them for a student added afterwards, and makes them
+-- active at once if the class already received them.
+create or replace function public.give_group_points(p_class uuid, p_student uuid)
+returns void language plpgsql security definer
+set search_path = public, pg_temp as $$
+declare
+  t focus_points;
+begin
+  for t in select distinct on (shared_group_id) * from focus_points
+            where class_input_id = p_class and group_fp and shared_group_id is not null
+              and is_deleted is not true and user_id is distinct from p_student
+            order by shared_group_id, (sent_at is not null) desc, created_at loop
+    if not exists (select 1 from focus_points where class_input_id = p_class
+                    and user_id = p_student and shared_group_id = t.shared_group_id) then
+      insert into focus_points (user_id, name, extracted_name, normalized_name, subtitle, context, drill, dance,
+        tier, category, status, class_input_id, source_class_input_id, first_timestamp, coach_review_deadline,
+        base_score, group_fp, shared_group_id, coach_approved_at, coach_approved_by)
+      values (p_student, t.name, t.extracted_name, t.normalized_name, t.subtitle, t.context, t.drill, t.dance,
+        t.tier, t.category, 'pending_coach', p_class, t.source_class_input_id, t.first_timestamp,
+        case when t.coach_approved_at is null then t.coach_review_deadline end,
+        t.base_score, true, t.shared_group_id, t.coach_approved_at, t.coach_approved_by);
+    else
+      update focus_points
+         set is_deleted = false, status = 'pending_coach', sent_at = null,
+             coach_approved_at = t.coach_approved_at, coach_approved_by = t.coach_approved_by
+       where class_input_id = p_class and user_id = p_student
+         and shared_group_id = t.shared_group_id and is_deleted;
+    end if;
+    if t.sent_at is not null then
+      update focus_points
+         set status = 'active', sent_at = now(), coach_review_deadline = null
+       where class_input_id = p_class and user_id = p_student and shared_group_id = t.shared_group_id
+         and status = 'pending_coach' and is_deleted is not true and coach_approved_at is not null;
+    end if;
+  end loop;
+end $$;
+revoke all on function public.give_group_points(uuid, uuid) from public, anon, authenticated;
+
+-- The student answers "I was there" (maybe after Send).
 create or replace function public.send_group_points_on_attendance()
 returns trigger language plpgsql security definer
 set search_path = public, pg_temp as $$
 begin
-  if new.attended and exists (select 1 from focus_points s
-                               where s.class_input_id = new.class_input_id
-                                 and s.group_fp and s.sent_at is not null) then
-    update focus_points
-       set status = 'active', sent_at = now(), coach_review_deadline = null
-     where class_input_id = new.class_input_id and user_id = new.student_id
-       and group_fp and status = 'pending_coach' and is_deleted is not true
-       and coach_approved_at is not null;
+  if new.attended and (tg_op = 'INSERT' or old.attended is distinct from true)
+     and was_at_lesson(new.class_input_id, new.student_id) then
+    perform give_group_points(new.class_input_id, new.student_id);
   end if;
   return new;
 end $$;
@@ -535,11 +639,50 @@ create trigger send_group_points_on_attendance
   after insert or update of attended on public.attendance_responses
   for each row execute function public.send_group_points_on_attendance();
 
+-- The coach's sheet: mark students present / absent, or add students as
+-- present. Absent takes back what was sent; what was not sent just waits.
+create or replace function public.coach_set_attendance(p_class uuid, p_students uuid[], p_value text)
+returns void language plpgsql security definer
+set search_path = public, pg_temp as $$
+declare
+  v uuid;
+begin
+  if not is_lesson_coach(p_class)
+     or not exists (select 1 from class_inputs where id = p_class and lesson_type = 'group') then
+    raise exception 'not your lesson' using errcode = '42501';
+  end if;
+  if p_value is null or p_value not in ('yes', 'no', 'pending') then
+    raise exception 'value must be yes, no or pending';
+  end if;
+  foreach v in array coalesce(p_students, '{}') loop
+    if not exists (select 1 from class_input_students where class_input_id = p_class and student_id = v)
+       and not exists (select 1 from coach_requests
+                        where coach_id = auth.uid() and student_id = v and status = 'accepted') then
+      raise exception 'not your student' using errcode = '42501';
+    end if;
+    insert into class_input_students (class_input_id, student_id, attendance)
+    values (p_class, v, p_value)
+    on conflict (class_input_id, student_id) do update set attendance = excluded.attendance;
+    if was_at_lesson(p_class, v) then
+      perform give_group_points(p_class, v);
+    else
+      update focus_points set is_deleted = true, status = 'past'
+       where class_input_id = p_class and user_id = v and group_fp
+         and is_deleted is not true and sent_at is not null;
+    end if;
+  end loop;
+end $$;
+
 revoke all on function public.coach_approve_group(uuid, text) from public, anon;
 revoke all on function public.coach_send_lesson(uuid)          from public, anon;
 revoke all on function public.coach_resolve_point(text, uuid, text) from public, anon;
 revoke all on function public.lesson_locked_points(uuid)       from public, anon;
 revoke all on function public.coach_action_needed()            from public, anon;
+revoke all on function public.coach_set_attendance(uuid, uuid[], text) from public, anon;
+revoke all on function public.student_flag_together(uuid)      from public, anon;
+revoke all on function public.was_at_lesson(uuid, uuid)        from public, anon, authenticated;
+grant execute on function public.coach_set_attendance(uuid, uuid[], text) to authenticated;
+grant execute on function public.student_flag_together(uuid)      to authenticated;
 grant execute on function public.coach_approve_group(uuid, text) to authenticated;
 grant execute on function public.coach_send_lesson(uuid)          to authenticated;
 grant execute on function public.coach_resolve_point(text, uuid, text) to authenticated;
