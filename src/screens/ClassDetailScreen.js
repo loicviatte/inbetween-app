@@ -30,6 +30,9 @@ import { summaryFrom, isSummaryEmpty } from '../components/lessons/lessonSummary
 import { backLabelFor } from '../utils/backLabel';
 import NotReadySheet from '../components/lessons/NotReadySheet';
 import { lessonPrep } from '../components/lessons/lessonReadiness';
+import { firstName, lessonHasFocusTab } from '../services/lessons/focusTab';
+import LessonHeader from '../components/lessons/focus/LessonHeader';
+import StudentFocusTab, { useStudentLessonFocus } from '../components/lessons/focus/StudentFocusTab';
 import { ownLessonFocusPoints, isCoupleLessonItem, getCoupleLessonFocusPoints } from '../components/lessons/lessonFocusPoints';
 
 // Skeleton bones on the dark ground.
@@ -154,17 +157,17 @@ function QuestionRow({ q }) {
 // frame. Until every tab is measured the selected tab draws its own pill.
 const TAB_FLEX = { summary: 1, focus: 1.35, notes: 0.9 };
 const PILL_EASE = Easing.bezier(0.3, 0.8, 0.2, 1);
-function TabLabel({ o, on }) {
+function TabLabel({ o, on, soft }) {
   return (
     <Text style={[s.tabText, on && s.tabTextOn]} numberOfLines={1}>
       {o.label}
       {o.badge != null ? (
-        <Text style={[s.tabBadge, on && { color: '#000000' }]}>{` ${o.badge}`}</Text>
+        <Text style={[s.tabBadge, on && { color: soft ? '#6A6A6A' : '#000000' }]}>{` ${o.badge}`}</Text>
       ) : null}
     </Text>
   );
 }
-function LessonTabs({ options, value, onChange, reduceMotion }) {
+function LessonTabs({ options, value, onChange, reduceMotion, softBadge }) {
   const [frames, setFrames] = useState({});
   const index = Math.max(0, options.findIndex((o) => o.key === value));
   const pos = useRef(new Animated.Value(index)).current;
@@ -203,7 +206,7 @@ function LessonTabs({ options, value, onChange, reduceMotion }) {
             const f = frames[o.key];
             return (
               <View key={o.key} style={[s.tab, { position: 'absolute', top: 0, left: f.x, width: f.w, height: f.h }]}>
-                <TabLabel o={o} on />
+                <TabLabel o={o} on soft={softBadge} />
               </View>
             );
           })}
@@ -225,7 +228,7 @@ function LessonTabs({ options, value, onChange, reduceMotion }) {
             accessibilityState={{ selected: on }}
             style={[s.tab, { flex: TAB_FLEX[o.key] || 1 }, on && !measured && s.tabOn]}
           >
-            <TabLabel o={o} on={on && !measured} />
+            <TabLabel o={o} on={on && !measured} soft={softBadge} />
           </TouchableOpacity>
         );
       })}
@@ -275,6 +278,19 @@ function LinkedNoteCard({ note, onPress }) {
       </View>
     </DomeCard>
   );
+}
+
+// A tab with its own frame fades in once it is on screen: started any earlier,
+// the native driver has no view to animate and it could stay invisible.
+function FadeIn({ off, children }) {
+  const v = useRef(new Animated.Value(off ? 1 : 0)).current;
+  useEffect(() => {
+    if (off) return undefined;
+    const a = Animated.timing(v, { toValue: 1, duration: 220, easing: Easing.out(Easing.quad), useNativeDriver: true });
+    a.start();
+    return () => a.stop();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return <Animated.View style={{ flex: 1, opacity: v }}>{children}</Animated.View>;
 }
 
 // ─── Main screen ──────────────────────────────────────────────────────
@@ -342,6 +358,7 @@ export default function ClassDetailScreen({ route, navigation }) {
       setCoveredQuestions(covered || []);
       if (!found) { setNotFound(true); return; }
       setNotFound(false);
+      setFocusTab(await lessonHasFocusTab(found.id).catch(() => false));
       setItem(found);
       if (lessonPrep(found)) setNotReady(true);
       if (isCoupleLessonItem(found)) {
@@ -353,6 +370,11 @@ export default function ClassDetailScreen({ route, navigation }) {
   }
   const itemRef = useRef(null);
   itemRef.current = item;
+
+  // Design page 13: the timeline and cards, when the lesson's coach has them.
+  const [focusTab, setFocusTab] = useState(false);
+  const live = focusTab && !preview;
+  const lessonFocus = useStudentLessonFocus(item, live);
 
   // On every focus: a note added from here (NoteDetail) shows at once.
   useFocusEffect(useCallback(() => { load(); }, [inputId])); // eslint-disable-line react-hooks/exhaustive-deps
@@ -439,14 +461,55 @@ export default function ClassDetailScreen({ route, navigation }) {
     isCoupleLesson ? null : (isRecorded ? 'Recorded' : 'Manual input'),
   ].filter(Boolean).join(' · ');
   const lessonSummary = summaryFrom(item);
+  const liveCount = lessonFocus.lesson ? lessonFocus.lesson.points.length : focusTotal;
+  const tabsOf = (n) => [
+    { key: 'summary', label: 'Summary' },
+    { key: 'focus', label: 'Focus points', badge: n > 0 ? n : null },
+    { key: 'notes', label: 'Notes', badge: linkedNotes.length > 0 ? linkedNotes.length : null },
+  ];
+  const liveHead = live ? (
+    <>
+      <LessonHeader
+        title={title}
+        coachName={firstName(teacherDisplay)}
+        meta={[
+          formatDate(item.created_at),
+          isCoupleLesson ? 'Couple' : isPrivateLesson(item.lesson_type) ? 'Private' : 'Group',
+          lessonFocus.lesson?.durationMin && isPrivateLesson(item.lesson_type) ? `${lessonFocus.lesson.durationMin} min` : null,
+        ].filter(Boolean).join(' · ')}
+        backLabel={backLabel}
+        onBack={() => navigation.goBack()}
+      />
+      <View style={{ paddingHorizontal: Dome.side, paddingTop: 15, paddingBottom: 14 }}>
+        <LessonTabs softBadge value={activeTab} onChange={changeTab} reduceMotion={reduceMotion} options={tabsOf(liveCount)} />
+      </View>
+    </>
+  ) : null;
+  if (live && activeTab === 'focus') {
+    return (
+      <CoupleTone on={isCoupleLesson}>
+        <DomeScreen>
+          {liveHead}
+          <FadeIn off={reduceMotion}>
+            <StudentFocusTab focus={lessonFocus} coachName={firstName(teacherDisplay)} />
+          </FadeIn>
+          <NotReadySheet visible={notReady} lessonTitle={title} onClose={() => { setNotReady(false); navigation.goBack(); }} />
+        </DomeScreen>
+      </CoupleTone>
+    );
+  }
 
   return (
     <CoupleTone on={isCoupleLesson}>
     <DomeScreen>
+      {liveHead}
       <ScrollView
         contentContainerStyle={{ paddingBottom: bottomPad }}
         showsVerticalScrollIndicator={false}
+        style={live ? { marginTop: -14 } : null}
       >
+        {live ? null : (
+        <>
         {/* ── Back ── */}
         <View style={s.topBar}>
           <BackPill label={backLabel} onPress={() => navigation.goBack()} />
@@ -472,13 +535,11 @@ export default function ClassDetailScreen({ route, navigation }) {
             value={activeTab}
             onChange={changeTab}
             reduceMotion={reduceMotion}
-            options={[
-              { key: 'summary', label: 'Summary' },
-              { key: 'focus', label: 'Focus points', badge: focusTotal > 0 ? focusTotal : null },
-              { key: 'notes', label: 'Notes', badge: linkedNotes.length > 0 ? linkedNotes.length : null },
-            ]}
+            options={tabsOf(focusTotal)}
           />
         </View>
+        </>
+        )}
 
         <Animated.View style={{ opacity: tabFade }}>
         {/* ── Summary tab ── */}

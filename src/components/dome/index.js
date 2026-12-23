@@ -372,7 +372,8 @@ export function GhostButton({ label, icon, onPress, disabled, style, height = 48
 
 // ─── Segmented tabs ───────────────────────────────────────────────────────────
 // options: [{ key, label, badge?, flex? }] (flex: the tab's share of the width, 1 by default)
-export function Segmented({ options, value, onChange, style, height = 48 }) {
+// softBadge: the selected tab's count in grey rather than black (design page 13).
+export function Segmented({ options, value, onChange, style, height = 48, softBadge = false }) {
   const inner = height - 10;
   return (
     <Glass radius={height / 2} style={[k.seg, { height }, style]} accessibilityRole="tablist">
@@ -388,7 +389,7 @@ export function Segmented({ options, value, onChange, style, height = 48 }) {
             style={[k.segItem, { height: inner, borderRadius: inner / 2 }, o.flex != null && { flex: o.flex }, on && k.segOn]}
           >
             <Text style={[k.segTxt, on && k.segTxtOn]} numberOfLines={1}>{o.label}</Text>
-            {o.badge ? <Text style={[k.segBadge, on && { color: '#000' }]} numberOfLines={1}>{o.badge}</Text> : null}
+            {o.badge ? <Text style={[k.segBadge, on && { color: softBadge ? '#6A6A6A' : '#000' }]} numberOfLines={1}>{o.badge}</Text> : null}
           </TouchableOpacity>
         );
       })}

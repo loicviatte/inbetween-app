@@ -27,6 +27,8 @@ export default function AuthNavigator() {
       {__DEV__ ? <AuthStack.Screen name="DevDoneFlow" getComponent={() => require('../dev/DevDoneFlow').default} /> : null}
       {__DEV__ ? <AuthStack.Screen name="DevPieces" getComponent={() => require('../dev/DevPieces').default} /> : null}
       {__DEV__ ? <AuthStack.Screen name="DevCouple" getComponent={() => require('../dev/DevCouple').default} /> : null}
+      {/* The Focus points tab (design page 13): params.show = 'r1-01' … 'r5-05'. */}
+      {__DEV__ ? <AuthStack.Screen name="DevFocusTab" getComponent={() => require('../dev/DevFocusTab').default} /> : null}
       {/* Competition screens (lot 1, design only), reachable from the DevCouple 'comp' previews. */}
       {__DEV__ ? <AuthStack.Screen name="Competitions" getComponent={() => require('../screens/competitions/CompetitionsScreen').default} /> : null}
       {__DEV__ ? <AuthStack.Screen name="CompetitionDetail" getComponent={() => require('../screens/competitions/CompetitionDetailScreen').default} /> : null}

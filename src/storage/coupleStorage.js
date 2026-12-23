@@ -590,7 +590,7 @@ export async function getPendingCoupleFocusPoints() {
 // Clear the coach's "new couple focus points" bell notifications for a couple
 // once they've reviewed them (mirror of the solo markFocusAdded… helper; the
 // notif carries couple_id, not student_id).
-async function markCoupleFocusAddedRead(coupleId) {
+export async function markCoupleFocusAddedRead(coupleId) {
   if (!coupleId) return;
   const coachId = await getUserId().catch(() => null);
   if (!coachId) return;
