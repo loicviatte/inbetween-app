@@ -60,6 +60,7 @@ import { getActiveCoachClass, subscribeToActiveCoachClass, clearActiveCoachClass
 import { hydrateAllFromCold } from '../storage/hydrate';
 import { wavSecondsForBytes } from '../services/localRecordingMatcher';
 import { raiseMicChargeHint } from '../services/micChargeHint';
+import { syncRecorderConfig } from '../services/recorderConfig';
 import { syncMicPendingActivity, reportMicImportProgress } from '../services/micPendingActivity';
 import {
   evaluateReminder,
@@ -266,6 +267,10 @@ export function DjiSyncProvider({ children, navigationRef }) {
   // plugged in: the end of an import and the "nothing to import" verdict.
   // Silent on failure — an unknown card is not a problem to report.
   const refreshMicSpace = useCallback(async () => {
+    // Same two moments are when a voice recorder (FACTORY.TXT kind) gets its
+    // clock reset and settings pinned — see services/recorderConfig. No-op
+    // on a DJI mic.
+    syncRecorderConfig();
     try {
       const st = await DjiFiles.micStorage?.();
       if (!st) {
@@ -747,12 +752,31 @@ export function DjiSyncProvider({ children, navigationRef }) {
               gap >= CUT_SHORT_MIN_GAP_SEC &&
               p.actualDurationSec <= p.expectedDurationSec * CUT_SHORT_RATIO,
           );
+        // A recorder with a pause button (the bare-timestamp kind) can also be
+        // paused by accident mid-lesson. Its pause shows up as the same "audio
+        // shorter than the lesson" gap, but the fix is not charging the mic, so
+        // tell the two apart: a gap the measured pause mostly explains is a pause.
+        const PAUSE_MIN_SEC = 60;
+        for (const p of okPairs) {
+          if ((p.pausedSec || 0) >= PAUSE_MIN_SEC) {
+            trackDiagnostic(`mic_pause class=${p.classId} paused=${p.pausedSec}s audio=${p.actualDurationSec}s lesson=${p.expectedDurationSec}s`);
+          }
+        }
         if (shortRuns.length > 0) {
           const worstGapSec = Math.max(...shortRuns.map((x) => x.gap));
-          setCutShort({ count: shortRuns.length, worstGapSec });
-          // …and let the next debrief say it too, when the coach is putting
-          // the gear away and can still plug it in.
-          raiseMicChargeHint(userId, worstGapSec);
+          const pausedRuns = shortRuns.filter(({ gap, p }) => (p.pausedSec || 0) >= gap * 0.5);
+          if (pausedRuns.length === shortRuns.length) {
+            setCutShort({
+              count: shortRuns.length,
+              worstGapSec: Math.max(...pausedRuns.map(({ p }) => p.pausedSec)),
+              cause: 'pause',
+            });
+          } else {
+            setCutShort({ count: shortRuns.length, worstGapSec, cause: 'battery' });
+            // …and let the next debrief say it too, when the coach is putting
+            // the gear away and can still plug it in.
+            raiseMicChargeHint(userId, worstGapSec);
+          }
         } else {
           setCutShort(null);
         }

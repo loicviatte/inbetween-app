@@ -157,6 +157,62 @@ public class LiveActivitiesModule: Module {
       }
     }
 
+    // ─── Clip sync (LA367 clip → InBetween after a lesson) ─────────────────
+    // Local updates only (the app runs in the background while the Bluetooth
+    // transfer lasts). Never started while a lesson's recording activity runs.
+
+    AsyncFunction("startClipSync") { (params: [String: Any], promise: Promise) in
+      guard #available(iOS 16.2, *) else { promise.resolve(nil); return }
+      guard ActivityAuthorizationInfo().areActivitiesEnabled else { promise.resolve(nil); return }
+      if !Activity<CoachRecordingAttributes>.activities.filter({ $0.activityState == .active }).isEmpty {
+        promise.resolve(nil); return
+      }
+      if let existing = Activity<ClipSyncAttributes>.activities.first(where: { $0.activityState == .active }) {
+        promise.resolve(existing.id); return
+      }
+      do {
+        let activity = try Activity.request(
+          attributes: ClipSyncAttributes(),
+          content: .init(state: clipSyncState(params), staleDate: nil),
+          pushType: nil
+        )
+        promise.resolve(activity.id)
+      } catch {
+        promise.reject("E_LA_START", error.localizedDescription)
+      }
+    }
+
+    AsyncFunction("updateClipSync") { (params: [String: Any], promise: Promise) in
+      guard #available(iOS 16.2, *) else { promise.resolve(0); return }
+      let state = clipSyncState(params)
+      Task {
+        var updated = 0
+        for activity in Activity<ClipSyncAttributes>.activities where activity.activityState == .active {
+          await activity.update(.init(state: state, staleDate: nil))
+          updated += 1
+        }
+        promise.resolve(updated)
+      }
+    }
+
+    // Done: show the final state, then leave the island after `lingerMs`
+    // (the lock screen keeps it until swiped or `lockLingerMs`).
+    AsyncFunction("endClipSync") { (params: [String: Any], promise: Promise) in
+      guard #available(iOS 16.2, *) else { promise.resolve(nil); return }
+      let state: ClipSyncAttributes.ContentState? = params["stage"] != nil ? clipSyncState(params) : nil
+      let lockMs = (params["lockLingerMs"] as? Double) ?? 0
+      Task {
+        for activity in Activity<ClipSyncAttributes>.activities {
+          if let state = state, lockMs > 0 {
+            await activity.end(.init(state: state, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(lockMs / 1000)))
+          } else {
+            await activity.end(nil, dismissalPolicy: .immediate)
+          }
+        }
+        promise.resolve(nil)
+      }
+    }
+
     // The tokens already known, for activities started in an earlier run.
     AsyncFunction("micPendingPushTokens") { (promise: Promise) in
       guard #available(iOS 16.2, *) else { promise.resolve([]); return }
@@ -257,6 +313,20 @@ public class LiveActivitiesModule: Module {
       }
     }
   }
+}
+
+@available(iOS 16.2, *)
+func clipSyncState(_ p: [String: Any]) -> ClipSyncAttributes.ContentState {
+  ClipSyncAttributes.ContentState(
+    stage: (p["stage"] as? String) ?? "syncing",
+    progress: max(0, min(1, (p["progress"] as? Double) ?? 0)),
+    title: (p["title"] as? String) ?? "Syncing lesson",
+    detail: (p["detail"] as? String) ?? "",
+    lockDetail: (p["lockDetail"] as? String) ?? "",
+    countDone: p["countDone"] as? Int,
+    countTotal: p["countTotal"] as? Int,
+    link: (p["link"] as? String) ?? "inbetween://my-clip"
+  )
 }
 
 @available(iOS 16.2, *)

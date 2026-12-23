@@ -1,0 +1,8 @@
+{
+  "name": "la367-mic",
+  "version": "1.0.0",
+  "description": "Native iOS module for the Kinghal LA367 Bluetooth clip mic: pairing, live stream during class, hole repair, verify, delete",
+  "main": "index.ts",
+  "author": "loicviatte",
+  "license": "MIT"
+}

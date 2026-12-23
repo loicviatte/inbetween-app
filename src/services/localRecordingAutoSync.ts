@@ -45,6 +45,7 @@ import {
   MicClockAnchor,
   estimateWavDurationSec,
   isBareTimestampName,
+  estimatePausedSec,
   matchFilesToClasses,
   groupMicFilesIntoSessions,
   matchSessionsToClasses,
@@ -114,6 +115,12 @@ export interface SyncPair {
    * be meaningless.
    */
   expectedDurationSec: number;
+  /**
+   * Seconds the recorder sat paused inside this recording (bare-timestamp
+   * recorders only; 0 when none or unknown). Lets the import tell an
+   * accidental pause apart from a dead battery.
+   */
+  pausedSec: number;
   studentName: string | null;
   /** Derived from confidence + session.status — auto-approved when sure. */
   adminReviewStatus: AdminReviewStatus;
@@ -1379,6 +1386,7 @@ export async function planAutoSync(
         durationSec: estimateWavDurationSec(entry.name as string, entry.sizeBytes),
         sizeBytes: entry.sizeBytes as number,
         uri: '',
+        pausedSec: estimatePausedSec(entry.name, entry.sizeBytes, entry.modificationDate) ?? 0,
       };
     }),
   ).filter((s) => s.durationSec >= MIN_VALID_DURATION_SEC);
@@ -1522,6 +1530,7 @@ export async function planAutoSync(
         confidence: m.confidence,
         actualDurationSec: m.actualDurationSec,
         expectedDurationSec: m.expectedDurationSec,
+        pausedSec: m.session.pausedSec ?? 0,
         studentName: cls?.studentName ?? null,
         adminReviewStatus,
       });
@@ -1545,6 +1554,7 @@ export async function planAutoSync(
         confidence: m.confidence,
         actualDurationSec: m.actualDurationSec,
         expectedDurationSec: m.expectedDurationSec,
+        pausedSec: session.pausedSec ?? 0,
         studentName: pendingRow?.studentName ?? null,
         // count_mismatch path is always pending review — the pairing was a guess.
         adminReviewStatus: 'pending',

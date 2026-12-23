@@ -21,6 +21,8 @@ import {
 } from '../storage/activeCoachClass';
 import { hydrateAllFromCold } from '../storage/hydrate';
 import { pokeUploadWorker } from '../services/uploadWorker';
+import { initLa367, processLa367Jobs } from '../services/la367';
+import { initClipSyncActivity } from '../services/clipSyncActivity';
 import { CoachDataProvider } from '../context/CoachDataContext';
 import { DjiSyncProvider } from '../context/DjiSyncContext';
 import { CoachTabViewProvider, useCoachTabView } from '../context/CoachTabView';
@@ -62,7 +64,7 @@ function CoachTabsFrame({ activeRoute, setActiveRoute, top }) {
         {/* Lessons' Calendar and Notes views are full pages with their own back
             pill: no top bar, no tab bar (DX-Coach-Calendar, DX-Coach-Notes). */}
         {fullPage ? null : (
-          <CoachTabHeader mode={activeRoute === 'CLASS' ? 'classes' : 'group'} links={activeRoute === 'STUDENTS'} />
+          <CoachTabHeader mode={activeRoute === 'CLASS' ? 'classes' : 'group'} links={activeRoute === 'STUDENTS'} clip={activeRoute === 'DASHBOARD'} />
         )}
       </View>
       <View style={{ flex: 1 }}>
@@ -157,6 +159,14 @@ function useCoachStartupEffects(navigationRef) {
 
 export default function CoachAppNavigator({ navigationRef }) {
   useCoachStartupEffects(navigationRef);
+  // LA367 Bluetooth mic: keep finished lessons moving (upload → delete from mic),
+  // also after a relaunch and on every return to the foreground.
+  useEffect(() => {
+    initLa367();
+    initClipSyncActivity();
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'active') processLa367Jobs(); });
+    return () => sub.remove();
+  }, []);
   return (
     <CoachDataProvider>
       <DjiSyncProvider navigationRef={navigationRef}>
@@ -192,6 +202,16 @@ export default function CoachAppNavigator({ navigationRef }) {
         <CoachStack.Screen
           name="CoachSettings"
           getComponent={() => require('../screens/coach/CoachSettingsScreen').default}
+          options={{ animation: 'slide_from_right' }}
+        />
+        <CoachStack.Screen
+          name="La367Pair"
+          getComponent={() => require('../screens/coach/clipSetup/ClipSetupScreen').default}
+          options={{ animation: 'slide_from_bottom', contentStyle: { backgroundColor: '#05070b' } }}
+        />
+        <CoachStack.Screen
+          name="La367"
+          getComponent={() => require('../screens/coach/La367Screen').default}
           options={{ animation: 'slide_from_right' }}
         />
         <CoachStack.Screen

@@ -37,6 +37,9 @@ export interface MicFile {
   durationSec: number;
   sizeBytes: number;
   uri: string;            // local URI on phone after copy
+  /** Seconds the recorder spent paused inside this file (bare-timestamp
+   *  recorders only — see estimatePausedSec). 0 / absent when none or unknown. */
+  pausedSec?: number;
 }
 
 /**
@@ -54,6 +57,7 @@ export interface MicSession {
   durationSec: number;    // sum of every part's duration
   sizeBytes: number;      // sum of every part's size
   fileName: string;       // first part's filename (representative / display)
+  pausedSec: number;      // sum of every part's pausedSec (0 when none/unknown)
 }
 
 export type MatchConfidence = 'high' | 'medium' | 'low';
@@ -169,6 +173,45 @@ const TS_BYTES_PER_SEC = 32_000;
 export function estimateWavDurationSec(name: string, sizeBytes: number): number {
   const rate = TS_NAME_RE.test(name) ? TS_BYTES_PER_SEC : DJI_BYTES_PER_SEC;
   return Math.max(0, Math.round((sizeBytes - 44) / rate));
+}
+
+/**
+ * Seconds a bare-timestamp recorder spent PAUSED inside one file, or null when
+ * it can't be told.
+ *
+ * The recorder has a pause button a coach can hit by accident. A paused file
+ * keeps running on the wall clock but stops growing, so:
+ *   wall time  = end − start   (start from the file NAME, end = the file's
+ *                               modification time, both written by the mic's
+ *                               own clock — so its offset cancels out)
+ *   audio time = size / byte rate
+ *   paused     = wall − audio
+ *
+ * FAT stores local time with no zone. The phone reads both stamps in its
+ * CURRENT zone, but the name is parsed in the zone of the file's own date;
+ * across a DST change that leaves the end stamp exactly an hour out (seen on
+ * the real device: an April file read in December). We correct by the zone
+ * difference between the two dates, then refuse anything implausible rather
+ * than guess.
+ */
+export function estimatePausedSec(
+  name: string,
+  sizeBytes: number,
+  modificationDate: string | null | undefined,
+): number | null {
+  if (!TS_NAME_RE.test(name) || !modificationDate) return null;
+  const meta = parseDjiFileName(name);
+  const end = new Date(modificationDate);
+  if (!meta || isNaN(+end)) return null;
+  const start = meta.timestamp;
+  const dstShiftSec = (start.getTimezoneOffset() - new Date().getTimezoneOffset()) * 60;
+  const wallSec = (+end - +start) / 1000 + dstShiftSec;
+  const audioSec = estimateWavDurationSec(name, sizeBytes);
+  // Negative wall time, or a "pause" longer than the 5 h auto-split, means the
+  // stamps don't describe this recording (clock reset mid-file, copied file…).
+  if (wallSec < 0 || wallSec - audioSec > 5 * 3600) return null;
+  // FAT keeps 2 s resolution and the mic stamps the end a second or two late.
+  return Math.max(0, Math.round(wallSec - audioSec));
 }
 
 /**
@@ -397,6 +440,7 @@ export function groupMicFilesIntoSessions(files: MicFile[]): MicSession[] {
       current.parts.push(file);
       current.durationSec += file.durationSec;
       current.sizeBytes += file.sizeBytes;
+      current.pausedSec += file.pausedSec ?? 0;
     } else {
       sessions.push({
         index: file.index,
@@ -405,6 +449,7 @@ export function groupMicFilesIntoSessions(files: MicFile[]): MicSession[] {
         durationSec: file.durationSec,
         sizeBytes: file.sizeBytes,
         fileName: file.fileName,
+        pausedSec: file.pausedSec ?? 0,
       });
     }
   }

@@ -61,6 +61,10 @@ import {
   endAllCoachRecordings as laEndAllCoachRecordings,
 } from 'live-activities';
 import { isNewRecordingPipelineEnabled, isNativeRecorderEnabled, isLocalRecordingMode } from '../../services/featureFlags';
+import { isLa367Enabled, isLa367Paired, la367StartLesson, la367StopLesson, subscribeLa367 } from '../../services/la367';
+import * as La367 from 'la367-mic';
+import La367CueSheet from '../../components/La367CueSheet';
+import La367SyncPage from '../../components/coach/sync/La367SyncPage';
 import { enqueueChunk, subscribeToRecordingQueue } from '../../storage/recordingQueue';
 import LessonSyncView, { deriveSyncProgress } from '../../components/coach/sync/LessonSyncView';
 import { pokeUploadWorker } from '../../services/uploadWorker';
@@ -379,6 +383,7 @@ export default function StartClassScreen({ navigation }) {
   // (no tap-out), so the coach can't accidentally skip past it.
   const [recStartConfirmOpen, setRecStartConfirmOpen] = useState(false);
   const [recStopConfirmOpen, setRecStopConfirmOpen] = useState(false);
+  const [la367Cue, setLa367Cue] = useState(null); // 'start' | 'stop' | null — LA367 record-switch gate
 
   // One-time recording-consent gate. The very first time a coach starts a
   // class we make them acknowledge that they're responsible for having the
@@ -418,7 +423,28 @@ export default function StartClassScreen({ navigation }) {
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
-  const isLocalMode = isLocalRecordingMode(authUser);
+  // LA367 Bluetooth clip mic (test accounts): the mic records, the phone receives
+  // it live over Bluetooth and recovers the rest after (services/la367.js).
+  const [la367Paired, setLa367Paired] = useState(false);
+  const [la367Live, setLa367Live] = useState(null);   // engine state while a lesson runs
+  useEffect(() => {
+    if (!isLa367Enabled(authUser)) { setLa367Paired(false); return undefined; }
+    isLa367Paired().then(setLa367Paired);
+    // Back from the pairing screen: pick up the new pairing.
+    const focusSub = navigation.addListener('focus', () => { isLa367Paired().then(setLa367Paired); });
+    const unsub = subscribeLa367(() => {
+      La367.getState().then((s) => { setLa367Paired(!!s?.paired); setLa367Live(s); }).catch(() => {});
+    });
+    return () => { unsub(); focusSub(); };
+  }, [authUser?.id, authUser?.email]);
+  // A coach can own both mics: once the clip is paired it is the default, and
+  // "Use my other mic" on the start sheet switches this one lesson back to the DJI.
+  // A lesson being resumed keeps the mic it was started with.
+  const [skipClip, setSkipClipState] = useState(() => { const a = getActiveCoachClass(); return !!a && !a.la367; });
+  const skipClipRef = useRef(skipClip);
+  const setSkipClip = (v) => { skipClipRef.current = v; setSkipClipState(v); };
+  const la367Mode = isLa367Enabled(authUser) && la367Paired && !skipClip;
+  const isLocalMode = isLocalRecordingMode(authUser) && !la367Mode;
 
   // Hydrate the recording-consent flag once we know who the coach is, so an
   // already-consented coach never sees the gate again.
@@ -457,6 +483,7 @@ export default function StartClassScreen({ navigation }) {
   const recordingIdRef = useRef(null);      // class_recordings.id when on new pipeline
   const userIdRef = useRef(null);           // captured at startClassNow
   const localModeRef = useRef(false);       // captured at startClassNow — read by stopClass
+  const la367ModeRef = useRef(false);       // LA367 lesson — captured at startClassNow
 
   // Screen-level back (iOS edge-swipe / hardware back) while in a sub-view but
   // NOT recording should return to the roster, not pop StartClass to the coach
@@ -862,6 +889,12 @@ export default function StartClassScreen({ navigation }) {
       return;
     }
     restoredRef.current = true;
+    if (active.la367 && active.recordingId) {
+      la367ModeRef.current = true;
+      newPipelineRef.current = true;
+      recordingIdRef.current = active.recordingId;
+      userIdRef.current = active.userId ?? null;
+    }
     setClassStartedAt(active.startedAt);
     const elapsed = Date.now() - active.startedAt;
     setChronoMs(elapsed);
@@ -956,7 +989,7 @@ export default function StartClassScreen({ navigation }) {
         // first place — the DJI mic kept recording to its internal storage
         // through the crash. Restore class state without touching the
         // audio session.
-        if (!isLocalMode) {
+        if (!isLocalMode && !active.la367) {
           const { granted } = await AudioModule.requestRecordingPermissionsAsync();
           if (!granted) {
             patchActiveCoachClass({ pendingResume: false });
@@ -1111,16 +1144,25 @@ export default function StartClassScreen({ navigation }) {
     // wrongly saw). Fall back to the locally-cached session (no network, so
     // Start stays instant) to decide, and backfill authUser so the rest of
     // the screen agrees.
-    let localMode = isLocalMode;
+    setSkipClip(false);
+    let user = authUser;
     if (!authUser?.id) {
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.user) {
-          localMode = isLocalRecordingMode(session.user);
+          user = session.user;
           setAuthUser(session.user);
         }
       } catch {}
     }
+    // LA367: no phone mic; the lesson starts once the clip reports it records.
+    // Asked first: a coach with both mics uses the clip by default.
+    if (isLa367Enabled(user) && (await isLa367Paired())) {
+      setMicPermGranted(false);
+      setLa367Cue('start');
+      return;
+    }
+    const localMode = isLocalRecordingMode(user);
     // Local-recording mode: phone captures no audio, so the "Choose your
     // mic" modal is meaningless. Short-circuit through a "press REC on
     // your DJI mic" confirmation — we just need a timestamp + a
@@ -1487,12 +1529,15 @@ export default function StartClassScreen({ navigation }) {
     // Hoisted so the audio-recording block below can see it. Defaults to
     // false (legacy real-time recording path) if the user fetch fails.
     let localMode = false;
+    let la367 = false;
+    la367ModeRef.current = false;
     let createdRecordingId = null;
     try {
       const { data: { user } } = await supabase.auth.getUser();
       // Resolve local mode from the freshly-fetched user so we don't race
       // with the component-mount auth fetch.
-      localMode = isLocalRecordingMode(user);
+      la367 = !skipClipRef.current && isLa367Enabled(user) && (await isLa367Paired());
+      localMode = !la367 && isLocalRecordingMode(user);
       localModeRef.current = localMode; // read by stopClass to stamp ended_at at Stop
       if (user && isNewRecordingPipelineEnabled(user)) {
         const isPrivate = view === 'private-briefing';
@@ -1511,6 +1556,7 @@ export default function StartClassScreen({ navigation }) {
             // must approve before focus points propagate to the student.
             local_recording_mode: localMode,
             admin_review_status: localMode ? 'pending' : null,
+            ...(la367 ? { meta: { capture: 'la367' } } : {}),
           })
           .select('id')
           .single();
@@ -1546,6 +1592,15 @@ export default function StartClassScreen({ navigation }) {
         newPipelineRef.current = true;
         recordingIdRef.current = recordingId;
         userIdRef.current = user.id;
+        if (la367) {
+          la367ModeRef.current = true;
+          // So a relaunch mid-lesson can still stop the LA367 lesson at Stop.
+          patchActiveCoachClass({ la367: true, recordingId, userId: user.id });
+          la367StartLesson(recordingId, user.id).catch((e) => {
+            console.warn('[StartClass] LA367 start failed:', e?.message);
+            Alert.alert('LA367 mic', `${e?.message || e}\n\nRecord with the mic button anyway: the audio is recovered after the lesson.`);
+          });
+        }
       }
     } catch (err) {
       // The database refused a dancer (no parent permission yet): stop here —
@@ -1578,7 +1633,7 @@ export default function StartClassScreen({ navigation }) {
     // the file is imported via USB-C after the class. The phone audio
     // session stays untouched so Spotify can keep playing through a BT
     // speaker without any iOS audio-session arbitration killing it.
-    if (micPermGranted && !localMode) {
+    if (micPermGranted && !localMode && !la367) {
       try {
         await setAudioModeAsync({
           allowsRecording: true,
@@ -1821,6 +1876,16 @@ export default function StartClassScreen({ navigation }) {
           console.warn('[StartClass] stop-time ended_at update failed:', err);
         });
     }
+    // LA367: the engine waits for the mic's button stop if needed, then
+    // recovers + verifies the file; services/la367 uploads it.
+    if (la367ModeRef.current && recordingIdRef.current) {
+      const rid = recordingIdRef.current;
+      supabase.from('class_recordings').update({ ended_at: new Date().toISOString() }).eq('id', rid).then(() => {}, () => {});
+      la367StopLesson(rid).catch((e) => console.warn('[StartClass] LA367 stop failed:', e?.message));
+      La367.getState().then((s) => {
+        if (s?.micRecording) Alert.alert('Stop the mic', 'Press the button on the LA367 to stop its recording. The audio is then sent on its own.');
+      }).catch(() => {});
+    }
 
     setDebriefOpen(true);
     // Stop is now committed (debrief modal up). Allow future stop attempts
@@ -1924,6 +1989,7 @@ export default function StartClassScreen({ navigation }) {
     // Capture isLocalMode for the closure — state may shift between now
     // and the navigation callback below.
     const localMode = isLocalMode;
+    const la367Lesson = la367ModeRef.current;
 
     // Persist coach verdicts on the readiness focuses (fire-and-forget).
     // Default-retire is the core of the rework: a focus point lives only until
@@ -2014,6 +2080,18 @@ export default function StartClassScreen({ navigation }) {
     newPipelineRef.current = false;
     recordingIdRef.current = null;
     userIdRef.current = null;
+    la367ModeRef.current = false;
+    setSkipClip(false);
+
+    if (la367Lesson && recordingId) {
+      // LA367: the audio comes from the clip over Bluetooth (services/la367).
+      // The page stays until the coach taps "Back to home" (sync spec): leaving
+      // never stops the transfer, which runs in the native engine.
+      setSyncInfo({ mode: 'la367', recordingId });
+      setClassRecorded(true);
+      if (popToTopTimerRef.current) { clearTimeout(popToTopTimerRef.current); popToTopTimerRef.current = null; }
+      return;
+    }
 
     if (localMode && recordingId) {
       // Local-recording mode: phone captured no audio. Just stamp the
@@ -2953,10 +3031,21 @@ export default function StartClassScreen({ navigation }) {
     // modal while the first is still animating out.
     const end = () => {
       if (isLocalMode) setRecStopConfirmOpen(true);
+      else if (la367ModeRef.current) setLa367Cue('stop'); // ends once the clip has stopped
       else stopClass();
     };
     if (fromPopup) setTimeout(end, 350);
     else end();
+  }
+
+  function la367SourceText(s) {
+    const phase = s?.lesson?.phase;
+    if (!s || phase === 'connecting') return 'LA367 · connecting…';
+    if (phase === 'reconnecting' || !s.connected) return 'LA367 · out of reach, reconnecting';
+    if (!s.micRecording) return 'LA367 · press the mic button to record';
+    const f = s.lesson?.files?.[s.lesson.files.length - 1];
+    const live = f ? `${Math.round((f.liveBytes || 0) / 1024)} KB` : '';
+    return `LA367 · recording · live ${live}${s.battery != null ? ` · ${s.battery}%` : ''}`;
   }
 
   function renderFoot() {
@@ -2965,7 +3054,7 @@ export default function StartClassScreen({ navigation }) {
         <DFoot>
           <DRunningBar
             time={formatChrono(chronoMs)}
-            source={isLocalMode ? 'Recording on your mic' : `Recording · ${audioRoute?.name || 'iPhone mic'}`}
+            source={la367ModeRef.current ? la367SourceText(la367Live) : isLocalMode ? 'Recording on your mic' : `Recording · ${audioRoute?.name || 'iPhone mic'}`}
             onEnd={() => {
               if (pendingChecks().total > 0) {
                 setHighlightChecks(true);
@@ -3025,6 +3114,28 @@ export default function StartClassScreen({ navigation }) {
         {renderEndConfirm()}
         {renderRecStartConfirmPrompt()}
         {renderRecStopConfirmPrompt()}
+        <La367CueSheet
+          visible={!!la367Cue}
+          mode={la367Cue || 'start'}
+          onCancel={() => setLa367Cue(null)}
+          onConfirm={() => {
+            const m = la367Cue;
+            setLa367Cue(null);
+            // Let the sheet's Modal finish dismissing before the next Modal (debrief).
+            setTimeout(() => (m === 'stop' ? stopClass() : startClassNow()), 350);
+          }}
+          escapeLabel={isLocalRecordingMode(authUser) ? 'Use my other mic' : undefined}
+          onEscape={() => {
+            const m = la367Cue;
+            setLa367Cue(null);
+            if (m === 'start' && isLocalRecordingMode(authUser)) {
+              setSkipClip(true);
+              setTimeout(() => setRecStartConfirmOpen(true), 350);
+              return;
+            }
+            setTimeout(() => (m === 'stop' ? stopClass() : startClassNow()), 350);
+          }}
+        />
           <QuestionSheet
             visible={!!viewingQuestion && !debriefOpen}
             question={viewingQuestion}
@@ -3125,6 +3236,21 @@ export default function StartClassScreen({ navigation }) {
       : view === 'couple-briefing' ? selectedCouple?.name
       : 'Group lesson';
     const mins = Math.max(1, Math.round(debriefDurationMs / 60000));
+    if (syncInfo?.mode === 'la367') {
+      // LA367: the real transfer (clip → phone → server), then the processing.
+      return (
+        <La367SyncPage
+          recordingId={syncInfo.recordingId}
+          who={[who, `${mins} min`, 'today'].filter(Boolean).join(' · ')}
+          mins={mins}
+          onHome={() => {
+            if (popToTopTimerRef.current) { clearTimeout(popToTopTimerRef.current); popToTopTimerRef.current = null; }
+            setClassRecorded(false);
+            goHomeAfterClass();
+          }}
+        />
+      );
+    }
     const progress = deriveSyncProgress({
       mode: syncInfo?.mode || (isLocalMode ? 'local' : 'device'),
       mins,

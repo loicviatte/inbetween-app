@@ -21,6 +21,8 @@ import AccountSheet from '../../components/AccountSheet';
 import BottomSheet from '../../components/BottomSheet';
 import StudioPicker from '../../components/StudioPicker';
 import { HEALTH_CONSENT, healthConsentState, giveHealthConsent, withdrawHealthConsent } from '../../services/healthConsent';
+import { isLa367Enabled } from '../../services/la367';
+import { supabase } from '../../services/supabase/client';
 
 // The app's version, under Log out.
 const APP_VERSION = require('../../../app.json')?.expo?.version;
@@ -44,6 +46,10 @@ export default function CoachSettingsScreen({ navigation, route }) {
 
   const [couplesCount, setCouplesCount] = useState(null); // null until read
   const [studioError, setStudioError] = useState('');
+  // LA367 Bluetooth mic (test accounts only): read from the auth user (email + metadata).
+  const [authUser, setAuthUser] = useState(null);
+  useEffect(() => { supabase.auth.getUser().then(({ data }) => setAuthUser(data?.user ?? null), () => {}); }, []);
+  const la367On = isLa367Enabled(authUser);
 
   // The coach's own health-data permission. Withdrawing it stops them starting
   // a lesson at all — their voice is on every recording they make — and deletes
@@ -178,6 +184,10 @@ export default function CoachSettingsScreen({ navigation, route }) {
           <Group>
             <SettingRow icon="bell" label="Notifications" value="Delivery and quiet hours"
               onPress={() => navigation.navigate('NotificationSettings', { coach: true })} />
+            {la367On ? (
+              <SettingRow icon="mic" label="My clip" value={authUser?.user_metadata?.la367 ? 'Set up' : 'Not set up'}
+                onPress={() => navigation.navigate('La367')} />
+            ) : null}
             <SettingRow
               icon="heart"
               label="Health data in lessons"
@@ -287,6 +297,7 @@ const ICONS = {
   style: <LineIcon d="M12 7.5v6M12 9.5l-4.5 2.5M12 9.5l4.5-2M12 13.5l-3.5 6.5M12 13.5l4 2.5v4"><Circle cx="12" cy="5" r="2" /></LineIcon>,
   studio: <LineIcon d="M4.2 10.4L12 3.8l7.8 6.6v8.3a1.6 1.6 0 0 1-1.6 1.6H5.8a1.6 1.6 0 0 1-1.6-1.6zM9.5 20.3v-5.6h5v5.6" />,
   bell: <LineIcon d="M6 9a6 6 0 1 1 12 0c0 6.5 2.5 8 2.5 8h-17S6 15.5 6 9ZM10 20.5a2.2 2.2 0 0 0 4 0" />,
+  mic: <LineIcon d="M12 3.5a2.8 2.8 0 0 1 2.8 2.8v5.4a2.8 2.8 0 0 1-5.6 0V6.3A2.8 2.8 0 0 1 12 3.5zM6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.5" />,
   heart: <LineIcon d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.3a4.3 4.3 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z" />,
 };
 

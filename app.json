@@ -21,9 +21,11 @@
         "ITSAppUsesNonExemptEncryption": false,
         "NSMicrophoneUsageDescription": "InBetween uses the microphone to let you dictate your class notes.",
         "UIBackgroundModes": [
-          "audio"
+          "audio",
+          "bluetooth-central"
         ],
-        "NSSupportsLiveActivities": true
+        "NSSupportsLiveActivities": true,
+        "NSBluetoothAlwaysUsageDescription": "InBetween connects to your LA367 clip mic to receive your class audio."
       }
     },
     "android": {

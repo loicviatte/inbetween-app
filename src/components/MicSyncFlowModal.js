@@ -585,13 +585,24 @@ function CompleteScreen({
       {(cutShort || lowMicSpace) && (
         <DomeCard tone="warm" style={s.noticeCard} contentStyle={s.notice}>
           <Ionicons
-            name={cutShort ? 'battery-dead-outline' : 'save-outline'}
+            name={cutShort ? (cutShort.cause === 'pause' ? 'pause-circle-outline' : 'battery-dead-outline') : 'save-outline'}
             size={18}
             color={Dome.gold}
             style={s.noticeIc}
           />
           <Text style={s.noticeTxt}>
-            {cutShort ? (
+            {cutShort?.cause === 'pause' ? (
+              <>
+                <Text style={s.noticeStrong}>
+                  {cutShort.count > 1
+                    ? `${cutShort.count} recordings were paused`
+                    : `Your mic was paused for ${fmtRuntime(cutShort.worstGapSec)}`}
+                </Text>
+                {cutShort.count > 1
+                  ? ` — up to ${fmtRuntime(cutShort.worstGapSec)} of a lesson wasn't recorded. Check the tape over the mic's button is still in place.`
+                  : " during the lesson, so that part wasn't recorded. Check the tape over the mic's button is still in place."}
+              </>
+            ) : cutShort ? (
               <>
                 <Text style={s.noticeStrong}>
                   {cutShort.count > 1

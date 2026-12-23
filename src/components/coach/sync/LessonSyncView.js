@@ -9,8 +9,8 @@
 //   onHome   "Back to home"
 //
 // deriveSyncProgress() turns the screen's real state into percent + steps.
-import React, { useEffect, useRef } from 'react';
-import { View, Text, ScrollView, Animated, Easing, StyleSheet, useWindowDimensions } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, ScrollView, Animated, Easing, StyleSheet, useWindowDimensions, AccessibilityInfo } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -45,6 +45,19 @@ export function deriveSyncProgress({ mode, mins, bytes, parts = 0, partsLeft = 0
         preparing,
       ],
       note: 'Sync your mic when you can: the audio is matched to this lesson and its focus points follow.',
+    };
+  }
+
+  if (mode === 'la367') {
+    return {
+      percent: 20,
+      steps: [
+        { key: 'rec', title: 'Lesson saved', sub: `${mins} min`, state: 'done' },
+        { key: 'clip', title: 'Getting the audio from your mic', sub: 'Over Bluetooth', state: 'current' },
+        finding,
+        preparing,
+      ],
+      note: 'Keep your phone near the mic for a few minutes. The audio is checked, sent, then deleted from the mic.',
     };
   }
 
@@ -130,8 +143,47 @@ function ProgressBar({ percent }) {
   );
 }
 
+// "This one takes a few minutes" (DX-Coach-Sync-Long): clock in a round, title,
+// text with "don't close the app" in white 500. Fades up 350 ms (none under
+// Reduce Motion).
+function ClockIcon() {
+  return (
+    <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17z" />
+      <Path d="M12 7.5V12l3 2" />
+    </Svg>
+  );
+}
+function SlowNotice() {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled().then((r) => {
+      if (!alive) return;
+      if (r) v.setValue(1);
+      else Animated.timing(v, { toValue: 1, duration: 350, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    }).catch(() => v.setValue(1));
+    return () => { alive = false; };
+  }, [v]);
+  return (
+    <Animated.View style={{ opacity: v, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }] }}>
+      <DomeCard tone="warm" style={s.notice} contentStyle={s.noticeIn} accessibilityRole="text">
+        <View style={s.noticeIcon}><ClockIcon /></View>
+        <View style={s.flex}>
+          <Text style={s.noticeTitle}>This one takes a few minutes</Text>
+          <Text style={s.noticeText}>
+            You can leave this page. Just <Text style={s.noticeStrong}>don’t close the app</Text> and keep the clip nearby until the recording has arrived.
+          </Text>
+        </View>
+      </DomeCard>
+    </Animated.View>
+  );
+}
+
 // ─── The view ──────────────────────────────────────────────────────────────
-export default function LessonSyncView({ who, percent = 0, steps = [], note, onHome }) {
+//   headSub  overrides "of your lesson processed" (e.g. "of your recording received")
+//   notice   true → the "This one takes a few minutes" card under the list
+export default function LessonSyncView({ who, percent = 0, steps = [], note, notice = false, headSub = 'of your lesson processed', onHome }) {
   const top = useDomeTop();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -146,12 +198,12 @@ export default function LessonSyncView({ who, percent = 0, steps = [], note, onH
         showsVerticalScrollIndicator={false}
       >
         {!!who && <Text style={s.who} numberOfLines={1}>{who}</Text>}
-        <View style={s.head} accessible accessibilityLabel={`${pct} percent of your lesson processed`}>
+        <View style={s.head} accessible accessibilityLabel={`${pct} percent ${headSub}`}>
           <View style={s.numRow}>
             <Text style={s.num} allowFontScaling={false}>{pct}</Text>
             <Text style={s.pctSign} allowFontScaling={false}>%</Text>
           </View>
-          <Text style={s.headSub}>of your lesson processed</Text>
+          <Text style={s.headSub}>{headSub}</Text>
         </View>
         <ProgressBar percent={pct} />
         <DomeCard tone="cool" style={s.card} contentStyle={s.cardIn}>
@@ -168,6 +220,7 @@ export default function LessonSyncView({ who, percent = 0, steps = [], note, onH
             </React.Fragment>
           ))}
         </DomeCard>
+        {notice ? <SlowNotice /> : null}
         {!!note && <Text style={s.note}>{note}</Text>}
       </ScrollView>
       {!!onHome && (
@@ -201,5 +254,12 @@ const s = StyleSheet.create({
   spin: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: 'rgba(255,255,255,0.2)', borderTopColor: Dome.gold },
   note: { marginTop: 14, marginHorizontal: 22, fontFamily: Fonts.regular, fontSize: 13.5, lineHeight: 19, color: Dome.fg2 },
   foot: { paddingHorizontal: Dome.side },
+  notice: { marginTop: 12, marginHorizontal: Dome.side },
+  // board: padding 16 20 18 18, gap 14; 40 pt round #2a2e39; title 500 16/21; text 14/20 #d6d6d6, gap 4
+  noticeIn: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, paddingTop: 16, paddingBottom: 18, paddingLeft: 18, paddingRight: 20 },
+  noticeIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#2a2e39', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
+  noticeTitle: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 21, color: Dome.fg1 },
+  noticeText: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: Dome.link, marginTop: 4 },
+  noticeStrong: { fontFamily: Fonts.medium, color: Dome.fg1 },
   btnTxt: { fontSize: 18 },
 });

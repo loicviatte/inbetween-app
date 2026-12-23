@@ -375,6 +375,58 @@ export default function App() {
     return () => sub.remove();
   }, []);
 
+  // The "Clip sync" Live Activity opens inbetween://my-clip (the coach's My clip page).
+  useEffect(() => {
+    const open = (url) => {
+      if (!url?.startsWith('inbetween://my-clip')) return;
+      let tries = 0;
+      const go = () => {
+        if (navigationRef.isReady()) { try { navigationRef.navigate('La367'); } catch {} return; }
+        if (++tries < 40) setTimeout(go, 250);
+      };
+      go();
+    };
+    Linking.getInitialURL().then(open).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => open(url));
+    return () => sub.remove();
+  }, []);
+
+  // DEV ONLY — "Clip sync" Live Activity review on any simulator, no account,
+  // no clip: inbetween://dev-clipsync?stage=syncing|away|done|end&p=0.07
+  // [&countDone=3&countTotal=29] (xcrun simctl openurl). Boards DC-Sync-*.
+  useEffect(() => {
+    if (!__DEV__) return;
+    const open = async (url) => {
+      if (!url?.startsWith('inbetween://dev-clipsync')) return;
+      const LA = require('live-activities');
+      const q = {};
+      (url.split('?')[1] || '').split('&').forEach((kv) => {
+        const [k, v] = kv.split('=');
+        if (k) q[k] = decodeURIComponent(v || '');
+      });
+      const stage = q.stage || 'syncing';
+      if (stage === 'end') { await LA.endClipSync(); return; }
+      const countDone = q.countDone ? Number(q.countDone) : null;
+      const countTotal = q.countTotal ? Number(q.countTotal) : null;
+      const many = countTotal && countTotal > 1;
+      const texts = {
+        syncing: { title: many ? 'Syncing lessons' : 'Syncing lesson', detail: 'About 2 h 40 left · keep the clip nearby', lockDetail: 'About 2 h 40 left' },
+        away: { title: 'Clip out of reach', detail: 'Bring the clip closer, it resumes on its own', lockDetail: 'Bring the clip closer, it resumes on its own' },
+        done: { title: many ? `${countTotal} lessons synced` : '1 lesson synced', detail: 'Focus points are on their way', lockDetail: 'Focus points are on their way' },
+      }[stage] || {};
+      const s = {
+        stage, progress: stage === 'done' ? 1 : Number(q.p ?? 0.07), ...texts,
+        countDone, countTotal, link: 'inbetween://my-clip',
+      };
+      const id = await LA.startClipSync(s);
+      await LA.updateClipSync(s);
+      console.log('[dev-clipsync]', id, JSON.stringify(s));
+    };
+    Linking.getInitialURL().then(open).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => open(url));
+    return () => sub.remove();
+  }, []);
+
   // NOTE: no Notifications.addPushTokenListener here. Calling getExpoPushTokenAsync
   // (inside registerPushToken) itself fires that listener, so re-registering from
   // it creates an infinite loop. Token rotation is rare and is covered by
@@ -408,6 +460,142 @@ export default function App() {
     activeNavigator = <CoachAppNavigator navigationRef={navigationRef} />;
   } else {
     activeNavigator = <StudentAppNavigator />;
+  }
+
+  // DEV ONLY — clip-setup design review: a "Dome 390" simulator whose jump file
+  // says { "preview": "clip", "screen": "<name>" } shows that onboarding screen
+  // alone, with fake data, no account and no mic (docs/design/clip-setup).
+  if (__DEV__) {
+    const pv = require('./src/dev/devJump').currentJump();
+    if (pv?.preview === 'clip') {
+      const ClipSetup = require('./src/screens/coach/clipSetup/ClipSetupScreen').default;
+      SplashScreen.hideAsync().catch(() => {});
+      const noop = () => {};
+      const nav = { goBack: noop, navigate: noop, replace: noop, addListener: () => noop };
+      return (
+        <SafeAreaProvider>
+          <StatusBar style="light" />
+          <ClipSetup key={JSON.stringify(pv)} navigation={nav} route={{ params: { preview: pv } }} />
+        </SafeAreaProvider>
+      );
+    }
+    // { "preview": "myclip", "scroll": "bottom"?, "data": {...}? } → Settings ▸ My clip (DX-Coach-Clip).
+    if (pv?.preview === 'myclip') {
+      const MyClipView = require('./src/screens/coach/myClip/MyClipView').default;
+      SplashScreen.hideAsync().catch(() => {});
+      const fake = {
+        status: 'connected', clipShort: '0193', statusLine: 'Clip •••0193 · ready to record',
+        battery: 77, batteryHours: 7, freeGB: 58, cardGB: 58, filesOnClip: 29,
+        waiting: { count: 29, sub: 'Arriving on your phone', canSync: true },
+        lightSub: 'Steady blue · connected',
+        tech: { clipId: '367A01B09010193', version: '1.0.4 · up to date', lastSync: 'Today, 11:42', sound: 'MP3 · 16 kHz · mono', bluetooth: 'Strong signal' },
+      };
+      return (
+        <SafeAreaProvider>
+          <StatusBar style="light" />
+          <MyClipView key={JSON.stringify(pv)} {...fake} {...(pv.data || {})} scrollToEnd={pv.scroll === 'bottom'} />
+        </SafeAreaProvider>
+      );
+    }
+    // { "preview": "clipsync", "phase": 1|"away"|2 } → the after-lesson LA367 page.
+    if (pv?.preview === 'clipsync') {
+      const La367SyncPage = require('./src/components/coach/sync/La367SyncPage').default;
+      SplashScreen.hideAsync().catch(() => {});
+      const st = pv.phase === 2
+        ? { stage: 'received', percent: 100, sizeBytes: 21 * 1048576 }
+        : pv.phase === 'away'
+          ? { stage: 'outOfReach', percent: 38, etaSec: null }
+          : { stage: 'receiving', percent: 38, etaSec: 4 * 60 - 10, startedAt: Date.now() - 20000 };
+      return (
+        <SafeAreaProvider>
+          <StatusBar style="light" />
+          <La367SyncPage key={JSON.stringify(pv)} recordingId="preview" who="Chloé Fontaine · 46 min · today" mins={46}
+            onHome={() => {}} preview={{ status: st, slow: pv.phase !== 2 && pv.slow !== false, percent: pv.phase === 2 ? 60 : undefined }} />
+        </SafeAreaProvider>
+      );
+    }
+    // { "preview": "clipchip" } → the 5 chip states laid out like board DT-ClipChip
+    // (390×300, at y = pv.y ?? 120).
+    if (pv?.preview === 'clipchip') {
+      const ClipChip = require('./src/components/ClipChip').default;
+      const { Text: RNText } = require('react-native');
+      const Svg = require('react-native-svg').default;
+      const { Defs, RadialGradient, Stop, Rect } = require('react-native-svg');
+      SplashScreen.hideAsync().catch(() => {});
+      const W = 390, H = 300;
+      const rows = [
+        ['Connected', 'connected', 77], ['Full', 'full', 100], ['Recording', 'recording', 77],
+        ['Low battery', 'low', 8], ['Not connected', 'off', null],
+        ...(pv.sync ? [['Syncing lessons', 'syncing', 77], ['Syncing, low', 'syncing', 8], ['Recording, low', 'recording', 8]] : []),
+      ];
+      const H2 = pv.sync ? 300 + 3 * 46 : H;
+      return (
+        <SafeAreaProvider>
+          <StatusBar style="light" />
+          <View key={JSON.stringify(pv)} style={{ flex: 1, backgroundColor: '#161616' }}>
+            <View style={{ position: 'absolute', left: 0, top: pv.y ?? 120, width: W, height: H2, padding: 24, gap: 2 }}>
+              <Svg style={StyleSheet.absoluteFill} width={W} height={H2}>
+                <Defs>
+                  <RadialGradient id="cbB" gradientUnits="userSpaceOnUse" cx={0.08 * W} cy={0.24 * H} rx={1.5 * W} ry={0.62 * H} fx={0.08 * W} fy={0.24 * H}>
+                    <Stop offset="0" stopColor="#263c62" />
+                    <Stop offset="0.40" stopColor="#17243b" />
+                    <Stop offset="0.78" stopColor="#17243b" stopOpacity="0" />
+                  </RadialGradient>
+                  <RadialGradient id="cbA" gradientUnits="userSpaceOnUse" cx={1.08 * W} cy={0.02 * H} rx={0.95 * W} ry={0.48 * H} fx={1.08 * W} fy={0.02 * H}>
+                    <Stop offset="0" stopColor="rgb(240,194,74)" stopOpacity="0.5" />
+                    <Stop offset="0.32" stopColor="rgb(232,181,48)" stopOpacity="0.2" />
+                    <Stop offset="0.66" stopColor="rgb(232,181,48)" stopOpacity="0" />
+                  </RadialGradient>
+                </Defs>
+                <Rect x="0" y="0" width={W} height={H2} fill="#05070b" />
+                <Rect x="0" y="0" width={W} height={H2} fill="url(#cbB)" />
+                <Rect x="0" y="0" width={W} height={H2} fill="url(#cbA)" />
+              </Svg>
+              <RNText style={{ fontFamily: 'Outfit-Regular', fontSize: 11.5, letterSpacing: 1.61, color: '#858890', marginBottom: 8 }}>CLIP ICON · STATES</RNText>
+              {rows.map(([label, state, battery]) => (
+                <View key={label} style={{ height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <RNText style={{ fontFamily: 'Outfit-Regular', fontSize: 16, color: '#d6d6d6' }}>{label}</RNText>
+                  <ClipChip state={state} battery={battery} onPress={() => {}} />
+                </View>
+              ))}
+            </View>
+          </View>
+        </SafeAreaProvider>
+      );
+    }
+    // { "preview": "homeheader", "data": { state, battery }? } → the coach home's
+    // top bar alone (DC-CoachHome) with the chip, fake values.
+    if (pv?.preview === 'homeheader') {
+      const ClipChip = require('./src/components/ClipChip').default;
+      const StyleTitle = require('./src/components/StyleTitle').default;
+      const { DomeBackground, Glass, GlassIconButton, DOME_TOP } = require('./src/components/dome');
+      const { SlidersIcon, BellIcon } = require('./src/components/dome/icons');
+      const { Text: RNText } = require('react-native');
+      SplashScreen.hideAsync().catch(() => {});
+      const d = { state: 'connected', battery: 77, ...(pv.data || {}) };
+      return (
+        <SafeAreaProvider>
+          <StatusBar style="light" />
+          <View key={JSON.stringify(pv)} style={{ flex: 1, backgroundColor: '#05070b' }}>
+            <DomeBackground />
+            <View style={{ paddingTop: DOME_TOP }}>
+              {/* = CoachTabHeader's row (mode 'group', Home) */}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, height: 44 }}>
+                <Glass radius={22} style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
+                  <RNText style={{ fontFamily: 'Outfit-Medium', fontSize: 15, color: '#FFFFFF', transform: [{ translateY: 1.3 }] }}>D</RNText>
+                </Glass>
+                <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', transform: [{ translateY: -2 }] }}>
+                  <StyleTitle dark label="Ballroom" category="ballroom" canSwitch onSelect={() => {}} />
+                </View>
+                <ClipChip state={d.state} battery={d.battery} onPress={() => {}} />
+                <GlassIconButton label="Settings" iconNode={<SlidersIcon />} onPress={() => {}} />
+                <GlassIconButton label="Notifications" iconNode={<BellIcon size={20} />} badge={3} onPress={() => {}} />
+              </View>
+            </View>
+          </View>
+        </SafeAreaProvider>
+      );
+    }
   }
 
   return (

@@ -8,6 +8,7 @@ struct InBetweenLiveActivitiesBundle: WidgetBundle {
       CoachRecordingLiveActivity()
       FocusPointLiveActivity()
       MicPendingLiveActivity()
+      ClipSyncLiveActivity()
     }
   }
 }

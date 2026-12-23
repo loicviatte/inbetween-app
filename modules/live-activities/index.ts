@@ -121,3 +121,28 @@ export function apnsEnvironment(): 'sandbox' | 'production' {
 }
 
 export const isLiveActivitiesAvailable = (): boolean => !!native;
+
+// ─── Clip sync (LA367) ──────────────────────────────────────────────────────
+export type ClipSyncState = {
+  stage: 'syncing' | 'away' | 'done';
+  progress: number; // 0…1
+  title: string;
+  detail: string;
+  lockDetail: string;
+  countDone?: number | null;
+  countTotal?: number | null;
+  link?: string;
+};
+export async function startClipSync(s: ClipSyncState): Promise<string | null> {
+  if (!native?.startClipSync) return null;
+  try { return await native.startClipSync(s); } catch { return null; }
+}
+export async function updateClipSync(s: ClipSyncState): Promise<number> {
+  if (!native?.updateClipSync) return 0;
+  try { return await native.updateClipSync(s); } catch { return 0; }
+}
+/** Final state (if given) stays on the lock screen for lockLingerMs, then goes. */
+export async function endClipSync(s?: ClipSyncState & { lockLingerMs?: number }): Promise<void> {
+  if (!native?.endClipSync) return;
+  try { await native.endClipSync(s || {}); } catch {}
+}

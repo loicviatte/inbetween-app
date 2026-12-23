@@ -299,3 +299,30 @@ export function addDjiDeviceDetectedListener(
   if (!mod) return null;
   return mod.addListener('onDjiDeviceDetected', handler);
 }
+
+/**
+ * The bare-timestamp recorder's FACTORY.TXT (settings + clock), read from the
+ * root of the bookmarked folder. Null when there is none (a DJI mic, a coach
+ * who picked a subfolder, the mic unplugged) or on a build predating the
+ * native method — callers treat null as "nothing to manage".
+ */
+export async function readRecorderConfig(): Promise<string | null> {
+  const mod = getMod();
+  if (!mod || typeof mod.readRecorderConfig !== 'function') return null;
+  try {
+    return (await mod.readRecorderConfig()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Rewrites that FACTORY.TXT in place. Never creates it. Resolves false when
+ * there's no such file or the build predates the native method; rejects on a
+ * real write failure (mic unplugged mid-write…). Best-effort for callers.
+ */
+export async function writeRecorderConfig(text: string): Promise<boolean> {
+  const mod = getMod();
+  if (!mod || typeof mod.writeRecorderConfig !== 'function') return false;
+  return !!(await mod.writeRecorderConfig(text));
+}

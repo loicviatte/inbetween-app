@@ -452,6 +452,76 @@ public class LocalRecordingFilesModule: Module {
       promise.resolve(true)
     }
 
+    // ─── readRecorderConfig() / writeRecorderConfig(text) ─────────────
+    // Bare-timestamp voice recorders keep their settings — and their clock
+    // (DATE:/TIME:, applied when the device is unplugged) — in a plain
+    // FACTORY.TXT at the drive root. Reading it tells us we're on such a
+    // recorder; rewriting it is how the app resets the clock (it resets
+    // whenever the battery drains) and pins the settings the import relies
+    // on. Only ever touches that one file, directly in the bookmarked folder:
+    // a coach who picked a subfolder (or a DJI mic, which has no such file)
+    // simply gets nil / false.
+    AsyncFunction("readRecorderConfig") { (promise: Promise) in
+      guard let folderURL = LocalRecordingFilesModule.resolveFolderURL() else {
+        promise.resolve(nil)
+        return
+      }
+      let started = folderURL.startAccessingSecurityScopedResource()
+      defer { if started { folderURL.stopAccessingSecurityScopedResource() } }
+      guard let url = LocalRecordingFilesModule.recorderConfigURL(in: folderURL),
+            let data = try? Data(contentsOf: url) else {
+        promise.resolve(nil)
+        return
+      }
+      // ASCII in practice; Latin-1 never fails, so a stray byte can't hide the file.
+      promise.resolve(String(data: data, encoding: .ascii) ?? String(data: data, encoding: .isoLatin1))
+    }
+
+    AsyncFunction("writeRecorderConfig") { (text: String, promise: Promise) in
+      guard let folderURL = LocalRecordingFilesModule.resolveFolderURL() else {
+        promise.resolve(false)
+        return
+      }
+      let started = folderURL.startAccessingSecurityScopedResource()
+      defer { if started { folderURL.stopAccessingSecurityScopedResource() } }
+      guard let url = LocalRecordingFilesModule.recorderConfigURL(in: folderURL) else {
+        promise.resolve(false) // never create it: only rewrite a recorder's own file
+        return
+      }
+      guard let data = text.data(using: .isoLatin1), data.count > 0, data.count < 16_384 else {
+        promise.reject("E_BAD_CONFIG", "Refusing to write an empty or oversized FACTORY.TXT")
+        return
+      }
+      let coordinator = NSFileCoordinator()
+      var coordErr: NSError?
+      var innerErr: Error?
+      coordinator.coordinate(writingItemAt: url, options: [.forReplacing], error: &coordErr) { resolvedURL in
+        do {
+          // In place: overwrite from byte 0, then trim to length — the same
+          // thing Notepad's Ctrl+S does, which is the one write the vendor
+          // documents as working. (Truncate-then-write also worked in tests;
+          // this is just the least surprising for a cheap FAT firmware.)
+          let handle = try FileHandle(forWritingTo: resolvedURL)
+          defer { try? handle.close() }
+          try handle.seek(toOffset: 0)
+          try handle.write(contentsOf: data)
+          try handle.truncate(atOffset: UInt64(data.count))
+          try handle.synchronize()
+        } catch {
+          innerErr = error
+        }
+      }
+      if let coordErr = coordErr {
+        promise.reject("E_COORD", "File coordinator failed: \(coordErr.localizedDescription)")
+        return
+      }
+      if let innerErr = innerErr {
+        promise.reject("E_WRITE", "Failed to write FACTORY.TXT: \(innerErr.localizedDescription)")
+        return
+      }
+      promise.resolve(true)
+    }
+
     AsyncFunction("transcodeToM4A") { (inputUri: String, promise: Promise) in
       let inputURL = URL(string: inputUri) ?? URL(fileURLWithPath: inputUri)
       let asset = AVURLAsset(url: inputURL)
@@ -681,6 +751,16 @@ public class LocalRecordingFilesModule: Module {
   /// The downside: a truly corrupted bookmark stays in UserDefaults
   /// until the coach hits "Reset folder access" manually. Acceptable
   /// trade-off vs. auto-losing valid bookmarks.
+  /// FACTORY.TXT directly inside the folder, matched case-insensitively
+  /// (FAT shows it upper-case, but nothing guarantees that).
+  static func recorderConfigURL(in folderURL: URL) -> URL? {
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: folderURL.path) else {
+      return nil
+    }
+    guard let name = names.first(where: { $0.lowercased() == "factory.txt" }) else { return nil }
+    return folderURL.appendingPathComponent(name)
+  }
+
   static func resolveFolderURL() -> URL? {
     guard let bookmarkData = UserDefaults.standard.data(forKey: BOOKMARK_KEY) else {
       return nil

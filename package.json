@@ -48,6 +48,7 @@
     "expo-status-bar": "~3.0.9",
     "expo-updates": "~29.0.16",
     "expo-video": "~3.0.16",
+    "la367-mic": "file:modules/la367-mic",
     "live-activities": "file:modules/live-activities",
     "local-recording-files": "file:modules/local-recording-files",
     "react": "19.1.0",

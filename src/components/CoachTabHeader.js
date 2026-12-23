@@ -7,6 +7,7 @@ import { useCoachData } from '../context/CoachDataContext';
 import DjiSetupBanner from './DjiSetupBanner';
 import DjiSyncPill from './DjiSyncPill';
 import StyleTitle from './StyleTitle';
+import { HomeClipChip } from './ClipChip';
 import AccountSheet from './AccountSheet';
 import { useDjiSync } from '../context/DjiSyncContext';
 import { logOutCoachWithChecks } from '../services/logout';
@@ -27,7 +28,8 @@ const CLASS_STYLES = [
 // mode 'group': Home and Students — the coach's style filter.
 // mode 'classes': the Lessons tab — its own style pick (with "All lessons").
 // links: the Students tab keeps its link button (invite code, coach card).
-export default function CoachTabHeader({ mode = null, links = false }) {
+// clip: Home is the selected tab — shows the LA367 clip chip (battery) there.
+export default function CoachTabHeader({ mode = null, links = false, clip = false }) {
   const navigation = useNavigation();
   const { user, unreadCount, styleFilter, setStyleFilter, canSwitchStyle, refresh } = useCoachData();
   const djiPhase = useDjiSync()?.phase;
@@ -83,6 +85,10 @@ export default function CoachTabHeader({ mode = null, links = false }) {
       {/* Sync-status pill (mic folder set up): files waiting / syncing / synced /
           error; tap opens the full-screen flow. Hides itself when idle. */}
       <DjiSyncPill />
+
+      {/* LA367 clip: glyph + battery (DT-ClipChip), between the style and Settings
+          as on DC-CoachHome. Renders nothing unless a clip is paired. */}
+      <HomeClipChip active={clip} />
 
       {links && (
         tabView.linksOpen ? (

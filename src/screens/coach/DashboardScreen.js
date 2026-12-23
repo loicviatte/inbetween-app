@@ -30,6 +30,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getActiveCoachClass, subscribeToActiveCoachClass } from '../../storage/activeCoachClass';
 import { supabase } from '../../services/supabase/client';
 import { isLocalRecordingMode } from '../../services/featureFlags';
+import { isLa367Enabled, isLa367Paired } from '../../services/la367';
 import * as DjiFiles from 'local-recording-files';
 import * as Notifications from 'expo-notifications';
 import { registerPushToken } from '../../services/notifications';
@@ -384,6 +385,19 @@ export default function DashboardScreen({ navigation }) {
       .catch(() => setAuthUser(null));
   }, []);
   const isLocalMode = isLocalRecordingMode(authUser);
+  // LA367 Bluetooth mic (test accounts): until it is paired, pairing takes the
+  // place of Start a lesson — a lesson without it would have no audio.
+  const la367On = isLa367Enabled(authUser);
+  const [la367Paired, setLa367Paired] = useState(null); // null = not read yet
+  useEffect(() => {
+    if (!la367On) return undefined;
+    const check = () => isLa367Paired().then(setLa367Paired);
+    check();
+    return navigation.addListener('focus', check);
+  }, [la367On, navigation]);
+  const la367Setup = la367On && la367Paired === false && !isLocalMode;
+  // A coach who already teaches with a DJI keeps Start a lesson; pairing is offered under it.
+  const clipOffer = la367On && la367Paired === false && isLocalMode;
 
   // ── Notifications-off nudge ──────────────────────────────────────────────
   // A denied iOS permission is invisible: the nightly sync-reminder rows are
@@ -533,7 +547,7 @@ export default function DashboardScreen({ navigation }) {
   // and it is the only thing offered here: a lesson started before the mic is
   // linked is a lesson whose audio has nowhere to go. The + on Lessons still
   // reaches Start a lesson for a coach who has to teach anyway.
-  const micSetup = isLocalMode && hasFolderAccess === false;
+  const micSetup = isLocalMode && hasFolderAccess === false && !(la367On && la367Paired);
   const setup = !user || taught !== false ? null
     : !(user.studio_id || user.studio?.id)
       ? { icon: 'business-outline', label: 'Add your studio', hint: 'Your students find you through your studio.',
@@ -587,6 +601,17 @@ export default function DashboardScreen({ navigation }) {
       <BigGold label={setup.label} icon={<Ionicons name={setup.icon} size={18} color={Dome.onGold} />} onPress={setup.onPress} />
       <Text style={st.setupHint}>{setup.hint}</Text>
     </View>
+  ) : la367Setup ? (
+    <View>
+      <TouchableOpacity onPress={() => navigation.navigate('La367Pair')} activeOpacity={0.88} style={st.cta}
+        accessibilityRole="button" accessibilityLabel="Pair your mic">
+        <View style={[st.ctaFill, st.ctaMic]}>
+          <Ionicons name="bluetooth" size={18} color="#FFFFFF" />
+          <Text style={[st.ctaT, { color: '#FFFFFF' }]}>Pair your mic</Text>
+        </View>
+      </TouchableOpacity>
+      <Text style={st.setupHint}>Once. Switch the mic on and keep it next to your phone.</Text>
+    </View>
   ) : micSetup ? (
     <View>
       <TouchableOpacity onPress={() => requestMicSetup?.()} activeOpacity={0.88} style={st.cta}
@@ -597,6 +622,14 @@ export default function DashboardScreen({ navigation }) {
         </View>
       </TouchableOpacity>
       <Text style={st.setupHint}>Two minutes, once. After that your lessons import themselves.</Text>
+    </View>
+  ) : clipOffer ? (
+    <View>
+      <BigGold label="Start a lesson" icon={<PlayIcon size={16} />} onPress={startLesson} />
+      <TouchableOpacity onPress={() => navigation.navigate('La367Pair')} accessibilityRole="button" hitSlop={8}
+        style={{ minHeight: 44, justifyContent: 'center' }}>
+        <Text style={[st.setupHint, { color: Dome.link }]}>Set up your new clip</Text>
+      </TouchableOpacity>
     </View>
   ) : (
     <BigGold label="Start a lesson" icon={<PlayIcon size={16} />} onPress={startLesson} />
