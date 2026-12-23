@@ -301,6 +301,8 @@ set search_path = public, pg_temp as $$
 declare
   v_n integer := 0;
   v_m integer := 0;
+  v_moved jsonb;
+  v_answered integer := 0;
   r record;
 begin
   if not is_lesson_coach(p_class) then
@@ -322,16 +324,24 @@ begin
   for r in select id, pending_audience from focus_points
             where class_input_id = p_class and pending_audience is not null loop
     if r.pending_audience <> 'keep' then
-      -- Same move as the existing coach tool (between dancers or to the
-      -- couple table), approved. TODO before applying: re-read
-      -- coach_set_focus_audience in production and confirm it keeps the
-      -- dancer's practice history the way we want.
-      perform coach_set_focus_audience('focus_points', r.id, r.pending_audience, true, null, null);
+      -- Same move as the existing coach tool, approved. That tool says
+      -- 'couple' where this file says 'together'. Practice logs stay with the
+      -- dancer who practised: they are not moved to the partner.
+      v_moved := coach_set_focus_audience('focus_points', r.id,
+        case r.pending_audience when 'together' then 'couple' else r.pending_audience end,
+        true, null, null);
+      -- Moving to together creates a new row: mark it reviewed and sent too.
+      if v_moved ->> 'table' = 'couple_focus_points' then
+        update couple_focus_points
+           set coach_approved_at = now(), coach_approved_by = auth.uid(), sent_at = now()
+         where id = (v_moved ->> 'id')::uuid;
+      end if;
     end if;
     update focus_points
        set pending_audience = null, student_flag = null, needs_check = false,
            sent_at = now()
      where id = r.id;
+    v_answered := v_answered + 1;
   end loop;
 
   update focus_points fp
@@ -349,7 +359,7 @@ begin
      and is_deleted is not true and coach_approved_at is not null;
   get diagnostics v_m = row_count;
 
-  return v_n + v_m;
+  return v_n + v_m + v_answered;
 end $$;
 
 -- 5c. The coach's answer to a red point.
@@ -392,7 +402,8 @@ begin
   end if;
   if f.status = 'pending_coach' then
     if p_audience <> 'keep' then
-      perform coach_set_focus_audience('focus_points', f.id, p_audience, false, null, null);
+      perform coach_set_focus_audience('focus_points', f.id,
+        case p_audience when 'together' then 'couple' else p_audience end, false, null, null);
     end if;
     update focus_points set needs_check = false, student_flag = null, audience_confidence = null
      where id = f.id;
