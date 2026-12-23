@@ -321,7 +321,7 @@ begin
   end if;
 
   -- The coach's answers to "?" on points already sent.
-  for r in select id, pending_audience from focus_points
+  for r in select id, pending_audience, user_id, name from focus_points
             where class_input_id = p_class and pending_audience is not null loop
     if r.pending_audience <> 'keep' then
       -- Same move as the existing coach tool, approved. That tool says
@@ -335,6 +335,28 @@ begin
         update couple_focus_points
            set coach_approved_at = now(), coach_approved_by = auth.uid(), sent_at = now()
          where id = (v_moved ->> 'id')::uuid;
+      end if;
+      -- Tell the dancer who gets the point. The activation triggers stay
+      -- silent here (the point was already active). Never the dancer who had
+      -- it, and never for a guest couple's hidden together point.
+      if v_moved ->> 'table' = 'couple_focus_points' then
+        insert into notifications (user_id, type, title, body, data)
+        select m.uid, 'couple_focus_added', 'New couple focus',
+               'New couple focus point: ' || r.name || '.',
+               jsonb_build_object('couple_id', c.id, 'couple_focus_point_id', v_moved ->> 'id')
+          from couple_focus_points cfp
+          join couples c on c.id = cfp.couple_id and c.guest_id is null
+          cross join lateral (values (c.user_a_id), (c.user_b_id)) m(uid)
+         where cfp.id = (v_moved ->> 'id')::uuid
+           and m.uid is not null and m.uid is distinct from r.user_id;
+      else
+        insert into notifications (user_id, type, title, body, data)
+        select fp.user_id, 'focus_point_added', 'New focus point ready',
+               'Your coach validated a focus point from your recent class: ' || fp.name || '.',
+               jsonb_build_object('focus_point_id', fp.id,
+                                  'class_input_id', coalesce(fp.source_class_input_id, fp.class_input_id))
+          from focus_points fp
+         where fp.id = r.id and fp.user_id is not null and fp.user_id is distinct from r.user_id;
       end if;
     end if;
     update focus_points
