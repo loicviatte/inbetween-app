@@ -523,7 +523,7 @@ export async function getCoupleFocusPoints(coupleId) {
   if (!coupleId) return [];
   const { data } = await supabase
     .from('couple_focus_points')
-    .select('id, name, subtitle, tier, status, is_held, practice_count, created_at')
+    .select('id, name, subtitle, drill, tier, status, is_held, practice_count, created_at')
     .eq('couple_id', coupleId)
     .eq('is_deleted', false)
     .eq('is_other', false)

@@ -108,6 +108,15 @@ export function isAdminReviewer(user) {
 // until switched on here (decision 2026-12-12).
 export const COMPETITION_TRENDS_ENABLED = false;
 
+// ─── Live lesson and video (design page 14) ──────────────────────────────
+// Only the presentation coach for now (Loïc, 2026-12-24).
+const LIVE_LESSON_EMAILS = new Set([
+  'viatteloic@gmail.com', // David Yates
+]);
+export function hasLiveLesson(email) {
+  return LIVE_LESSON_EMAILS.has((email || '').trim().toLowerCase());
+}
+
 // ─── Competitions: early access ──────────────────────────────────────────
 // The competition screens show (with demonstration data) only to these
 // accounts: the demo/presentation accounts and the people trying them.

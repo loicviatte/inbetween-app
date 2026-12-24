@@ -13,6 +13,7 @@ import { NotSentPopup } from '../components/lessons/focus/sheets';
 import { recipients } from '../components/lessons/focus/focusLogic';
 import { LessonsToValidate, ListHead, NeedYouHead } from '../components/coach/LessonsToValidate';
 import { QuestionRow } from '../components/coach/QuestionRow';
+import DevLive from './DevLive';
 
 const pt = (key, min, audience, name, subtitle, drill, more) => ({
   key, id: key, table: 'focus_points', rowIds: [key], offsetSec: min * 60 + 5, audience, ownAudience: audience,
@@ -114,6 +115,7 @@ const STUDENT = {
 export default function DevFocusTab({ navigation, route }) {
   const show = route?.params?.show || 'r1-01';
   const back = () => navigation?.goBack?.();
+  if (show.startsWith('live-')) return <DevLive show={show.slice(5)} />;
   if (show === 'r5-01' || show === 'r5-02') return <ActionNeeded flagged={show === 'r5-02'} back={back} />;
   if (STUDENT[show]) return <StudentLesson key={show} spec={STUDENT[show]} back={back} />;
   return <CoachLesson key={show} spec={COACH[show] || COACH['r1-01']} back={back} />;
