@@ -2,10 +2,9 @@
 // point where it came up. On the coach's side a couple's shared points sit on a
 // bridge between the two lines; on the dancer's side they have their own line.
 import React, { useEffect, useMemo, useRef } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
-import Svg, { Line, Path } from 'react-native-svg';
-import { LinearGradient } from 'expo-linear-gradient';
-import { DomeCard, Initials } from '../../dome';
+import { Animated, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import Svg, { Defs, Line, LinearGradient, Mask, Path, Rect, Stop } from 'react-native-svg';
+import { DomeCard, Initials, useCoupleTone } from '../../dome';
 import { Dome } from '../../../theme/dome';
 import { Fonts } from '../../../theme';
 import { FC } from './palette';
@@ -19,12 +18,14 @@ const LAST_DOT = 24; // from the last minute to the arrow's tip
 const TRACK_RIGHT = 15;
 const ROW_1 = 76;
 const FOOT = 29;
+const EDGE = 18; // the faded edges of a timeline that scrolls
 const OPEN = 30;
 
 // rows: [{ key, people: [{ name }], label, note, dashed, group }]
 // points: [{ key, row, offsetSec, state, n }] — row 'bridge' sits between lines 1 and 2.
 export default function LessonTimeline({ rows, rowGap = 72, points, locks = [], openKey, onOpen, onLock, lockOn, durationMin, width, onLayout }) {
   const cardW = width;
+  const violet = useCoupleTone();
   const trackW = cardW - TRACK_X - TRACK_RIGHT;
   const room = trackW - FIRST_DOT - LAST_DOT;
   const plan = useMemo(
@@ -42,6 +43,15 @@ export default function LessonTimeline({ rows, rowGap = 72, points, locks = [], 
 
   // The open point stays in sight.
   const scroller = useRef(null);
+  // An edge is faded only while there is more to see behind it.
+  const scrollX = useRef(new Animated.Value(0)).current;
+  const onScroll = useMemo(
+    () => Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: true }),
+    [scrollX],
+  );
+  const maxX = Math.max(EDGE, contentW - trackW);
+  const leftFade = scrollX.interpolate({ inputRange: [0, EDGE], outputRange: [0, 1], extrapolate: 'clamp' });
+  const rightFade = scrollX.interpolate({ inputRange: [maxX - EDGE, maxX - 1], outputRange: [1, 0], extrapolate: 'clamp' });
   const openX = openKey ? plan.x[openKey] : null;
   useEffect(() => {
     if (!scrolls || openX == null) return;
@@ -54,8 +64,10 @@ export default function LessonTimeline({ rows, rowGap = 72, points, locks = [], 
       {rows.map((r, i) => <RowLabel key={r.key} row={r} y={ROW_1 + rowGap * i} />)}
 
       <View style={[t.track, { width: trackW, height }]}>
-        <ScrollView
+        <Animated.ScrollView
           ref={scroller}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           horizontal
           scrollEnabled={scrolls}
           showsHorizontalScrollIndicator={false}
@@ -63,7 +75,8 @@ export default function LessonTimeline({ rows, rowGap = 72, points, locks = [], 
           contentContainerStyle={{ width: contentW, height }}
         >
           <Text style={[t.scale, { left: 0 }]}>Start</Text>
-          {durationMin ? <Text style={[t.scale, { right: 0 }]}>{durationMin} min</Text> : null}
+          {/* No recording, no known length: the line still says where it ends. */}
+          <Text style={[t.scale, { right: 0 }]}>{durationMin ? `${durationMin} min` : 'End'}</Text>
           <Svg width={contentW} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
             {rows.map((r, i) => {
               const y = ROW_1 + rowGap * i;
@@ -96,15 +109,53 @@ export default function LessonTimeline({ rows, rowGap = 72, points, locks = [], 
               <DotFace n={p.n} state={p.state} open={p.key === openKey} />
             </Dot>
           ))}
-        </ScrollView>
+        </Animated.ScrollView>
         {scrolls ? (
           <>
-            <LinearGradient pointerEvents="none" colors={['#171B22', 'rgba(23,27,34,0)']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={[t.edge, { left: -1 }]} />
-            <LinearGradient pointerEvents="none" colors={['rgba(20,23,30,0)', '#14171E']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={[t.edge, { right: -1 }]} />
+            <Animated.View pointerEvents="none" style={[t.edge, { left: -1, opacity: leftFade }]}>
+              <EdgeFade side="left" height={height} violet={violet} />
+            </Animated.View>
+            <Animated.View pointerEvents="none" style={[t.edge, { right: -1, opacity: rightFade }]}>
+              <EdgeFade side="right" height={height} violet={violet} />
+            </Animated.View>
           </>
         ) : null}
       </View>
     </DomeCard>
+  );
+}
+
+// The card's own colours at the two edges of the timeline, top to bottom, so
+// the fade melts into the card instead of showing as a box.
+const FADE = {
+  cool: {
+    left: [[16, '#1c1f28'], [36, '#1a1d25'], [60, '#171a21'], [94, '#15171e']],
+    right: [[16, '#16191f'], [36, '#14171e'], [60, '#12151b'], [94, '#111318']],
+  },
+  violet: {
+    left: [[16, '#1d1d2a'], [36, '#1b1b27'], [60, '#181823'], [94, '#151520']],
+    right: [[16, '#161621'], [36, '#15151f'], [60, '#13131c'], [94, '#101019']],
+  },
+};
+function EdgeFade({ side, height, violet }) {
+  const id = `edge-${side}-${violet ? 'v' : 'c'}`;
+  const y = height * 0.14;
+  return (
+    <Svg width={EDGE} height={height}>
+      <Defs>
+        <LinearGradient id={`${id}-card`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2={height}>
+          {FADE[violet ? 'violet' : 'cool'][side].map(([at, color]) => <Stop key={at} offset={at / 100} stopColor={color} />)}
+        </LinearGradient>
+        <LinearGradient id={`${id}-out`} x1="0" y1="0" x2="1" y2="0">
+          <Stop offset="0" stopColor="#fff" stopOpacity={side === 'left' ? 1 : 0} />
+          <Stop offset="1" stopColor="#fff" stopOpacity={side === 'left' ? 0 : 1} />
+        </LinearGradient>
+        <Mask id={`${id}-mask`} maskUnits="userSpaceOnUse" x="0" y="0" width={EDGE} height={height}>
+          <Rect x="0" y="0" width={EDGE} height={height} fill={`url(#${id}-out)`} />
+        </Mask>
+      </Defs>
+      <Rect x="0" y={y} width={EDGE} height={height - y - 6} fill={`url(#${id}-card)`} mask={`url(#${id}-mask)`} />
+    </Svg>
   );
 }
 
@@ -164,12 +215,12 @@ const t = StyleSheet.create({
   title: { position: 'absolute', left: 15, top: 14, fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, letterSpacing: 0.9, color: Dome.fg2 },
   scale: { position: 'absolute', top: 32, fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: Dome.fg2 },
   track: { position: 'absolute', left: TRACK_X, top: 0 },
-  edge: { position: 'absolute', top: 58, bottom: 14, width: 18 },
+  edge: { position: 'absolute', top: 0, bottom: 0, width: EDGE },
   row: { position: 'absolute', left: 15, width: TRACK_X - 15 - 8, height: 36, flexDirection: 'row', alignItems: 'center', gap: 6 },
   av: { backgroundColor: '#1A1E27' },
   groupAv: { width: 24, height: 24, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)', backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
   name: { fontFamily: Fonts.medium, fontSize: 14.5, lineHeight: 18, color: Dome.fg1 },
-  note: { fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 14, color: Dome.fg2 },
+  note: { fontFamily: Fonts.regular, fontSize: 12.5, lineHeight: 16, color: Dome.fg2 },
   dot: { position: 'absolute', width: 30, height: 36, alignItems: 'center', justifyContent: 'center' },
   n: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: FC.onDot },
   lock: { width: 22, height: 22, borderRadius: 11, borderWidth: 1, borderColor: 'rgba(255,255,255,0.7)', backgroundColor: '#14171D', alignItems: 'center', justifyContent: 'center' },
