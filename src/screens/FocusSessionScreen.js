@@ -62,6 +62,7 @@ import {
 } from '../storage/activeSession';
 import { backLabelFor } from '../utils/backLabel';
 import { markTrainStale } from '../utils/trainRefresh';
+import { OVERRUN_PROMPT_SEC, OVERRUN_ANSWER_SEC, TRAINED_STEP_MIN, isForgottenSession, maxTrainedMinutes, stepTrainedMinutes, withTrainedMinutes } from '../utils/forgottenSession';
 import { dayLabel } from '../utils/dates';
 import {
   startFocusPoint as laStartFocusPoint,
@@ -106,6 +107,7 @@ function practicedSeconds(s) {
 // actually trained (pauses excluded, overtime kept).
 function effectiveStartedAt(s) {
   if (!s?.startedAt) return null;
+  if (s.completedAt) return s.startedAt; // forgotten timer: the day it really was
   return Date.now() - Math.round(practicedSeconds(s) * 1000);
 }
 
@@ -594,6 +596,21 @@ function DomeDialog({ visible, onRequestClose, onBackdropPress, children }) {
   );
 }
 
+function StepButton({ icon, label, disabled, onPress }) {
+  return (
+    <TouchableOpacity
+      style={[dlg.stepBtn, disabled && { opacity: 0.35 }]}
+      onPress={onPress}
+      disabled={disabled}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      <Ionicons name={icon} size={22} color={Dome.gold} />
+    </TouchableOpacity>
+  );
+}
+
 // ─── Duration Picker ─────────────────────────────────────────────────────────
 // A horizontal ruler: the minutes scroll under a gold needle, the one on the
 // needle is the session length.
@@ -827,14 +844,19 @@ export default function FocusSessionScreen({ route, navigation }) {
   // Overrun protection: if the user lets the chrono run after the target
   // is reached we prompt them after 5 min, then auto-stop after another 5
   // min with a capped duration. See _startInterval for the trigger.
-  const OVERRUN_FIRST_PROMPT_SEC = 5 * 60;
+  const OVERRUN_FIRST_PROMPT_SEC = OVERRUN_PROMPT_SEC;
   const OVERRUN_EXTEND_SEC = 5 * 60;
-  const OVERRUN_AUTO_STOP_MS = 5 * 60 * 1000;
+  const OVERRUN_AUTO_STOP_MS = OVERRUN_ANSWER_SEC * 1000;
   const [overrunModalOpen, setOverrunModalOpen] = useState(false);
   const overrunModalOpenRef = useRef(false);
   const overrunNextThresholdRef = useRef(OVERRUN_FIRST_PROMPT_SEC);
   const overrunTriggerSecRef = useRef(OVERRUN_FIRST_PROMPT_SEC);
   const overrunAutoStopTimerRef = useRef(null);
+  // Forgotten timer (see utils/forgottenSession): { minutes, max } while we ask
+  // "How long did you train?".
+  const [forgotten, setForgottenState] = useState(null);
+  const forgottenRef = useRef(null);
+  const setForgotten = (v) => { forgottenRef.current = v; setForgottenState(v); };
   const [showFeelingModal, setShowFeelingModalState] = useState(false);
   // The end of the session (SessionDoneFlow): minutes trained, and the
   // readiness before / after this session (undefined while it loads).
@@ -916,6 +938,7 @@ export default function FocusSessionScreen({ route, navigation }) {
     if (existing && existing.sessionId === sessionId) {
       const remaining = Math.floor(getSessionTimeLeft());
       setDuration(existing.duration);
+      overrunNextThresholdRef.current = existing.overrunNextSec || OVERRUN_FIRST_PROMPT_SEC;
       setTimeLeft(Math.max(0, remaining));
       setSessionActive(true);
       if (existing.pausedRemaining !== undefined) {
@@ -965,11 +988,12 @@ export default function FocusSessionScreen({ route, navigation }) {
         if (
           over >= overrunNextThresholdRef.current &&
           !overrunModalOpenRef.current &&
+          !forgottenRef.current &&
           !sessionCompletedRef.current &&
           !showFeelingModalRef.current &&
           !showStopConfirmRef.current
         ) {
-          openOverrunModal();
+          if (!askIfForgotten()) openOverrunModal();
         }
       }
     }, 1000);
@@ -1055,6 +1079,9 @@ export default function FocusSessionScreen({ route, navigation }) {
   function extendOverrun() {
     cancelOverrunAutoStop();
     overrunNextThresholdRef.current += OVERRUN_EXTEND_SEC;
+    // Kept with the session: leaving the screen must not forget the yes.
+    const s = getActiveSession();
+    if (s) setActiveSession({ ...s, overrunNextSec: overrunNextThresholdRef.current });
     overrunModalOpenRef.current = false;
     setOverrunModalOpen(false);
   }
@@ -1064,6 +1091,36 @@ export default function FocusSessionScreen({ route, navigation }) {
     overrunModalOpenRef.current = false;
     setOverrunModalOpen(false);
     handleEndSession();
+  }
+
+  // The timer ran on long after the check would have ended the session: don't
+  // trust the clock, ask. True when the question is now on screen.
+  function askIfForgotten() {
+    const s = getActiveSession();
+    const trained = practicedSeconds(s);
+    if (!isForgottenSession(s, trained)) return false;
+    // The training is over: free the partner now, not after the answer.
+    if (couple && coupleId && !s.lockReleased) {
+      releaseCoupleLock(coupleId);
+      setActiveSession({ ...s, lockReleased: true });
+    }
+    const max = maxTrainedMinutes(trained);
+    setForgotten({ minutes: Math.min(s.duration || duration, max), max });
+    return true;
+  }
+
+  function confirmForgotten() {
+    const s = getActiveSession();
+    const answer = forgottenRef.current;
+    setForgotten(null);
+    if (!s || !answer) return;
+    setActiveSession(withTrainedMinutes(s, answer.minutes));
+    handleEndSession();
+  }
+
+  function discardForgotten() {
+    setForgotten(null);
+    handleCancelShortSession();
   }
 
   async function autoCompleteOverrun() {
@@ -1081,9 +1138,11 @@ export default function FocusSessionScreen({ route, navigation }) {
     // = target + 10 min, etc). We achieve the cap by faking startedAt so
     // the elapsed math in completeTrainingSession lands on capMinutes.
     const capMinutes = duration + Math.round(overrunTriggerSecRef.current / 60);
-    const fakeStartedAt = Date.now() - capMinutes * 60_000;
+    // From the real start: a phone locked for two days answers two days late.
+    const fakeStartedAt = getActiveSession()?.startedAt || Date.now() - capMinutes * 60_000;
+    const cappedEnd = fakeStartedAt + capMinutes * 60_000;
     if (couple && coupleId) {
-      await completeCoupleTrainingSession(coupleId, focusPointId, null, 'Auto stopped after no response to overtime check.', fakeStartedAt);
+      await completeCoupleTrainingSession(coupleId, focusPointId, null, 'Auto stopped after no response to overtime check.', fakeStartedAt, null, cappedEnd);
     } else {
       await completeTrainingSession(
         sessionId,
@@ -1092,6 +1151,7 @@ export default function FocusSessionScreen({ route, navigation }) {
         focusPointId,
         fakeStartedAt,
         null,
+        cappedEnd,
       );
     }
     const active = getActiveSession();
@@ -1252,6 +1312,7 @@ export default function FocusSessionScreen({ route, navigation }) {
         setShowShortSessionPrompt(true);
         return;
       }
+      if (askIfForgotten()) return;
     }
     if (intervalRef.current) clearInterval(intervalRef.current);
     _stopOverTime();
@@ -1311,9 +1372,9 @@ export default function FocusSessionScreen({ route, navigation }) {
     const startedAtMs = effectiveStartedAt(active);
     try {
       if (couple && coupleId) {
-        await completeCoupleTrainingSession(coupleId, focusPointId, feeling, note, startedAtMs);
+        await completeCoupleTrainingSession(coupleId, focusPointId, feeling, note, startedAtMs, null, active?.completedAt);
       } else {
-        await completeTrainingSession(sessionId, feeling, note, focusPointId, startedAtMs);
+        await completeTrainingSession(sessionId, feeling, note, focusPointId, startedAtMs, null, active?.completedAt);
       }
     } catch (err) {
       // Save failed (offline / RLS blip / timeout). Re-open the session for
@@ -1652,6 +1713,25 @@ export default function FocusSessionScreen({ route, navigation }) {
           <GoldButton label="Yes, give me 5 more min" onPress={extendOverrun} height={52} full />
           <TouchableOpacity style={dlg.textBtn} activeOpacity={0.7} onPress={confirmStopOverrun} accessibilityRole="button">
             <Text style={dlg.textBtnText}>Done, end session</Text>
+          </TouchableOpacity>
+        </View>
+      </DomeDialog>
+
+      {/* Forgotten timer: no backdrop dismiss, the session needs an answer. */}
+      <DomeDialog visible={!!forgotten}>
+        <Text style={[dlg.title, { textAlign: 'center' }]}>How long did you train?</Text>
+        <Text style={[dlg.body, { textAlign: 'center' }]}>
+          Your timer kept running after your {duration} min. Set the time you really trained.
+        </Text>
+        <View style={dlg.stepper}>
+          <StepButton icon="remove" label="Less time" disabled={!forgotten || forgotten.minutes <= TRAINED_STEP_MIN} onPress={() => setForgotten({ ...forgotten, minutes: stepTrainedMinutes(forgotten.minutes, -1, forgotten.max) })} />
+          <Text style={dlg.stepValue} accessibilityLiveRegion="polite">{forgotten?.minutes ?? duration} min</Text>
+          <StepButton icon="add" label="More time" disabled={!forgotten || forgotten.minutes >= forgotten.max} onPress={() => setForgotten({ ...forgotten, minutes: stepTrainedMinutes(forgotten.minutes, 1, forgotten.max) })} />
+        </View>
+        <View style={dlg.actions}>
+          <GoldButton label="Save this time" onPress={confirmForgotten} height={52} full />
+          <TouchableOpacity style={dlg.textBtn} activeOpacity={0.7} onPress={discardForgotten} accessibilityRole="button">
+            <Text style={dlg.textBtnText}>I didn't train</Text>
           </TouchableOpacity>
         </View>
       </DomeDialog>
@@ -2212,6 +2292,28 @@ const dlg = StyleSheet.create({
   bodyAccent: {
     fontFamily: Fonts.semiBold,
     color: Dome.goldSoft,
+  },
+  stepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 22,
+  },
+  stepBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: Dome.goldWash,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(240,194,74,0.30)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepValue: {
+    fontFamily: Fonts.medium,
+    fontSize: 34,
+    lineHeight: 42,
+    color: Dome.fg1,
   },
   actions: {
     gap: 10,

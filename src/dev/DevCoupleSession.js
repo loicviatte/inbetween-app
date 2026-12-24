@@ -2,6 +2,7 @@
 // params.show:
 //   'start'          DP-Couple-Start    couple focus, before the session
 //   'active'         DP-Couple-Active   couple focus, running (03:42 of 5 min)
+//   'forgotten'      own point, a 20 min timer left running for 43 h
 //   'done'           DP-Couple-Done     the moment, with the partner
 //   'notforme'       DP-NotForMe-Start  own point from a couple lesson, the "?"
 //   'notforme-sheet' DP-NotForMe-Sheet  the "?" sheet open
@@ -19,6 +20,7 @@ import RedirectToast from '../components/couple/session/RedirectToast';
 import { redirectToastText } from '../services/couple/redirectToast';
 import FocusSessionScreen from '../screens/FocusSessionScreen';
 import SessionDoneFlow from '../components/SessionDoneFlow';
+import { setActiveSession } from '../storage/activeSession';
 
 const COUPLE_FP = {
   id: 'dev-couple-fp',
@@ -93,10 +95,22 @@ function NotForMeDone({ choice }) {
   );
 }
 
+function Forgotten({ navigation, route }) {
+  const [ready, setReady] = React.useState(false);
+  React.useEffect(() => {
+    setActiveSession({ sessionId: 'dev-forgotten', focusPointId: SOLO_FP.id, focusPointName: SOLO_FP.name, duration: 20, startedAt: Date.now() - 2570 * 60000 });
+    setReady(true);
+  }, []);
+  if (!ready) return null;
+  const params = { focusPointId: SOLO_FP.id, focusPointData: SOLO_FP, sessionId: 'dev-forgotten', rank: 1, sessionCount: 3 };
+  return <FocusSessionScreen navigation={navigation} route={{ ...route, params }} />;
+}
+
 export default function DevCoupleSession({ navigation, route }) {
   const show = route?.params?.show || 'start';
   const n = route?.params?.n || 0;
 
+  if (show === 'forgotten') return <Forgotten key={n} navigation={navigation} route={route} />;
   if (show === 'notforme-done') return <NotForMeDone key={n} choice={route?.params?.choice || 'partner'} />;
 
   if (show === 'done') {

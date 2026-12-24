@@ -529,12 +529,12 @@ export async function startTrainingSession(slot1FocusId, slot2FocusId) {
 // ─── Complete training session ────────────────────────────────────────────────
 // Inserts a new practice_log row only at this point (end of session).
 
-export async function completeTrainingSession(sessionId, feeling = null, sessionNote = null, activeFocusPointId = null, startedAtMs = null, sessionMotivation = null) {
+export async function completeTrainingSession(sessionId, feeling = null, sessionNote = null, activeFocusPointId = null, startedAtMs = null, sessionMotivation = null, completedAtMs = null) {
   try {
     const userId = await getUserId();
 
     const rating          = FEELING_TO_RATING[feeling] ?? 'okay';
-    const completedAt     = new Date();
+    const completedAt     = completedAtMs ? new Date(completedAtMs) : new Date();
     const startedAt       = startedAtMs ? new Date(startedAtMs) : completedAt;
     const durationMinutes = Math.max(1, Math.round((completedAt - startedAt) / 60000));
     const activeFid       = activeFocusPointId || null;
