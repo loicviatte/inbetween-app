@@ -216,7 +216,7 @@ export function isPresent(att) {
 }
 
 // Lessons waiting on the coach, oldest first:
-//   { classId, kind, date, title, names: [..], toValidate, flagged, toSend }
+//   { classId, kind, date, title, names: [..], studentIds: [..], toValidate, flagged, toSend }
 export async function getLessonsToValidate() {
   if (!await coachHasFocusTab()) return [];
   const rows = await supabase.rpc('coach_action_needed').then(check) || [];
@@ -246,6 +246,7 @@ export async function getLessonsToValidate() {
       date: r.lesson_at,
       title: r.title,
       names: names.map((n) => n || 'Student'),
+      studentIds: [...new Set([...(r.student_ids || []), c?.user_a_id, c?.user_b_id].filter(Boolean))],
       toValidate: r.to_validate,
       flagged: r.flagged,
       toSend: r.to_send,
