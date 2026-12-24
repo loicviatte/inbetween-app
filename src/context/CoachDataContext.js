@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { getMyStudents, getCoachActivityFeed, getPendingCoachRequests, getCoachNotes, getPendingFocusPoints, getReconcileNeeded, getPendingQuestions, countToValidate } from '../storage/coachStorage';
+import { coachFocusTabNow, getLessonsToValidate } from '../services/lessons/focusTab';
 import { getPendingCoupleFocusPoints } from '../storage/coupleStorage';
 import { getUser } from '../storage/storage';
 import { getNotifications } from '../storage/notificationsStorage';
@@ -104,7 +105,8 @@ export function CoachDataProvider({ children }) {
       getPendingCoupleFocusPoints().catch(() => []),
       getReconcileNeeded(studentList.map((x) => x.id)).catch(() => []),
       getPendingQuestions().catch(() => []),
-    ]).then(([ev, r, n, notifs, fps, mergesRes, coupleFps, reconcileGroups, questions]) => {
+      getLessonsToValidate().catch(() => []),
+    ]).then(([ev, r, n, notifs, fps, mergesRes, coupleFps, reconcileGroups, questions, lessons]) => {
       setEvents((ev || []).slice(0, 12));
       setRequests(r || []);
       setNotes(n || []);
@@ -112,7 +114,7 @@ export function CoachDataProvider({ children }) {
 
       // The same counts Action needed shows (a group focus point is one card):
       // Home, Students and Action needed all read these.
-      const focusCount = countToValidate(fps, coupleFps);
+      const focusCount = coachFocusTabNow() ? lessons.length : countToValidate(fps, coupleFps);
       const questionCount = (questions || []).length;
       const mergeCount = mergesRes?.count || 0;
       const reconcileCount = (reconcileGroups || []).length;

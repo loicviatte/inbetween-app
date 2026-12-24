@@ -60,7 +60,10 @@ import {
   endCoachRecording as laEndCoachRecording,
   endAllCoachRecordings as laEndAllCoachRecordings,
 } from 'live-activities';
-import { isNewRecordingPipelineEnabled, isNativeRecorderEnabled, isLocalRecordingMode } from '../../services/featureFlags';
+import LiveLesson, { LessonEnd } from '../../components/coach/live/LiveLesson';
+import LiveLastLesson from '../../components/coach/live/LiveLastLesson';
+import { livePoints } from '../../components/coach/live/liveData';
+import { hasLiveLesson, isNewRecordingPipelineEnabled, isNativeRecorderEnabled, isLocalRecordingMode } from '../../services/featureFlags';
 import { isLa367Enabled, isLa367Paired, la367StartLesson, la367StopLesson, subscribeLa367 } from '../../services/la367';
 import * as La367 from 'la367-mic';
 import La367CueSheet from '../../components/La367CueSheet';
@@ -423,6 +426,10 @@ export default function StartClassScreen({ navigation }) {
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
+  // Design page 14: the coach's view during a private or couple lesson, and the
+  // points decided one by one after End. Off: the page stays the briefing.
+  const liveLesson = hasLiveLesson(authUser?.email);
+  const [lastLessonOpen, setLastLessonOpen] = useState(false);
   // LA367 Bluetooth clip mic (test accounts): the mic records, the phone receives
   // it live over Bluetooth and recovers the rest after (services/la367.js).
   const [la367Paired, setLa367Paired] = useState(false);
@@ -2531,6 +2538,45 @@ export default function StartClassScreen({ navigation }) {
       questionsToAddress.length > 0 && { value: `${coveredCount}/${questionsToAddress.length}`, label: 'answered' },
     ].filter(Boolean).slice(0, 3);
 
+    if (liveLesson && view !== 'group-briefing') {
+      const m = liveModel();
+      const notes = [
+        chargeReminderInDebrief && 'Charge your mic before the next lesson.',
+        pushJustOn && 'You’ll be told when this lesson’s focus points are ready.',
+      ].filter(Boolean);
+      return (
+        <Modal visible={debriefOpen} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => {}}>
+          <SafeAreaProvider>
+            <View style={ds.page}>
+              <DomeBackground />
+              <LessonEnd
+                minutes={totalMin}
+                who={m.who}
+                date={m.since}
+                points={m.points}
+                verdicts={readinessVerdicts}
+                onVerdict={setVerdict}
+                onDone={finishDebrief}
+                top={domeTop}
+                bottom={30}
+                extra={(
+                  <>
+                    {notes.map((t) => <Text key={t} style={ds.note}>{t}</Text>)}
+                    {!pushJustOn && (push.state === 'ask' || push.state === 'settings') ? (
+                      <View style={{ marginTop: 18, marginHorizontal: 16, gap: 12 }}>
+                        <Text style={[ds.note, { marginTop: 0, marginHorizontal: 6 }]}>Notifications are off: you won’t hear when this lesson’s focus points are ready.</Text>
+                        <GhostButton full label={push.state === 'settings' ? 'Turn on in Settings' : 'Notify me when focus points are ready'} onPress={() => { pushAskedRef.current = true; push.enable(); }} />
+                      </View>
+                    ) : null}
+                  </>
+                )}
+              />
+            </View>
+          </SafeAreaProvider>
+        </Modal>
+      );
+    }
+
     return (
       <Modal
         visible={debriefOpen}
@@ -2997,6 +3043,70 @@ export default function StartClassScreen({ navigation }) {
 
   // During the lesson a check marks the focus as seen ("Good"); the debrief opens
   // with it ticked. Not-yet stays a debrief decision (it asks for confirmation).
+  // The live view's data, for a private or a couple lesson.
+  function liveModel() {
+    const couple = view === 'couple-briefing';
+    const readiness = couple ? coupleReadinessDetail : studentReadiness;
+    const since = readiness?.lastClassDate || (couple ? null : lastClass?.date) || null;
+    const training = couple
+      ? coupleActivity.map((ev) => ({ id: ev.id, date: ev.completedAt, minutes: ev.durationMinutes || 0, focusName: ev.focusName }))
+      : activity.filter((ev) => ev.type === 'training')
+        .map((ev) => ({ id: ev.id, date: ev.date, minutes: ev.durationMin || 0, focusPointId: ev.focusPointId, focusName: ev.focusName }));
+    const { list, minutes } = practiceSince(training, since);
+    return {
+      since,
+      sessions: list.length,
+      minutes,
+      points: livePoints(readiness?.focuses, couple ? coupleFps : focusPoints, list),
+      who: couple ? selectedCouple?.name : (selectedStudent?.name || '').trim().split(/\s+/)[0],
+    };
+  }
+  const setVerdict = (id, v) => setReadinessVerdicts((prev) => ({ ...prev, [id]: v }));
+
+  function renderLiveLesson({ name, kind, avatar }) {
+    const m = liveModel();
+    const couple = view === 'couple-briefing';
+    return (
+      <View style={ds.page}>
+        <DomeBackground />
+        <LiveLesson
+          name={name}
+          kind={kind}
+          since={m.since}
+          avatar={avatar}
+          onBack={backFromBriefing}
+          lastLesson={!couple && lastClass?.id ? {
+            title: lastClass.title || lastClass.dance || 'Private lesson',
+            summary: lastClass.classSummary,
+            date: lastClass.date,
+            onOpen: () => setLastLessonOpen(true),
+          } : null}
+          trained={{ minutes: m.minutes, sessions: m.sessions }}
+          points={m.points}
+          verdicts={readinessVerdicts}
+          onVerdict={setVerdict}
+          questions={couple ? [] : openQuestions || []}
+          questionsTitle={`${m.who}’s questions`}
+          answered={Object.fromEntries(Object.entries(questionVerdicts).map(([k, v]) => [k, v === 'covered']))}
+          onQuestion={setViewingQuestion}
+          top={domeTop}
+          bottom={124 + insets.bottom}
+        />
+        {lastLessonOpen && lastClass?.id ? (
+          <LiveLastLesson
+            classId={lastClass.id}
+            title={lastClass.title || lastClass.dance || 'Private lesson'}
+            coachName={(authUser?.user_metadata?.name || '').trim().split(/\s+/)[0]}
+            onBack={() => setLastLessonOpen(false)}
+            top={domeTop}
+          />
+        ) : null}
+        {renderFoot()}
+        {renderLessonModals()}
+      </View>
+    );
+  }
+
   function toggleCheck(focusPointId) {
     setReadinessVerdicts((prev) => ({
       ...prev,
@@ -3056,6 +3166,7 @@ export default function StartClassScreen({ navigation }) {
             time={formatChrono(chronoMs)}
             source={la367ModeRef.current ? la367SourceText(la367Live) : isLocalMode ? 'Recording on your mic' : `Recording · ${audioRoute?.name || 'iPhone mic'}`}
             onEnd={() => {
+              setLastLessonOpen(false);
               if (pendingChecks().total > 0) {
                 setHighlightChecks(true);
                 setEndConfirmOpen(true);
@@ -3087,7 +3198,7 @@ export default function StartClassScreen({ navigation }) {
       >
         <Popup
           icon="ellipse-outline"
-          title="Not everything is ticked"
+          title={liveLesson && view !== 'group-briefing' ? 'End the lesson?' : 'Not everything is ticked'}
           onDismiss={() => setEndConfirmOpen(false)}
           actions={(
             <>
@@ -3100,7 +3211,7 @@ export default function StartClassScreen({ navigation }) {
             {[focus > 0 && plural(focus, 'focus point'), questions > 0 && plural(questions, 'question')]
               .filter(Boolean).join(' and ')}
           </PopupStrong>
-          {total === 1 ? ' is' : ' are'} still untouched under “Check during this lesson”. You can end anyway — you get to validate everything in the debrief.
+          {total === 1 ? ' is' : ' are'} still untouched under “{liveLesson && view !== 'group-briefing' ? 'Need to check today' : 'Check during this lesson'}”. You can end anyway — {liveLesson && view !== 'group-briefing' ? 'the points are asked right after.' : 'you get to validate everything in the debrief.'}
         </Popup>
       </Modal>
     );
@@ -3466,6 +3577,9 @@ export default function StartClassScreen({ navigation }) {
     const waitLabel = st.age_check === 'minor_pending' ? 'Awaiting verification'
       : CONSENT_BLOCKED.includes(st.consent_status) ? 'Awaiting parent approval' : null;
     const nothingYet = detailLoading && !readiness && focusPoints.length === 0 && activity.length === 0;
+    if (liveLesson && classStartedAt && !nothingYet) {
+      return renderLiveLesson({ name: st.name, kind: 'Private', avatar: <DAvatar glass name={st.name} photoUrl={st.photoUrl} size={40} fontSize={13} /> });
+    }
     // Drops away on its own once the coach has ticked everything off.
     const showHighlight = highlightChecks && pendingChecks().total > 0;
     const checkCount = [
@@ -3565,6 +3679,9 @@ export default function StartClassScreen({ navigation }) {
     const nothingYet = detailLoading && !readiness && coupleFps.length === 0;
     const showHighlight = highlightChecks && pendingChecks().total > 0;
     const pair = ((c.dancerA?.name || '?')[0] + (c.dancerB?.name || '?')[0]).toUpperCase();
+    if (liveLesson && classStartedAt && !nothingYet) {
+      return renderLiveLesson({ name: c.name, kind: 'Couple', avatar: <DAvatar glass initials={pair} size={40} fontSize={13} /> });
+    }
 
     return (
       <View style={ds.page}>

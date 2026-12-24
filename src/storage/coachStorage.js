@@ -1322,7 +1322,7 @@ function unsureCleared(fpRow) {
     : {};
 }
 
-async function markFocusAddedNotificationsReadForStudent(studentId) {
+export async function markFocusAddedNotificationsReadForStudent(studentId) {
   if (!studentId) return;
   const coachId = await getCoachId().catch(() => null);
   if (!coachId) return;

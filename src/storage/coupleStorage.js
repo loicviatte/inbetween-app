@@ -523,7 +523,7 @@ export async function getCoupleFocusPoints(coupleId) {
   if (!coupleId) return [];
   const { data } = await supabase
     .from('couple_focus_points')
-    .select('id, name, subtitle, tier, status, is_held, practice_count, created_at')
+    .select('id, name, subtitle, drill, tier, status, is_held, practice_count, created_at')
     .eq('couple_id', coupleId)
     .eq('is_deleted', false)
     .eq('is_other', false)
@@ -590,7 +590,7 @@ export async function getPendingCoupleFocusPoints() {
 // Clear the coach's "new couple focus points" bell notifications for a couple
 // once they've reviewed them (mirror of the solo markFocusAdded… helper; the
 // notif carries couple_id, not student_id).
-async function markCoupleFocusAddedRead(coupleId) {
+export async function markCoupleFocusAddedRead(coupleId) {
   if (!coupleId) return;
   const coachId = await getUserId().catch(() => null);
   if (!coachId) return;

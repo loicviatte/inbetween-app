@@ -77,11 +77,12 @@ export function KeyPointIcon({ kind, size = 18, color = Dome.fg1 }) {
 }
 
 // ─── Pieces ─────────────────────────────────────────────────────────────────
-function SectionHead({ title, meta, first }) {
+function SectionHead({ title, meta, first, aside }) {
   return (
     <View style={[st.head, first && { paddingTop: 22 }]}>
       <Text style={DomeText.h2} accessibilityRole="header">{title}</Text>
       {meta ? <Text style={DomeText.meta}>{meta}</Text> : null}
+      {aside || null}
     </View>
   );
 }
@@ -150,13 +151,14 @@ function KeyPoints({ points }) {
 }
 
 // ─── Summary ────────────────────────────────────────────────────────────────
-export default function LessonSummary({ summary, questions = null }) {
+// aside: who gave it and when, beside "The lesson" (design page 14).
+export default function LessonSummary({ summary, questions = null, aside = null }) {
   const { intro, story, key_points: keyPoints, watch_out: watchOut, next_lesson: nextLesson } = summary;
   return (
     <View>
       {intro || story ? (
         <>
-          <SectionHead title="The lesson" first />
+          <SectionHead title="The lesson" first aside={aside} />
           <DomeCard tone="cool" style={st.gutter} contentStyle={st.lessonInner}>
             {intro ? <Text style={DomeText.body}>{intro}</Text> : null}
             {story ? <Text style={[st.story, intro && { marginTop: 10 }]}>{story}</Text> : null}
