@@ -40,6 +40,8 @@ import { moreFocus, getFocusLevel } from '../../services/focusLevels';
 import { BonusCard, FocusSettingRow } from '../../components/morefocus/coach/CoachBonus';
 import FocusLevelSheet from '../../components/morefocus/coach/FocusLevelSheet';
 import PendingFocusCard from '../../components/coach/PendingFocusCard';
+import { LessonsToValidate } from '../../components/coach/LessonsToValidate';
+import { coachHasFocusTab, getLessonsToValidate } from '../../services/lessons/focusTab';
 import RejectFocusSheet from '../../components/coach/RejectFocusSheet';
 import ReconcileFocusSheet from '../../components/coach/ReconcileFocusSheet';
 import MergeCompareCard from '../../components/coach/MergeCompareCard';
@@ -470,6 +472,17 @@ export default function StudentDetailScreen({ route, navigation }) {
   const [activity, setActivity] = useState([]);
   const [questions, setQuestions] = useState([]);
   const [pendingFPs, setPendingFPs] = useState([]);
+  // With the Focus points tab, "To validate" lists this dancer's lessons: points
+  // are approved and sent from the lesson. null = the old cards.
+  const [lessonsHere, setLessonsHere] = useState(null);
+  useFocusEffect(useCallback(() => {
+    let on = true;
+    coachHasFocusTab()
+      .then((has) => (has ? getLessonsToValidate() : null))
+      .then((ls) => { if (on) setLessonsHere(ls && ls.filter((l) => l.studentIds.includes(studentId))); })
+      .catch(() => {});
+    return () => { on = false; };
+  }, [studentId]));
   const [reconcileGroup, setReconcileGroup] = useState(null);
   const [showReconcile, setShowReconcile] = useState(false);
   const [mergeRequests, setMergeRequests] = useState([]);
@@ -864,12 +877,17 @@ export default function StudentDetailScreen({ route, navigation }) {
 
           {/* ── Waiting on the coach ── */}
           <View style={st.tiles}>
-            <Tile n={pendingFPs.length} label="To validate" alert open={open === 'validate'} onPress={() => toggle('validate')} />
+            <Tile n={lessonsHere ? lessonsHere.length : pendingFPs.length} label="To validate" alert open={open === 'validate'} onPress={() => toggle('validate')} />
             <Tile n={questions.length} label="Questions" open={open === 'questions'} onPress={() => toggle('questions')} />
             <Tile n={mergeRequests.length} label="Duplicates" open={open === 'merge'} onPress={() => toggle('merge')} />
           </View>
 
-          {open === 'validate' && pendingFPs.length > 0 && (
+          {open === 'validate' && lessonsHere?.length > 0 && (
+            <View style={{ marginTop: 14 }}>
+              <LessonsToValidate lessons={lessonsHere} onOpen={(l) => navigation.navigate('CoachClassDetail', { classId: l.classId, tab: 'focus' })} />
+            </View>
+          )}
+          {open === 'validate' && !lessonsHere && pendingFPs.length > 0 && (
             <View style={st.panel}>
               <Text style={st.panelHead}>
                 From the last lesson, before {first} sees {pendingFPs.length === 1 ? 'it' : 'them'}

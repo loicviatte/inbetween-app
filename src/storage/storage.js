@@ -159,6 +159,14 @@ async function _getClassInputs() {
 
   const inputs = data || [];
 
+  // Lessons still with the coach. A dancer can't read points that were not
+  // sent, so the server says which lessons hold some (lessons_waiting); where
+  // that isn't there yet, the points in the rows answer as before.
+  const { data: waitingIds } = inputs.length
+    ? await supabase.rpc('lessons_waiting', { p_ids: inputs.map((i) => i.id) }).then((r) => r, () => ({ data: null }))
+    : { data: null };
+  const waiting = new Set(waitingIds || []);
+
   // Batch-resolve teacher name from user_id for classes missing teacher_name
   const missingIds = [...new Set(
     inputs.filter(i => !i.teacher_name && i.user_id).map(i => i.user_id)
@@ -173,7 +181,7 @@ async function _getClassInputs() {
   }
 
   return inputs.map(i => {
-    const hasPendingFPs = (i.focus_points ?? []).some(fp => fp.status === 'pending_coach');
+    const hasPendingFPs = waiting.has(i.id) || (i.focus_points ?? []).some(fp => fp.status === 'pending_coach');
     const isProcessing   = i.status === 'processing' || i.status === 'extracted' || i.status === 'pending';
     const deadline       = (hasPendingFPs || isProcessing)
       ? new Date(new Date(i.created_at).getTime() + 18 * 60 * 60 * 1000).toISOString()
