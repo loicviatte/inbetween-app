@@ -389,7 +389,7 @@ export function Segmented({ options, value, onChange, style, height = 48, softBa
             style={[k.segItem, { height: inner, borderRadius: inner / 2 }, o.flex != null && { flex: o.flex }, on && k.segOn]}
           >
             <Text style={[k.segTxt, on && k.segTxtOn]} numberOfLines={1}>{o.label}</Text>
-            {o.badge ? <Text style={[k.segBadge, on && { color: softBadge ? '#6A6A6A' : '#000' }]} numberOfLines={1}>{o.badge}</Text> : null}
+            {o.badge ? <Text style={[k.segBadge, softBadge && { color: Dome.fg3 }, on && { color: softBadge ? '#6A6A6A' : '#000' }]} numberOfLines={1}>{o.badge}</Text> : null}
           </TouchableOpacity>
         );
       })}

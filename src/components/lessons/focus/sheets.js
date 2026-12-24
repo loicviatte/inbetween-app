@@ -226,8 +226,12 @@ export function NotSentPopup({ visible, names, onSend, onLeave, onClose, busy })
 }
 
 export function ComingSoonPopup({ visible, onClose }) {
+  return <InfoPopup visible={visible} onClose={onClose} title="Coming soon" body="Adding someone who is not your student yet is on its way." />;
+}
+
+export function InfoPopup({ visible, onClose, title, body }) {
   return (
-    <CenterPopup visible={visible} onClose={onClose} title="Coming soon" body="Adding someone who is not your student yet is on its way." width={310}>
+    <CenterPopup visible={visible} onClose={onClose} title={title} body={body} width={310}>
       <View style={sh.popSep} />
       <TouchableOpacity onPress={onClose} style={sh.popOk} accessibilityRole="button"><Text style={sh.popOkT}>OK</Text></TouchableOpacity>
     </CenterPopup>

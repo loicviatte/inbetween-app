@@ -16,12 +16,14 @@ import { approveLabel, coachStep, nextIndex, recipients, startIndex } from './fo
 const CARD_H = 356;
 const FOOT = 120; // pager, button and the space under it, below the cards
 const SMALL = 560; // under this much room (iPhone SE), everything closes up a little
+const FOOT_LIVE = 208; // the recording bar instead of the button
 const SHEET_OUT = 280; // let one sheet leave before the next one comes
 
 // lesson: getCoachLessonFocus(). actions: { approve(group), send(),
 // resolve(point, audience), edit(point, values), remove(point) } — each
-// resolves to true once saved. initialKey / initialSheet: dev previews.
-export default function CoachFocusPanel({ lesson, presentCount, actions, busy, initialKey, initialSheet, initialPick }) {
+// resolves to true once saved. locked(): the points are only to read (a lesson
+// is running); it is called instead of any action. initialKey / initialSheet: dev previews.
+export default function CoachFocusPanel({ lesson, presentCount, actions, busy, locked, initialKey, initialSheet, initialPick }) {
   const { width, height: winH } = useWindowDimensions();
   const { points, a, b, locks } = lesson;
   const [openKey, setOpenKey] = useState(() => initialKey || points[startIndex(points)]?.key || null);
@@ -73,7 +75,7 @@ export default function CoachFocusPanel({ lesson, presentCount, actions, busy, i
 
   const small = h > 0 && h < SMALL;
   const rowGap = small ? 50 : 72;
-  const foot = small ? 102 : FOOT;
+  const foot = locked ? FOOT_LIVE : small ? 102 : FOOT;
   const timelineH = 105 + (rows.length - 1) * rowGap;
   // The design's card, shorter on a small phone and taller on a big one.
   const cardH = Math.max(190, Math.min(CARD_H + Math.max(0, winH - 844), h ? h - timelineH - 12 - foot : CARD_H));
@@ -109,9 +111,9 @@ export default function CoachFocusPanel({ lesson, presentCount, actions, busy, i
             height={cardH}
             screenWidth={width}
             whoFor={whoFor}
-            onEdit={setEditing}
-            onMore={setMenu}
-            onResolve={(p, key) => actions.resolve(p, key === 'solo' ? p.ownAudience : key)}
+            onEdit={locked || setEditing}
+            onMore={locked || setMenu}
+            onResolve={(p, key) => (locked ? locked() : actions.resolve(p, key === 'solo' ? p.ownAudience : key))}
             resolveOptions={resolveOptions}
             busy={busy}
           />
@@ -120,6 +122,7 @@ export default function CoachFocusPanel({ lesson, presentCount, actions, busy, i
         <Text style={s.empty}>{locks.length} to do together. Hidden until {b.short} joins the app.</Text>
       )}
 
+      {locked ? null : (
       <View style={[s.foot, small && { bottom: 12 }]} pointerEvents="box-none">
         {step.kind === 'approve' ? <Gold label={approveLabel(step, { a, b, presentCount })} disabled={busy} onPress={approve} /> : null}
         {step.kind === 'send' ? <Gold label={busy ? 'Sending…' : 'Send'} disabled={busy} onPress={actions.send} /> : null}
@@ -136,6 +139,7 @@ export default function CoachFocusPanel({ lesson, presentCount, actions, busy, i
           </View>
         ) : null}
       </View>
+      )}
 
       <EditPointSheet point={editing} busy={busy} onClose={() => setEditing(null)} onSave={async (p, v) => { if (await actions.edit(p, v)) setEditing(null); }} />
       <PointMenuSheet
