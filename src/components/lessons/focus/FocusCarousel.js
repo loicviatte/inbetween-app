@@ -5,13 +5,14 @@ import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-nati
 import { DomeCard } from '../../dome';
 import { Dome } from '../../../theme/dome';
 import { Fonts } from '../../../theme';
+import { PlayGlyph } from '../../video/pieces';
 import { FC } from './palette';
 import { CheckIcon, ClockIcon, DotsIcon, PencilIcon } from './icons';
 
 const GAP = 12;
 
 // role 'coach' | 'student' sets the card's size and foot.
-export default function FocusCarousel({ role, quietPager, points, openIndex, onIndex, height, screenWidth, whoFor, onEdit, onMore, onResolve, resolveOptions, onAsk, coachName, busy }) {
+export default function FocusCarousel({ role, quietPager, points, openIndex, onIndex, height, screenWidth, whoFor, onEdit, onMore, onResolve, resolveOptions, onAsk, coachName, busy, hasVideo, onPlay }) {
   const student = role === 'student';
   const cardW = screenWidth - (student ? 70 : 72);
   const max = Dome.side * 2 + cardW * points.length + GAP * (points.length - 1) - screenWidth;
@@ -80,6 +81,7 @@ export default function FocusCarousel({ role, quietPager, points, openIndex, onI
             onAsk={onAsk}
             coachName={coachName}
             busy={busy}
+            onPlay={hasVideo?.(p) ? () => onPlay(p, i + 1) : null}
           />
         ))}
       </ScrollView>
@@ -90,7 +92,7 @@ export default function FocusCarousel({ role, quietPager, points, openIndex, onI
   );
 }
 
-function PointCard({ p, n, open, student, width, height, who, onPress, onEdit, onMore, onResolve, resolveOptions, onAsk, coachName, busy }) {
+function PointCard({ p, n, open, student, width, height, who, onPress, onEdit, onMore, onResolve, resolveOptions, onAsk, coachName, busy, onPlay }) {
   const red = p.state === 'red';
   const done = p.state === 'approved' || p.state === 'sent';
   const badge = red ? FC.red : done ? FC.green : open || student ? FC.open : '#5A5E69';
@@ -112,6 +114,9 @@ function PointCard({ p, n, open, student, width, height, who, onPress, onEdit, o
             <Text style={c.who} numberOfLines={1}>{who}</Text>
             {done && !student ? (
               <View style={c.chip}><CheckIcon size={12} color={FC.greenText} width={2.6} /><Text style={c.chipT}>Approved</Text></View>
+            ) : null}
+            {onPlay ? (
+              <TouchableOpacity style={c.play} onPress={onPlay} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel={`Watch the video of ${p.name}`}><PlayGlyph size={18} color="#000000" /></TouchableOpacity>
             ) : null}
           </View>
           <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} nestedScrollEnabled bounces={false}>
@@ -166,6 +171,7 @@ const c = StyleSheet.create({
   badge: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
   badgeN: { fontFamily: Fonts.semiBold, fontSize: 14.5, color: FC.onDot },
   who: { flex: 1, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, color: Dome.fg2 },
+  play: { width: 44, height: 44, borderRadius: 22, marginVertical: -9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
   chip: { height: 28, borderRadius: 14, borderWidth: 1, borderColor: FC.greenRim, flexDirection: 'row', alignItems: 'center', gap: 5, paddingLeft: 10, paddingRight: 11 },
   chipT: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 18, color: FC.greenText },
   title: { fontFamily: Fonts.medium, fontSize: 26, lineHeight: 31, color: Dome.fg1, marginTop: 14 },

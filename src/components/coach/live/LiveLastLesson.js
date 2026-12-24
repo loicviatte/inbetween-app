@@ -69,12 +69,7 @@ export function LastLessonView({ data, failed, onRetry, title, coachName, onBack
               isSummaryEmpty(data.summary) ? <Text style={v.empty}>No summary for this lesson.</Text> : (
                 <LessonSummary
                   summary={data.summary}
-                  aside={(
-                    <View style={v.aside}>
-                      {coachName ? <Initials name={coachName} initials={coachName.slice(0, 2).toUpperCase()} size={18} fontSize={8} rim={0.4} /> : null}
-                      <Text style={v.asideT} numberOfLines={1}><Text style={v.asideN}>{coachName}</Text>{coachName ? ' · ' : ''}{dayLabel(data.date)}</Text>
-                    </View>
-                  )}
+                  aside={<GivenBy coachName={coachName} date={data.date} />}
                 />
               )
             ) : data.notes.length ? (
@@ -90,6 +85,16 @@ export function LastLessonView({ data, failed, onRetry, title, coachName, onBack
         )}
       </View>
       <InfoPopup visible={running} title="A lesson is running" body="You can edit this one once it has ended." onClose={() => setRunning(false)} />
+    </View>
+  );
+}
+
+// Who gave the lesson and when, beside "The lesson".
+export function GivenBy({ coachName, date }) {
+  return (
+    <View style={v.aside}>
+      {coachName ? <Initials name={coachName} initials={coachName.slice(0, 2).toUpperCase()} size={18} fontSize={8} rim={0.4} /> : null}
+      <Text style={v.asideT} numberOfLines={1}><Text style={v.asideN}>{coachName}</Text>{coachName ? ' · ' : ''}{dayLabel(date)}</Text>
     </View>
   );
 }

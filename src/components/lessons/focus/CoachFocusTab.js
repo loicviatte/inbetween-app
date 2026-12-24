@@ -18,12 +18,15 @@ import CoachFocusPanel from './CoachFocusPanel';
 import AttendanceSheet, { AttendanceButton } from './AttendanceSheet';
 import { NotSentPopup, Retry } from './sheets';
 import { recipients } from './focusLogic';
+import { VideosButton, usePointVideoActions, usePointVideos } from '../../video/PointVideo';
 
+const NONE = [];
 const BONE = { backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 26, marginHorizontal: Dome.side };
 
 // detail: getCoachClassDetail(). reload(): refetches it. onChanged(): the
 // coach's counts elsewhere (Home, Action needed) are out of date.
-// children(tab): what Summary and Notes show.
+// children(tab, by): what Summary and Notes show; by: who gave the lesson and
+// when, once the head has no room for it.
 export default function CoachFocusTab({ navigation, detail, reload, onChanged, title, meta, backLabel, initialTab, notesCount, children }) {
   const [tab, setTab] = useState(initialTab || 'focus');
   const [lesson, setLesson] = useState(null);
@@ -110,6 +113,16 @@ export default function CoachFocusTab({ navigation, detail, reload, onChanged, t
 
   const markAttendance = (ids, value) => run(async () => { await setAttendance(detail.class.id, ids, value); await reload(); }, 'Could not save');
 
+  // The lesson's videos (design page 14): the camera count in the head, and the
+  // play button of the points they show.
+  const pv = usePointVideos(detail.class.id, lesson?.points || NONE);
+  const scope = !lesson ? null : group ? { group: true } : lesson.kind === 'couple' ? { coupleId: lesson.coupleId } : { studentId: lesson.a.id };
+  const video = usePointVideoActions({ classId: detail.class.id, scope, pv, coach: true });
+  const filmed = pv.videos.length > 0;
+  const openVideos = () => navigation.navigate('Videos', {
+    classId: detail.class.id, coach: true, scope, name: group ? 'Group classes' : [lesson?.a?.name, lesson?.b?.name].filter(Boolean).join(' & '),
+  });
+
   const n = lesson?.points.length || 0;
   const isGroupLesson = !['couple', 'private', null, undefined].includes(detail.class.lesson_type);
   return (
@@ -117,10 +130,12 @@ export default function CoachFocusTab({ navigation, detail, reload, onChanged, t
       <LessonHeader
         title={title}
         coachName={coachName}
-        meta={meta}
+        meta={filmed ? null : meta}
         backLabel={backLabel}
         onBack={() => navigation.goBack()}
-        right={isGroupLesson ? <AttendanceButton present={present} total={attendees.length} onPress={() => setAttOpen(true)} /> : null}
+        right={filmed ? (
+          <VideosButton count={pv.videos.length} onPress={openVideos} attendance={isGroupLesson ? `${present}/${attendees.length}` : null} onAttendance={() => setAttOpen(true)} />
+        ) : isGroupLesson ? <AttendanceButton present={present} total={attendees.length} onPress={() => setAttOpen(true)} /> : null}
       />
       <Segmented
         softBadge
@@ -133,14 +148,15 @@ export default function CoachFocusTab({ navigation, detail, reload, onChanged, t
           { key: 'notes', label: 'Notes', badge: notesCount ? String(notesCount) : null, flex: 0.9 },
         ]}
       />
-      {tab !== 'focus' ? children(tab) : lesson ? (
-        <CoachFocusPanel lesson={lesson} presentCount={group ? present : 0} actions={actions} busy={busy} />
+      {tab !== 'focus' ? children(tab, filmed ? { coachName, meta } : null) : lesson ? (
+        <CoachFocusPanel lesson={lesson} presentCount={group ? present : 0} actions={actions} busy={busy} video={{ ...video, of: pv.of, any: filmed }} />
       ) : failed ? (
         <Retry onPress={() => { setFailed(false); load(detail); }} />
       ) : (
         <Pulse><View style={[BONE, { height: 177 }]} /><View style={[BONE, { height: 356, marginTop: 12 }]} /></Pulse>
       )}
 
+      {video.node}
       {isGroupLesson ? (
         <AttendanceSheet
           visible={attOpen}

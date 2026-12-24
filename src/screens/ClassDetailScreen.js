@@ -31,6 +31,8 @@ import { backLabelFor } from '../utils/backLabel';
 import NotReadySheet from '../components/lessons/NotReadySheet';
 import { lessonPrep } from '../components/lessons/lessonReadiness';
 import { firstName, lessonHasFocusTab } from '../services/lessons/focusTab';
+import { GivenBy } from '../components/coach/live/LiveLastLesson';
+import { VideosButton, usePointVideos } from '../components/video/PointVideo';
 import LessonHeader from '../components/lessons/focus/LessonHeader';
 import StudentFocusTab, { useStudentLessonFocus } from '../components/lessons/focus/StudentFocusTab';
 import { ownLessonFocusPoints, isCoupleLessonItem, getCoupleLessonFocusPoints } from '../components/lessons/lessonFocusPoints';
@@ -45,6 +47,7 @@ function isPrivateLesson(lessonType) {
   return lessonType !== 'group' && lessonType !== 'public';
 }
 
+const NO_POINTS = [];
 const TIER_ORDER = { critical: 0, important: 1, supporting: 2 };
 
 function sortFocusPoints(fps) {
@@ -375,6 +378,7 @@ export default function ClassDetailScreen({ route, navigation }) {
   const [focusTab, setFocusTab] = useState(false);
   const live = focusTab && !preview;
   const lessonFocus = useStudentLessonFocus(item, live);
+  const pv = usePointVideos(live ? item?.id : null, lessonFocus.lesson?.points || NO_POINTS);
 
   // On every focus: a note added from here (NoteDetail) shows at once.
   useFocusEffect(useCallback(() => { load(); }, [inputId])); // eslint-disable-line react-hooks/exhaustive-deps
@@ -472,7 +476,8 @@ export default function ClassDetailScreen({ route, navigation }) {
       <LessonHeader
         title={title}
         coachName={firstName(teacherDisplay)}
-        meta={[
+        right={pv.videos.length ? <VideosButton count={pv.videos.length} onPress={() => navigation.navigate('Videos', { classId: item.id, couple: isCoupleLesson })} /> : null}
+        meta={pv.videos.length ? null : [
           formatDate(item.created_at),
           isCoupleLesson ? 'Couple' : isPrivateLesson(item.lesson_type) ? 'Private' : 'Group',
           lessonFocus.lesson?.durationMin && isPrivateLesson(item.lesson_type) ? `${lessonFocus.lesson.durationMin} min` : null,
@@ -491,7 +496,7 @@ export default function ClassDetailScreen({ route, navigation }) {
         <DomeScreen>
           {liveHead}
           <FadeIn off={reduceMotion}>
-            <StudentFocusTab focus={lessonFocus} coachName={firstName(teacherDisplay)} />
+            <StudentFocusTab pv={pv} focus={lessonFocus} coachName={firstName(teacherDisplay)} />
           </FadeIn>
           <NotReadySheet visible={notReady} lessonTitle={title} onClose={() => { setNotReady(false); navigation.goBack(); }} />
         </DomeScreen>
@@ -550,6 +555,7 @@ export default function ClassDetailScreen({ route, navigation }) {
             ) : (
               <LessonSummary
                 summary={lessonSummary}
+                aside={live && pv.videos.length ? <GivenBy coachName={firstName(teacherDisplay)} date={item.created_at} /> : null}
                 questions={coveredQuestions.length > 0 ? (
                   <>
                     <View style={s.sectionHead}>

@@ -1,0 +1,17 @@
+diff --git a/node_modules/expo-video/ios/VideoManager.swift b/node_modules/expo-video/ios/VideoManager.swift
+index 8ef093e..03ac839 100644
+--- a/node_modules/expo-video/ios/VideoManager.swift
++++ b/node_modules/expo-video/ios/VideoManager.swift
+@@ -72,6 +72,12 @@ class VideoManager {
+ 
+   private func setAudioSession() {
+     let audioSession = AVAudioSession.sharedInstance()
++    // InBetween: while the microphone is in use (a lesson being recorded, the
++    // coach speaking over a video), leave the session alone. Switching it to
++    // .playback here, even for a muted video, stops the recording.
++    if audioSession.category == .playAndRecord || audioSession.category == .record {
++      return
++    }
+     let audioMixingMode = findAudioMixingMode()
+     var audioSessionCategoryOptions: AVAudioSession.CategoryOptions = audioSession.categoryOptions
+ 

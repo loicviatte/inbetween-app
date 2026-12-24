@@ -11,6 +11,7 @@ import { Dome } from '../../../theme/dome';
 import InviteGuestSheet from '../../couple/InviteGuestSheet';
 import StudentFocusPanel from './StudentFocusPanel';
 import { Retry } from './sheets';
+import { usePointVideoActions } from '../../video/PointVideo';
 
 const BONE = { backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 26, marginHorizontal: Dome.side };
 
@@ -47,10 +48,11 @@ export function useStudentLessonFocus(item, enabled) {
   return { ...state, load };
 }
 
-export default function StudentFocusTab({ focus, coachName }) {
+export default function StudentFocusTab({ focus, coachName, pv }) {
   const { lesson, partner, failed, load } = focus;
   const [busy, setBusy] = useState(false);
   const [inviting, setInviting] = useState(false);
+  const video = usePointVideoActions({ classId: lesson?.classId, pv });
 
   async function tell(point) {
     if (busy) return false;
@@ -74,8 +76,9 @@ export default function StudentFocusTab({ focus, coachName }) {
   }
   return (
     <>
-      <StudentFocusPanel lesson={lesson} coachName={coachName || 'Your coach'} onTell={tell} busy={busy} onInvite={partner?.isGuest && partner.inviteCode ? () => setInviting(true) : null} />
+      <StudentFocusPanel lesson={lesson} coachName={coachName || 'Your coach'} onTell={tell} busy={busy} video={{ ...video, of: pv.of }} onInvite={partner?.isGuest && partner.inviteCode ? () => setInviting(true) : null} />
       <InviteGuestSheet visible={inviting} onClose={() => setInviting(false)} firstName={partner?.name} inviteCode={partner?.inviteCode} />
+      {video.node}
     </>
   );
 }

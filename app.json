@@ -3,7 +3,7 @@
     "name": "InBetween",
     "slug": "inbetween-app",
     "scheme": "inbetween",
-    "version": "1.9.0",
+    "version": "1.10.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -19,7 +19,7 @@
       "appleTeamId": "66DQR8326F",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSMicrophoneUsageDescription": "InBetween uses the microphone to let you dictate your class notes.",
+        "NSMicrophoneUsageDescription": "InBetween uses the microphone to record lessons, dictate notes and speak over videos.",
         "UIBackgroundModes": [
           "audio",
           "bluetooth-central"
@@ -176,6 +176,13 @@
               }
             ]
           }
+        }
+      ],
+      [
+        "react-native-vision-camera",
+        {
+          "cameraPermissionText": "InBetween films moments of the lesson so your student can watch them again.",
+          "enableMicrophonePermission": false
         }
       ],
       [

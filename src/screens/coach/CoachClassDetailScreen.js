@@ -24,6 +24,9 @@ import { DomeScreen, DomeCard, Glass, BackPill, Segmented, GoldButton, Initials 
 import { ArrowUpRight } from '../../components/dome/icons';
 import { Pulse } from '../../components/GroupSwitchSkeleton';
 import { coachHasFocusTab } from '../../services/lessons/focusTab';
+import LessonSummary from '../../components/lessons/LessonSummary';
+import { isSummaryEmpty, summaryFrom } from '../../components/lessons/lessonSummaryData';
+import { GivenBy } from '../../components/coach/live/LiveLastLesson';
 import CoachFocusTab from '../../components/lessons/focus/CoachFocusTab';
 import { useCoachData } from '../../context/CoachDataContext';
 import {
@@ -748,10 +751,12 @@ export default function CoachClassDetailScreen({ route, navigation }) {
           initialTab={isProcessing ? 'summary' : route.params?.tab}
           notesCount={linkedNotes.length}
         >
-          {(shown) => (
+          {(shown, by) => (
             <>
               <ScrollView contentContainerStyle={{ paddingBottom: bottomPad }} style={{ marginTop: -14 }} showsVerticalScrollIndicator={false}>
-                {shown === 'summary' ? (
+                {shown === 'summary' && by && !isSummaryEmpty(summaryFrom(cls)) ? (
+                  <LessonSummary summary={summaryFrom(cls)} aside={<GivenBy coachName={by.coachName} date={cls.created_at} />} />
+                ) : shown === 'summary' ? (
                   <SummaryTab cls={cls} isProcessing={isProcessing} focusPoints={[]} focusCount={0} onOpenFocus={null} />
                 ) : (
                   <NotesTab notes={linkedNotes} onOpen={(n) => navigation.navigate('CoachNoteDetail', { noteId: n.id })} onUnlink={handleUnlinkNote} />

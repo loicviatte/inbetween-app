@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -38,6 +38,9 @@ import { Fonts } from '../theme';
 import { Dome, DomeType, DomeText } from '../theme/dome';
 import { DomeBackground, Glass, DomeCard, BackPill, GoldButton, GhostButton, useDomeTop, TopSheen, CoupleTone } from '../components/dome';
 import { PlayIcon } from '../components/dome/icons';
+import { PlayGlyph } from '../components/video/pieces';
+import { usePointVideos } from '../components/video/PointVideo';
+import PointPlayer from '../components/video/PointPlayer';
 
 // Sessions shorter than this don't count as a real practice — the prompt
 // asks the user to keep training or cancel outright.
@@ -276,6 +279,8 @@ function FocusPager({ focusPoint }) {
 
 // The assistant mark on the round glass button: the gold InBetween mark.
 const AI_MARK = require('../../assets/ai-mark.png');
+
+const NO_POINTS = [];
 
 // The "Read more / Read less" chevron, drawn as in the design (13pt, 2.2 stroke).
 function ReadChevron({ up }) {
@@ -714,6 +719,12 @@ export default function FocusSessionScreen({ route, navigation }) {
   const [selectedInput, setSelectedInput] = useState(null);
   const [duration, setDuration] = useState(preview?.duration || 15);
   const [sessionActive, setSessionActive] = useState(false);
+  const [watching, setWatching] = useState(null);
+  const watchPoint = useMemo(() => (focusPoint?.id && !preview ? {
+    key: focusPoint.id, rowIds: [focusPoint.id], table: focusPoint.couple_id ? 'couple_focus_points' : 'focus_points', offsetSec: focusPoint.lesson_offset_sec ?? null,
+  } : null), [focusPoint, preview]);
+  const pointVideos = usePointVideos(watchPoint ? focusPoint.class_input_id : null, watchPoint ? [watchPoint] : NO_POINTS);
+  const watchedWhileOn = useRef(false);
   const [sessionPaused, setSessionPaused] = useState(false);
   const [sessionDone, setSessionDone] = useState(false);
   const [contextExpanded, setContextExpanded] = useState(false);
@@ -1353,6 +1364,16 @@ export default function FocusSessionScreen({ route, navigation }) {
   // (DF-Active, compact timer when the card is read in full or the assistant
   // is open: DF-Active-More), paused (DX-Session-Paused).
   const isPaused = sessionActive && sessionPaused && !partnerView;
+  // The moment filmed for this point (design page 14): "Watch", before and during
+  // the session. Watching stops the clock, closing starts it again.
+  const watchable = !sessionDone && !partnerView && watchPoint ? pointVideos.of(watchPoint) : null;
+  const watch = () => {
+    if (!watchable) return;
+    watchedWhileOn.current = sessionActive && !sessionPaused;
+    if (watchedWhileOn.current) pauseSession();
+    setWatching({ ...watchable, n: null, name: focusPoint?.name });
+  };
+  const watched = () => { setWatching(null); if (watchedWhileOn.current) { watchedWhileOn.current = false; resumeSession(); } };
   const compactTimer = sessionActive && contextExpanded;
   const showFullCard = !sessionActive || contextExpanded;
   const hasMore = sessionActive
@@ -1454,6 +1475,12 @@ export default function FocusSessionScreen({ route, navigation }) {
                 </>
               ) : null}
               {showFullCard ? <FocusPager focusPoint={focusPoint} /> : null}
+              {watchable ? (
+                <TouchableOpacity style={[styles.watchBtn, hasMore ? styles.watchBeside : null]} onPress={watch} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Watch the video of this focus point">
+                  <View style={styles.watchDot}><PlayGlyph size={14} color="#000000" /></View>
+                  <Text style={styles.watchText}>Watch</Text>
+                </TouchableOpacity>
+              ) : null}
               {hasMore ? (
                 <TouchableOpacity
                   onPress={() => toggleContext()}
@@ -1629,6 +1656,7 @@ export default function FocusSessionScreen({ route, navigation }) {
         couple={!!couple}
       />
 
+      <PointPlayer open={watching} onClose={watched} />
       <NotForMeSheet
         visible={notForMeOpen}
         partnerFirst={partnerFirst}
@@ -1758,6 +1786,10 @@ const styles = StyleSheet.create({
     ...DomeText.bodySecondary,
     marginTop: 10,
   },
+  watchBtn: { alignSelf: 'flex-end', height: 44, marginTop: 8, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', backgroundColor: 'rgba(255,255,255,0.09)', flexDirection: 'row', alignItems: 'center', gap: 9, paddingLeft: 7, paddingRight: 16, zIndex: 2 },
+  watchBeside: { position: 'absolute', right: -5, bottom: 0 },
+  watchDot: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  watchText: { fontFamily: Fonts.medium, fontSize: 15.5, color: Dome.fg1 },
   readMoreBtn: {
     alignSelf: 'flex-start',
     height: 44,

@@ -1986,7 +1986,7 @@ export async function getCoachClassDetail(classId) {
 
   const { data: cls } = await supabase
     .from('class_inputs')
-    .select('id, user_id, student_id, created_at, title, dance, lesson_type, status, class_summary, transcript, practice_point_1, practice_point_2, ai_primary_focus, ai_secondary_focus, focus_points!focus_points_class_input_id_fkey(id, name, is_other, status)')
+    .select('id, user_id, student_id, created_at, title, dance, lesson_type, status, class_summary, summary_json, transcript, practice_point_1, practice_point_2, ai_primary_focus, ai_secondary_focus, focus_points!focus_points_class_input_id_fkey(id, name, is_other, status)')
     .eq('id', classId)
     .maybeSingle();
   if (!cls) return null;

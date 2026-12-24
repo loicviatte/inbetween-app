@@ -62,6 +62,9 @@ import {
 } from 'live-activities';
 import LiveLesson, { LessonEnd } from '../../components/coach/live/LiveLesson';
 import LiveLastLesson from '../../components/coach/live/LiveLastLesson';
+import LiveMedia, { useRecordingVideos } from '../../components/video/LiveMedia';
+import { CameraIcon } from '../../components/video/pieces';
+import { HAS_CAMERA } from '../../services/video/lessonVideos';
 import { livePoints } from '../../components/coach/live/liveData';
 import { hasLiveLesson, isNewRecordingPipelineEnabled, isNativeRecorderEnabled, isLocalRecordingMode } from '../../services/featureFlags';
 import { isLa367Enabled, isLa367Paired, la367StartLesson, la367StopLesson, subscribeLa367 } from '../../services/la367';
@@ -430,6 +433,12 @@ export default function StartClassScreen({ navigation }) {
   // points decided one by one after End. Off: the page stays the briefing.
   const liveLesson = hasLiveLesson(authUser?.email);
   const [lastLessonOpen, setLastLessonOpen] = useState(false);
+  // Its videos: only on a build with the camera (which also keeps the player
+  // from touching a running recording).
+  const canFilm = liveLesson && HAS_CAMERA;
+  const [mediaOpen, setMediaOpen] = useState(false);
+  const [filmFor, setFilmFor] = useState(null); // the recording they hang on
+  const liveVideos = useRecordingVideos(canFilm ? filmFor : null);
   // LA367 Bluetooth clip mic (test accounts): the mic records, the phone receives
   // it live over Bluetooth and recovers the rest after (services/la367.js).
   const [la367Paired, setLa367Paired] = useState(false);
@@ -3158,22 +3167,32 @@ export default function StartClassScreen({ navigation }) {
     return `LA367 · recording · live ${live}${s.battery != null ? ` · ${s.battery}%` : ''}`;
   }
 
+  const lessonSource = () => (la367ModeRef.current ? la367SourceText(la367Live) : isLocalMode ? 'Recording on your mic' : `Recording · ${audioRoute?.name || 'iPhone mic'}`);
+  function pressEnd() {
+    setLastLessonOpen(false);
+    setMediaOpen(false);
+    if (pendingChecks().total > 0) {
+      setHighlightChecks(true);
+      setEndConfirmOpen(true);
+      return;
+    }
+    endLesson(false);
+  }
+  function openMedia() {
+    setFilmFor(recordingIdRef.current || getActiveCoachClass()?.recordingId || null);
+    setMediaOpen(true);
+  }
+
   function renderFoot() {
     if (classStartedAt) {
       return (
         <DFoot>
           <DRunningBar
             time={formatChrono(chronoMs)}
-            source={la367ModeRef.current ? la367SourceText(la367Live) : isLocalMode ? 'Recording on your mic' : `Recording · ${audioRoute?.name || 'iPhone mic'}`}
-            onEnd={() => {
-              setLastLessonOpen(false);
-              if (pendingChecks().total > 0) {
-                setHighlightChecks(true);
-                setEndConfirmOpen(true);
-                return;
-              }
-              endLesson(false);
-            }}
+            source={lessonSource()}
+            onEnd={pressEnd}
+            onMedia={canFilm ? openMedia : null}
+            videos={liveVideos.filter((v) => v.kind === 'video').length}
           />
         </DFoot>
       );
@@ -3220,6 +3239,22 @@ export default function StartClassScreen({ navigation }) {
   function renderLessonModals() {
     return (
       <>
+        {mediaOpen && classStartedAt ? (
+          <LiveMedia
+            recordingId={filmFor}
+            startedAt={classStartedAt}
+            seconds={Math.floor(chronoMs / 1000)}
+            source={lessonSource()}
+            micBusy={!isLocalMode && !la367ModeRef.current}
+            videos={liveVideos}
+            name={view === 'private-briefing' ? selectedStudent?.name : view === 'couple-briefing' ? selectedCouple?.name : 'Group lesson'}
+            kind={view === 'private-briefing' ? 'Private' : view === 'couple-briefing' ? 'Couple' : 'Group'}
+            avatar={view === 'private-briefing' && selectedStudent ? <DAvatar glass name={selectedStudent.name} photoUrl={selectedStudent.photoUrl} size={40} fontSize={13} /> : null}
+            onBack={() => setMediaOpen(false)}
+            onEnd={pressEnd}
+            top={domeTop}
+          />
+        ) : null}
         {renderAudioModal()}
         {renderDebriefModal()}
         {renderEndConfirm()}
@@ -4204,7 +4239,7 @@ function DStartButton({ label = 'Start lesson', onPress, disabled, dim, icon = t
   );
 }
 
-function DRunningBar({ time, source, onEnd }) {
+function DRunningBar({ time, source, onEnd, onMedia, videos }) {
   return (
     <Glass radius={38} style={ds.run} accessibilityRole="timer" accessibilityLabel={`Lesson running, ${time}. ${source}`}>
       <View style={ds.flex}>
@@ -4214,6 +4249,12 @@ function DRunningBar({ time, source, onEnd }) {
           <Text style={ds.runSrcT} numberOfLines={1}>{source}</Text>
         </View>
       </View>
+      {onMedia ? (
+        <TouchableOpacity style={ds.mediaBtn} onPress={onMedia} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel={`Videos of this lesson, ${videos}`}>
+          <CameraIcon size={21} />
+          {videos ? <View style={ds.mediaN}><Text style={ds.mediaNT} allowFontScaling={false}>{videos}</Text></View> : null}
+        </TouchableOpacity>
+      ) : null}
       <TouchableOpacity style={ds.endBtn} onPress={onEnd} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="End lesson">
         <Text style={ds.endT}>End</Text>
       </TouchableOpacity>
@@ -4378,6 +4419,9 @@ const ds = StyleSheet.create({
   runSrc: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 2 },
   recDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#ff6b5e' },
   runSrcT: { flexShrink: 1, fontFamily: Fonts.regular, fontSize: 13.5, color: Dome.fg2 },
+  mediaBtn: { width: 58, height: 58, borderRadius: 29, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', alignItems: 'center', justifyContent: 'center' },
+  mediaN: { position: 'absolute', right: -1, top: -2, minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 5, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  mediaNT: { fontFamily: Fonts.semiBold, fontSize: 12, color: '#000000' },
   endBtn: { height: 56, paddingHorizontal: 28, borderRadius: 28, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
   endT: { fontFamily: Fonts.semiBold, fontSize: 17, color: '#000000' },
   boneHero: { alignItems: 'center', gap: 12, paddingTop: 70, paddingBottom: 30 },

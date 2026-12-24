@@ -233,6 +233,7 @@ export default function CoachAppNavigator({ navigationRef }) {
         <CoachStack.Screen name="CoachCompetitionProgress" getComponent={() => require('../screens/competitions/ProgressScreens').CoachProgressScreen} />
         <CoachStack.Screen name="CoachLessonIdeas" getComponent={() => require('../screens/competitions/ProgressScreens').LessonIdeasScreen} />
         <CoachStack.Screen name="CoachCompetitionDebrief" getComponent={() => require('../screens/competitions/MarksScreen').default} initialParams={{ coach: true }} />
+        <CoachStack.Screen name="Videos" getComponent={() => require('../screens/VideosScreen').default} options={{ animation: 'slide_from_right' }} />
         <CoachStack.Screen
           name="CoachClassDetail"
           getComponent={() => require('../screens/coach/CoachClassDetailScreen').default}

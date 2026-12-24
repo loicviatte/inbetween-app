@@ -55,7 +55,8 @@ export function Retry({ onPress }) {
 }
 
 // ─── Edit point ──────────────────────────────────────────────────────────────
-export function EditPointSheet({ point, onClose, onSave, busy }) {
+// video: its Video block, when the lesson has videos.
+export function EditPointSheet({ point, onClose, onSave, busy, video = null }) {
   const last = useKept(point);
   const [v, setV] = useState({ name: '', subtitle: '', drill: '' });
   useEffect(() => {
@@ -84,8 +85,9 @@ export function EditPointSheet({ point, onClose, onSave, busy }) {
     <FocusSheet visible={!!point} onClose={onClose} title="Edit point" avoidKeyboard>
       <ScrollView style={{ flexShrink: 1, marginTop: 13 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         {field('name', 'Name', 51)}
-        {field('subtitle', 'Description', 91)}
-        {field('drill', 'Drill', 91)}
+        {field('subtitle', 'Description', 70)}
+        {field('drill', 'Drill', 70)}
+        {video}
       </ScrollView>
       <Gold label={busy ? 'Saving…' : 'Save'} disabled={busy || !v.name.trim()} onPress={() => onSave(point, v)} style={{ marginTop: 6 }} />
       <TextLink label="Cancel" onPress={onClose} />
@@ -201,10 +203,10 @@ export function NotForYouSheet({ point, coachName, violet, onClose, onTell, busy
 }
 
 // ─── Popups ──────────────────────────────────────────────────────────────────
-export function CenterPopup({ visible, onClose, title, body, children, width = 326 }) {
+export function CenterPopup({ visible, onClose, title, body, children, width = 326, lift = 14 }) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <View style={sh.center}>
+      <View style={[sh.center, { paddingBottom: lift }]}>
         <View style={[sh.popup, { maxWidth: width }]} accessibilityViewIsModal>
           <Text style={sh.popT} accessibilityRole="header">{title}</Text>
           <Text style={sh.popB}>{body}</Text>
@@ -307,7 +309,7 @@ const sh = StyleSheet.create({
   warnT: { flex: 1, fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20, color: '#E9EAEE' },
   para: { fontFamily: Fonts.regular, fontSize: 16.5, lineHeight: 23, color: '#C4C6CC', marginTop: 15 },
 
-  center: { flex: 1, backgroundColor: FC.overlay, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, paddingBottom: 14 },
+  center: { flex: 1, backgroundColor: FC.overlay, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 },
   popup: { width: '100%', borderRadius: 26, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)', backgroundColor: FC.popup, paddingHorizontal: 20, paddingTop: 22, paddingBottom: 22 },
   popT: { fontFamily: Fonts.medium, fontSize: 21.5, lineHeight: 28, color: Dome.fg1, textAlign: 'center' },
   popB: { fontFamily: Fonts.regular, fontSize: 16, lineHeight: 22, color: '#C4C6CC', textAlign: 'center', marginTop: 5 },

@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { getMyStudents, getCoachActivityFeed, getPendingCoachRequests, getCoachNotes, getPendingFocusPoints, getReconcileNeeded, getPendingQuestions, countToValidate } from '../storage/coachStorage';
+import { sendVideos } from '../services/video/lessonVideos';
 import { coachFocusTabNow, getLessonsToValidate } from '../services/lessons/focusTab';
 import { getPendingCoupleFocusPoints } from '../storage/coupleStorage';
 import { getUser } from '../storage/storage';
@@ -118,6 +119,7 @@ export function CoachDataProvider({ children }) {
       const questionCount = (questions || []).length;
       const mergeCount = mergesRes?.count || 0;
       const reconcileCount = (reconcileGroups || []).length;
+      sendVideos(); // anything filmed that has not reached the server yet
       setActionCounts({
         focus: focusCount,
         questions: questionCount,

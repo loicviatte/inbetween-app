@@ -95,6 +95,7 @@ export default function StudentAppNavigator() {
           getComponent={() => require('../screens/StatsDetailScreen').default}
           options={{ animation: 'slide_from_right' }}
         />
+        <Stack.Screen name="Videos" getComponent={() => require('../screens/VideosScreen').default} options={{ animation: 'slide_from_right' }} />
         <Stack.Screen
           name="ClassDetail"
           getComponent={() => require('../screens/ClassDetailScreen').default}

@@ -11,6 +11,7 @@ import { CheckIcon } from './icons';
 import LessonTimeline from './LessonTimeline';
 import FocusCarousel from './FocusCarousel';
 import { EditPointSheet, PointMenuSheet, WhoForSheet, LockPopup, Gold } from './sheets';
+import { VideoBlock } from '../../video/PointVideo';
 import { approveLabel, coachStep, nextIndex, recipients, startIndex } from './focusLogic';
 
 const CARD_H = 356;
@@ -22,8 +23,9 @@ const SHEET_OUT = 280; // let one sheet leave before the next one comes
 // lesson: getCoachLessonFocus(). actions: { approve(group), send(),
 // resolve(point, audience), edit(point, values), remove(point) } — each
 // resolves to true once saved. locked(): the points are only to read (a lesson
-// is running); it is called instead of any action. initialKey / initialSheet: dev previews.
-export default function CoachFocusPanel({ lesson, presentCount, actions, busy, locked, initialKey, initialSheet, initialPick }) {
+// is running); it is called instead of any action. video: usePointVideoActions
+// with of(point) and any (the lesson has videos). initialKey / initialSheet: dev previews.
+export default function CoachFocusPanel({ lesson, presentCount, actions, busy, locked, video, initialKey, initialSheet, initialPick }) {
   const { width, height: winH } = useWindowDimensions();
   const { points, a, b, locks } = lesson;
   const [openKey, setOpenKey] = useState(() => initialKey || points[startIndex(points)]?.key || null);
@@ -116,6 +118,8 @@ export default function CoachFocusPanel({ lesson, presentCount, actions, busy, l
             onResolve={(p, key) => (locked ? locked() : actions.resolve(p, key === 'solo' ? p.ownAudience : key))}
             resolveOptions={resolveOptions}
             busy={busy}
+            hasVideo={video ? (p) => !!video.of(p) : null}
+            onPlay={video?.play}
           />
         </View>
       ) : (
@@ -141,7 +145,18 @@ export default function CoachFocusPanel({ lesson, presentCount, actions, busy, l
       </View>
       )}
 
-      <EditPointSheet point={editing} busy={busy} onClose={() => setEditing(null)} onSave={async (p, v) => { if (await actions.edit(p, v)) setEditing(null); }} />
+      <EditPointSheet
+        point={editing}
+        busy={busy}
+        video={editing && video && (video.any || video.of(editing)) ? (
+          <VideoBlock
+            value={video.of(editing)}
+            onTrim={() => { video.trim(editing); setEditing(null); }}
+            onChange={() => { video.change(editing); setEditing(null); }}
+            onRemove={() => { video.remove(editing); setEditing(null); }}
+          />
+        ) : null}
+        onClose={() => setEditing(null)} onSave={async (p, v) => { if (await actions.edit(p, v)) setEditing(null); }} />
       <PointMenuSheet
         point={menu}
         whoLabel={menu ? (menu.audience === 'together' ? 'Now together' : `Now for ${menu.audience === 'b' ? b?.short : a?.short}`) : ''}

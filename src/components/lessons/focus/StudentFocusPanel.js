@@ -13,7 +13,7 @@ const FOOT = 57;
 
 // lesson: getStudentLessonFocus(). onTell(point) resolves to true once the
 // coach was told. initialKey / initialSheet: dev previews.
-export default function StudentFocusPanel({ lesson, coachName, onTell, onInvite, busy, initialKey, initialSheet }) {
+export default function StudentFocusPanel({ lesson, coachName, onTell, onInvite, busy, video, initialKey, initialSheet }) {
   const { width, height: winH } = useWindowDimensions();
   const { points, locks, a, b, kind } = lesson;
   const couple = kind === 'couple';
@@ -70,6 +70,8 @@ export default function StudentFocusPanel({ lesson, coachName, onTell, onInvite,
             onAsk={couple ? setAsking : null}
             coachName={coachName}
             busy={busy}
+            hasVideo={video ? (p) => !!video.of(p) : null}
+            onPlay={video?.play}
           />
         </View>
       ) : (
