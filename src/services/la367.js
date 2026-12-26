@@ -334,6 +334,9 @@ export function initLa367() {
     if (p === 'done' || p === 'noAudio') processLa367Jobs();
   });
   processLa367Jobs();
+  // "Sending failed, will retry": once at each launch. The engine does not take a
+  // failed lesson up again by itself.
+  La367.getState().then((s) => { if (s?.lesson?.phase === 'failed') return retryLa367(); return null; }).catch(() => {});
 }
 
 

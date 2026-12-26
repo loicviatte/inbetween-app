@@ -627,6 +627,9 @@ final class LA367Engine: NSObject {
     guard lesson != nil else { return }
     if lesson!.phase == "done" { return }
     lesson!.error = nil
+    // onSessionReady leaves a "failed" lesson alone: without this, a retry with the
+    // clip already connected did nothing.
+    if lesson!.phase == "failed" { setPhase("reconnecting") }
     keepConnected = true
     if sessionReady { Task { await self.onSessionReady() } } else { setPhase("reconnecting"); Task { await self.connectPaired() } }
   }

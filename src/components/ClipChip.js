@@ -122,6 +122,7 @@ function SyncRing() {
 
 export function clipChipLabel(state, battery, low = false) {
   if (state === 'off') return 'Clip not connected';
+  if (state === 'failed') return 'A lesson is still on the clip. Open My clip to sync it again';
   const pct = battery != null ? Math.round(battery) : null;
   if (low && pct != null && state !== 'recording' && state !== 'syncing') return `Clip battery low, ${pct} percent`;
   const bat = pct != null ? `, battery ${pct} percent${low ? ', low' : ''}` : '';
@@ -134,7 +135,8 @@ export default function ClipChip({ state = 'connected', battery = null, low: low
   const off = state === 'off';
   // `low` may come as its own flag (it combines with recording / syncing) or as the state.
   const low = !off && (lowProp ?? (state === 'low' || (battery != null && battery <= LOW_BATTERY_PERCENT)));
-  const label = off ? 'Off' : battery != null ? `${Math.round(battery)}%` : '';
+  const failed = state === 'failed';
+  const label = off ? 'Off' : failed ? 'Retry' : battery != null ? `${Math.round(battery)}%` : '';
   return (
     <Pressable
       onPress={onPress}
@@ -147,7 +149,7 @@ export default function ClipChip({ state = 'connected', battery = null, low: low
       {state === 'recording' ? <RecDot /> : state === 'syncing' ? <SyncRing /> : null}
       {label ? (
         <Text
-          style={[s.pct, off && { color: MUTED }, low && { color: RED_TEXT }]}
+          style={[s.pct, off && { color: MUTED }, (low || failed) && { color: RED_TEXT }]}
           allowFontScaling={false}
           numberOfLines={1}
         >
@@ -161,6 +163,7 @@ export default function ClipChip({ state = 'connected', battery = null, low: low
 /** Is a lesson's recording still on its way from the clip to the server (phase 1)? */
 export function isClipSyncing(st, jobs) {
   const p = st?.lesson?.phase;
+  if (p === 'failed') return false; // stopped: nothing is moving until a retry
   if (p === 'recovering' || p === 'outOfReach' || p === 'waitingStop') return true;
   return (jobs || []).some((j) => j.stage === 'stopped' || j.stage === 'uploading' || j.stage === 'uploadFailed');
 }
@@ -169,6 +172,7 @@ export function isClipSyncing(st, jobs) {
 export function clipChipState(st, jobs) {
   if (!st?.connected) return 'off';
   if (st.micRecording) return 'recording';
+  if (st.lesson?.phase === 'failed') return 'failed';
   if (isClipSyncing(st, jobs)) return 'syncing';
   const b = st.battery;
   if (b != null && b <= LOW_BATTERY_PERCENT) return 'low';
