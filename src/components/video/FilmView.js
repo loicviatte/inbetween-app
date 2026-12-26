@@ -2,13 +2,13 @@
 // second, five minutes at most. With sound only when this iPhone's microphone is
 // free: turning it on here would stop the lesson's own recording.
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Linking, Modal, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { Alert, Animated, Linking, Modal, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Glass, GhostButton, useDomeTop } from '../dome';
 import { ChevronLeft } from '../dome/icons';
 import { Fonts } from '../../theme';
 import { MAX_FILM_SEC, clock } from '../../services/video/videoLogic';
-import { HAS_CAMERA } from '../../services/video/lessonVideos';
+import { HAS_CAMERA, filmFolder } from '../../services/video/lessonVideos';
 import { RED, RoundButton, VideoGround } from './pieces';
 
 const BIT_RATE = 8; // Mbit/s in H.265: five minutes stay near 300 MB
@@ -33,6 +33,7 @@ function Film({ onClose, lessonTime, micBusy, onFilmed }) {
   const [ready, setReady] = useState(false);
   const [since, setSince] = useState(null);
   const stopping = useRef(false);
+  const starting = useRef(false);
 
   useEffect(() => {
     (async () => {
@@ -42,11 +43,16 @@ function Film({ onClose, lessonTime, micBusy, onFilmed }) {
     })().catch(() => setAllowed(false));
   }, [Camera, micBusy]);
 
-  function start() {
-    if (!ready || since) return;
+  async function start() {
+    if (!ready || since || starting.current) return;
+    starting.current = true;
+    const path = await filmFolder().catch(() => undefined);
+    starting.current = false;
+    if (!camera.current) return; // closed meanwhile
     const startedAt = Date.now();
     stopping.current = false;
     camera.current.startRecording({
+      path,
       fileType: 'mp4',
       videoCodec: 'h265',
       onRecordingFinished: (f) => { setSince(null); onFilmed({ uri: f.path, durationSec: f.duration, startedAt, hasSound: sound }); },
@@ -72,6 +78,7 @@ function Film({ onClose, lessonTime, micBusy, onFilmed }) {
       settings={allowed === false}
     >
       {allowed && device ? (
+        <TapToFocus enabled={ready && device.supportsFocus} onFocus={(p) => camera.current?.focus(p).catch((e) => console.warn('[FilmView] focus:', e?.code, e?.message))}>
         <Camera
           ref={camera}
           style={StyleSheet.absoluteFill}
@@ -87,8 +94,48 @@ function Film({ onClose, lessonTime, micBusy, onFilmed }) {
           onInitialized={() => setReady(true)}
           onError={(e) => console.warn('[FilmView] camera:', e?.code, e?.message)}
         />
+        </TapToFocus>
       ) : null}
     </FilmFrame>
+  );
+}
+
+// Tap the picture: the camera focuses and sets the light there, and the square
+// shows where. It wraps the camera rather than lie over it, so that pinching to
+// zoom still reaches it. The camera goes back to focusing by itself when the
+// picture changes.
+export function TapToFocus({ enabled, onFocus, children }) {
+  const [at, setAt] = useState(null);
+  const shown = useRef(new Animated.Value(0)).current;
+  const tap = useRef(null);
+  const scale = shown.interpolate({ inputRange: [0, 1], outputRange: [1.35, 1] });
+  function release(e) {
+    const from = tap.current;
+    tap.current = null;
+    const { pageX: x, pageY: y } = e.nativeEvent;
+    if (!enabled || !from || Math.hypot(x - from.x, y - from.y) > 12) return;
+    onFocus({ x, y });
+    setAt({ x, y });
+    shown.stopAnimation();
+    shown.setValue(0);
+    Animated.sequence([
+      Animated.timing(shown, { toValue: 1, duration: 180, useNativeDriver: true }),
+      Animated.delay(1100),
+      Animated.timing(shown, { toValue: 0, duration: 300, useNativeDriver: true }),
+    ]).start(({ finished }) => finished && setAt(null));
+  }
+  return (
+    <View
+      style={StyleSheet.absoluteFill}
+      onStartShouldSetResponder={() => true}
+      onResponderGrant={(e) => { tap.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY }; }}
+      onResponderMove={(e) => { if (e.nativeEvent.touches?.length > 1) tap.current = null; }}
+      onResponderTerminate={() => { tap.current = null; }}
+      onResponderRelease={release}
+    >
+      {children}
+      {at ? <Animated.View pointerEvents="none" style={[f.focus, { left: at.x - 44, top: at.y - 44, opacity: shown, transform: [{ scale }] }]} /> : null}
+    </View>
   );
 }
 
@@ -116,7 +163,6 @@ export function FilmFrame({ children, onClose, lessonTime, since, onLimit, onPre
         <View style={f.note}><Text style={f.noteT}>{note}</Text>{settings ? <GhostButton label="Open Settings" onPress={() => Linking.openSettings()} /> : null}</View>
       ) : (
         <>
-          <View pointerEvents="none" style={[f.focus, { top: top + 237 }]} />
           <TouchableOpacity style={f.shutter} onPress={onPress} disabled={disabled} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel={since ? 'Stop filming' : 'Start filming'}>
             <View style={since ? f.stop : f.start} />
           </TouchableOpacity>
@@ -133,7 +179,7 @@ const f = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: RED },
   count: { position: 'absolute', alignSelf: 'center', height: 34, borderRadius: 17, backgroundColor: RED, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 },
   countT: { fontFamily: Fonts.semiBold, fontSize: 15.5, color: '#FFFFFF', fontVariant: ['tabular-nums'] },
-  focus: { position: 'absolute', alignSelf: 'center', width: 88, height: 88, borderRadius: 14, borderWidth: 1.2, borderColor: 'rgba(255,255,255,0.75)' },
+  focus: { position: 'absolute', width: 88, height: 88, borderRadius: 14, borderWidth: 1.2, borderColor: 'rgba(255,255,255,0.75)' },
   shutter: { position: 'absolute', alignSelf: 'center', bottom: 44, width: 80, height: 80, borderRadius: 40, borderWidth: 4, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
   start: { width: 64, height: 64, borderRadius: 32, backgroundColor: RED },
   stop: { width: 30, height: 30, borderRadius: 8, backgroundColor: RED },

@@ -53,10 +53,24 @@ function edit(fn) {
 }
 const patchJob = (id, p) => edit((all) => all.map((j) => (j.row.id === id ? { ...j, ...p } : j)));
 
-async function keep(from, name) {
+// Where the camera writes: the app's own folder, so a film is safe as it is made.
+export async function filmFolder() {
   await FileSystem.makeDirectoryAsync(folder(), { intermediates: true }).catch(() => {});
+  return folder();
+}
+
+async function keep(from, name) {
+  await filmFolder();
   const uri = from.startsWith('file://') || from.startsWith('/') === false ? from : `file://${from}`;
-  await FileSystem.moveAsync({ from: uri, to: local(name) });
+  try {
+    await FileSystem.moveAsync({ from: uri, to: local(name) });
+  } catch (e) {
+    // iOS refuses to move out of its temporary folder (expo-file-system asks
+    // whether "file.mp4/.." is writable); reading from there is allowed.
+    console.warn('[lessonVideos] move:', e?.message);
+    await FileSystem.copyAsync({ from: uri, to: local(name) });
+    FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+  }
 }
 
 // film: { uri, durationSec, hasSound } from the camera. Resolves once it is safe
@@ -80,6 +94,11 @@ export async function saveFilm({ recordingId, offsetSec, uri, durationSec, hasSo
   changed();
   sendVideos();
   return id;
+}
+
+// Under 500 MB free, a film may not fit.
+export async function noRoom() {
+  try { return (await FileSystem.getFreeDiskStorageAsync()) < 500e6; } catch { return false; }
 }
 
 // The coach's voice over a video. The original stays as it is.

@@ -7,7 +7,7 @@ import { DomeBackground, DomeCard, Glass } from '../dome';
 import { Dome, DomeType } from '../../theme/dome';
 import { Fonts } from '../../theme';
 import { clock } from '../../services/video/videoLogic';
-import { deleteVideo, onVideosChanged, recordingVideos, saveDebrief, saveDrawings, saveFilm } from '../../services/video/lessonVideos';
+import { deleteVideo, noRoom, onVideosChanged, recordingVideos, saveDebrief, saveDrawings, saveFilm } from '../../services/video/lessonVideos';
 import LessonHeader from '../lessons/focus/LessonHeader';
 import { InfoPopup, Gold } from '../lessons/focus/sheets';
 import { CameraIcon, RED, VideoTile } from './pieces';
@@ -36,7 +36,8 @@ export default function LiveMedia({ recordingId, startedAt, seconds, source, mic
       setPicked({ id, isNew: true });
     } catch (e) {
       console.warn('[LiveMedia] save:', e?.message);
-      Alert.alert('The video was not saved', 'There may be no room left on this iPhone. The lesson is still recording.');
+      const why = await noRoom() ? 'There is no room left on this iPhone.' : `Something went wrong (${e?.message || 'unknown'}).`;
+      Alert.alert('The video was not saved', `${why} The lesson goes on.`);
     }
     setFilming(false);
   }
