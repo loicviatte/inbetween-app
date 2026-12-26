@@ -1,5 +1,5 @@
 -- ════════════════════════════════════════════════════════════════════════════
--- PROPOSAL — NOT APPLIED. Videos of a lesson (design page 14).
+-- APPLIED to production 2026-12-26. Videos of a lesson (design page 14).
 --
 -- Adds tables and a private bucket; changes nothing that exists, except one
 -- trigger that copies a recording's lesson onto its videos.
@@ -10,8 +10,8 @@
 --   · when: once the lesson's points were sent to them, like the points;
 --   · 1080p at 60 pictures a second, 5 minutes at most.
 --
--- Also needed, in the project's storage settings (not SQL): the upload limit,
--- 200 MB today, must be raised to 400 MB for a 5 minute video.
+-- With it, in the project's storage settings (not SQL): the upload limit went
+-- from 200 to 400 MB, for a 5 minute video.
 -- ════════════════════════════════════════════════════════════════════════════
 
 begin;

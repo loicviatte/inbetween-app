@@ -1,5 +1,5 @@
 // Lesson videos: saving, sending and reading them (design page 14; tables of
-// migration 20261224b_lesson_videos).
+// migration 20261226a_lesson_videos).
 //
 // A filmed video is kept on the phone first, then sent in the background: the
 // studio's Wi-Fi is often bad, and the coach keeps teaching. Each one is a job

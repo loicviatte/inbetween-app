@@ -1,8 +1,8 @@
 -- ════════════════════════════════════════════════════════════════════════════
--- PROPOSAL — NOT APPLIED. The Focus points tab for every coach, new ones
+-- APPLIED to production 2026-12-26. The Focus points tab for every coach, new ones
 -- included (Loïc validated it on David Yates' account, 2026-12-24).
 --
--- Order: publish the OTA with "lessons_waiting" in the app first, then apply.
+-- Needs OTA 23 or later on the phones ("lessons_waiting").
 -- To go back to the list of coaches: run the "ROLLBACK" block at the bottom.
 -- ════════════════════════════════════════════════════════════════════════════
 
