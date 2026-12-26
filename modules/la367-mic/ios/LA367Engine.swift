@@ -156,6 +156,7 @@ final class LA367Engine: NSObject {
   private var reconnectCost = 3.3
   private var lastRate = 8_000.0
   private let skipAhead = 12_000
+  private let tailRoom = 4_096
   private var fetchedBytes = 0
   private var recovering = false
   // live progress during recovery (pushed every second; sync page + Live Activity)
@@ -1268,7 +1269,12 @@ final class LA367Engine: NSObject {
     let end = from + max(want, 0)
     let have = xferOff + dl.count
     let reuse = xferName == name && from >= xferOff && (end <= have || (transferBusy && from <= have + skipLimit))
-    if !reuse { guard await startTransfer(name: name, offset: from) else { return nil } }
+    if !reuse {
+      // Asked for only the last few bytes of a file, the mic sends nothing (seen
+      // 2026-12-26: 170 bytes, silence; 246 bytes came). Start a little earlier.
+      let start = name == repName && repSize > 0 ? max(0, min(from, repSize - tailRoom)) : from
+      guard await startTransfer(name: name, offset: start) else { return nil }
+    }
     await waitData(upTo: end - xferOff)
     let a = from - xferOff, b = min(end - xferOff, dl.count)
     return a < b ? Array(dl[a..<b]) : []
