@@ -188,7 +188,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "InBetween uses the microphone to let you dictate your class notes."
+          "microphonePermission": "InBetween uses the microphone to record lessons, dictate notes and speak over videos."
         }
       ],
       "expo-video",
