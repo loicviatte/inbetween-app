@@ -309,9 +309,9 @@ export async function getCoupleLock(coupleId) {
 // Log a completed couple session (couple-level, no per-dancer attribution) and
 // release the lock. yoda-score for couples is not wired yet, so couple readiness
 // is driven directly by these logs (getCoupleReadiness counts them).
-export async function completeCoupleTrainingSession(coupleId, coupleFocusPointId, feeling = null, sessionNote = null, startedAtMs = null, sessionMotivation = null) {
+export async function completeCoupleTrainingSession(coupleId, coupleFocusPointId, feeling = null, sessionNote = null, startedAtMs = null, sessionMotivation = null, completedAtMs = null) {
   if (!coupleId || !coupleFocusPointId) return;
-  const completedAt = new Date();
+  const completedAt = completedAtMs ? new Date(completedAtMs) : new Date();
   const startedAt = startedAtMs ? new Date(startedAtMs) : completedAt;
   const durationMinutes = Math.max(1, Math.round((completedAt - startedAt) / 60000));
   const payload = {

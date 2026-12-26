@@ -1,0 +1,24 @@
+// node scripts/forgottenSession.test.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const src = readFileSync(new URL('../src/utils/forgottenSession.js', import.meta.url), 'utf8');
+const m = await import('data:text/javascript,' + encodeURIComponent(src));
+const s = { startedAt: 1_000_000, duration: 20 };
+const min = (n) => n * 60;
+assert.equal(m.isForgottenSession(s, min(20)), false, 'on target');
+assert.equal(m.isForgottenSession(s, min(29.9)), false, 'still inside the check');
+assert.equal(m.isForgottenSession(s, min(30)), true, 'check would have ended it');
+assert.equal(m.isForgottenSession(s, min(2570)), true, 'Sanna + Sadie, 43 h');
+assert.equal(m.isForgottenSession({ ...s, overrunNextSec: 900 }, min(35)), false, 'said yes twice');
+assert.equal(m.isForgottenSession({ ...s, overrunNextSec: 900 }, min(40)), true, 'then forgot');
+assert.equal(m.isForgottenSession(null, 9e9), false);
+assert.equal(m.maxTrainedMinutes(min(2570)), 180);
+assert.equal(m.maxTrainedMinutes(min(47.9)), 47);
+assert.equal(m.stepTrainedMinutes(20, 1, 47), 25);
+assert.equal(m.stepTrainedMinutes(45, 1, 47), 47);
+assert.equal(m.stepTrainedMinutes(47, -1, 47), 45);
+assert.equal(m.stepTrainedMinutes(5, -1, 47), 5);
+const a = m.withTrainedMinutes(s, 45);
+assert.equal(a.completedAt - a.startedAt, 45 * 60000);
+assert.equal(m.isForgottenSession(a, min(45)), false, 'an answer is never asked again');
+console.log('forgottenSession: all passed');
