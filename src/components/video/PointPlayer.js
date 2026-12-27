@@ -38,16 +38,26 @@ export default function PointPlayer({ open, onClose, ...rest }) {
   );
 }
 
+// Both choices in view, the one playing filled: a lone button read as something
+// still to press.
+function CommentChoice({ on, onChange }) {
+  const part = (label, value, icon) => {
+    const color = on === value ? '#000000' : '#FFFFFF';
+    return (
+      <TouchableOpacity style={[t.choice, on === value && t.choiceOn]} onPress={() => onChange(value)} activeOpacity={0.8} accessibilityRole="radio" accessibilityState={{ checked: on === value }} accessibilityLabel={label}>
+        {icon ? <MicIcon size={15} color={color} /> : null}
+        <Text style={[t.choiceT, { color }]}>{label}</Text>
+      </TouchableOpacity>
+    );
+  };
+  return <View style={t.choices} accessibilityRole="radiogroup">{part("Coach's comment", true, true)}{part('Video only', false)}</View>;
+}
+
 // The film alone, or with the coach's comment (voice and drawings) over it: it
 // opens on what the coach chose for the point, and whoever watches can switch.
 export function PointWatch({ video, moment, film, debrief, n, name, onClose, onStudio, muted }) {
   const [spoken, setSpoken] = useState(video.kind === 'debrief');
-  const extra = film && debrief ? (
-    <OutlinePill on={spoken} label={spoken ? "Remove the coach's comment" : "Play the coach's comment"} onPress={() => setSpoken(!spoken)} style={t.comment}>
-      <MicIcon size={16} color={spoken ? '#000000' : '#FFFFFF'} />
-      <Text style={[v.midT, spoken && { color: '#000000' }]}>Coach's comment</Text>
-    </OutlinePill>
-  ) : null;
+  const extra = film && debrief ? <CommentChoice on={spoken} onChange={setSpoken} /> : null;
   if (spoken) return <Debrief video={debrief || video} onClose={onClose} header={<PointName n={n} name={name} />} extra={extra} />;
   const shown = film || video;
   return <Watch video={shown} moment={shown.id === video.id ? moment : { start: 0, end: shown.durationSec }} n={n} name={name} onClose={onClose} onStudio={onStudio} muted={muted} extra={extra} />;
@@ -173,7 +183,10 @@ const t = StyleSheet.create({
   n: { width: 26, height: 26, borderRadius: 13, backgroundColor: FC.green, alignItems: 'center', justifyContent: 'center' },
   nT: { fontFamily: Fonts.semiBold, fontSize: 14, color: FC.onDot },
   nameT: { flex: 1, fontFamily: Fonts.medium, fontSize: 15.5, color: '#FFFFFF' },
-  comment: { position: 'absolute', left: 16, bottom: 230 },
+  choices: { position: 'absolute', left: 16, bottom: 230, height: 44, flexDirection: 'row', padding: 3, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.4)', backgroundColor: 'rgba(12,15,21,0.6)' },
+  choice: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 13, borderRadius: 19 },
+  choiceOn: { backgroundColor: '#FFFFFF' },
+  choiceT: { fontFamily: Fonts.medium, fontSize: 14.5 },
   part: { position: 'absolute', top: 0, bottom: 0 },
   trimT: { fontFamily: Fonts.medium, fontSize: 17, color: '#FFFFFF' },
   kept: { position: 'absolute', left: 16, right: 16, bottom: 193, flexDirection: 'row', alignItems: 'baseline', gap: 8 },
