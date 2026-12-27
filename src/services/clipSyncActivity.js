@@ -48,9 +48,12 @@ async function tick() {
     }
     return;
   }
+  if (s?.stage === 'waitingStop') return;
   if (running && started) {
-    // Finished (or failed): the done state, a short stay on the island.
-    const done = { stage: 'done', progress: 1, title: '1 lesson synced', detail: 'Focus points are on their way', lockDetail: 'Focus points are on their way', link: LINK };
+    // Finished or failed: say which, for a short stay on the island.
+    const done = s ? {
+      stage: 'away', progress: lastProgress, title: 'Lesson not synced yet', detail: 'Open My clip to try again', lockDetail: 'Open My clip to try again', link: LINK,
+    } : { stage: 'done', progress: 1, title: '1 lesson synced', detail: 'Focus points are on their way', lockDetail: 'Focus points are on their way', link: LINK };
     await updateClipSync(done);
     const rid = running;
     setTimeout(() => { if (running === rid || running === null) endClipSync({ ...done, lockLingerMs: SYNC_LOCK_LINGER_MS - SYNC_DONE_LINGER_MS }); }, SYNC_DONE_LINGER_MS);

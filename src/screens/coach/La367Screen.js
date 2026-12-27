@@ -119,7 +119,7 @@ export default function La367Screen({ navigation }) {
   const job = lesson ? jobs.find((j) => j.recordingId === lesson.id) : null;
   const pending = !!(lesson && job && job.stage !== 'uploaded' && job.stage !== 'deleted');
   const waiting = pending
-    ? { count: filesOnClip, sub: lessonSub(lesson, job), canSync: true }
+    ? { count: 1 + (state?.parked?.length || 0), sub: lessonSub(lesson, job), canSync: true }
     : { count: filesOnClip, sub: 'Stored on the clip', canSync: false };
   const onSync = () => { (lesson?.phase === 'failed' ? retryLa367() : processLa367Jobs()).catch?.(() => {}); refresh(); };
 

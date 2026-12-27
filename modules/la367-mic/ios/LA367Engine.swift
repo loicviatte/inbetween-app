@@ -157,6 +157,9 @@ final class LA367Engine: NSObject {
   private var lastRate = 8_000.0
   private let skipAhead = 12_000
   private let tailRoom = 4_096
+  /// Missing at the very end of a file, half a second at most: the lesson is kept
+  /// rather than refused (the mic may announce bytes it then never sends).
+  private let endSlack = 2_000
   private var fetchedBytes = 0
   private var recovering = false
   // live progress during recovery (pushed every second; sync page + Live Activity)
@@ -1227,6 +1230,12 @@ final class LA367Engine: NSObject {
       progress(Double(out.count) / Double(size))
       if let C = await range(name: name, from: out.count, want: size - out.count) { out += C }
     }
+    // The pieces did not make the file: read it whole, as after a sound check.
+    if !usable(out, size) && !abortRecovery && !disconnected {
+      log("   \(out.count)/\(size) bytes from the pieces → reading the whole file")
+      xferName = ""
+      if let whole = await range(name: name, from: 0, want: size), whole.count >= out.count || usable(whole, size) { out = whole }
+    }
     if transferBusy && !abortRecovery {
       if await reconnectForRepair() { transferBusy = false }
     }
@@ -1234,7 +1243,7 @@ final class LA367Engine: NSObject {
     lesson!.holes = (lesson!.holes ?? 0) + holes
     lesson!.fetched = (lesson!.fetched ?? 0) + fetchedBytes
     let secs = Date().timeIntervalSince(t)
-    let complete = out.count == size && framesOK(out)
+    let complete = usable(out, size)
     log(String(format: "%@ %@ %d/%d bytes, frames %@, %d holes, fetched %d bytes in %.1f s",
                complete ? "✅" : "❌", name, out.count, size, framesOK(out) ? "OK" : "BROKEN", holes, fetchedBytes, secs))
     guard complete else { return false }
@@ -1246,6 +1255,10 @@ final class LA367Engine: NSObject {
     lesson!.files[fi].complete = true
     persist(); pushState()
     return true
+  }
+
+  private func usable(_ b: [UInt8], _ size: Int) -> Bool {
+    b.count <= size && size - b.count <= min(endSlack, size / 10) && framesOK(b)
   }
 
   private func framesOK(_ b: [UInt8]) -> Bool {
@@ -1319,7 +1332,7 @@ final class LA367Engine: NSObject {
         continue
       }
       try? await Task.sleep(nanoseconds: 20_000_000)
-      if Date().timeIntervalSince(dlLast) > 10 { log("   ⚠️ no data for 10 s"); xferName = ""; break }
+      if Date().timeIntervalSince(dlLast) > 10 { log("   ⚠️ no data for 10 s (from \(xferOff): \(dl.count) of \(n) bytes)"); xferName = ""; break }
     }
     var grace = 0
     while dl.count < n && grace < 10 && !disconnected && !abortRecovery { try? await Task.sleep(nanoseconds: 50_000_000); grace += 1 }
