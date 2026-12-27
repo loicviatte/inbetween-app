@@ -13,6 +13,20 @@ export function clock(sec) {
   return h ? `${h}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
 }
 
+// The clip's files → the one that was recording when a film started, and where in
+// it. A file's name is the clip's clock when it began (yyyyMMddHHmmss, local time);
+// its MP3 is 4000 bytes a second. null: none was.
+export function clipAt(files, startedAt) {
+  for (const f of files) {
+    const m = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)$/.exec(f.name || '');
+    if (!m || !f.path || !f.size) continue;
+    const [y, mo, d, h, mi, s] = m.slice(1).map(Number);
+    const guess = (startedAt - new Date(y, mo - 1, d, h, mi, s).getTime()) / 1000;
+    if (guess > -5 && guess < f.size / 4000) return { path: f.path, guess };
+  }
+  return null;
+}
+
 // How long a video is: the player may not know yet, or never.
 export const lengthOf = (player, known) => (Number.isFinite(player.duration) && player.duration > 0 ? player.duration : known || 0);
 

@@ -93,6 +93,7 @@ declare class NativeContinuousAudioRecorderModule extends NativeModule<RecorderE
   startTake?(): boolean;
   cancelTake?(): void;
   finishTake?(video: string, startedAt: number): Promise<string | null>;
+  layClipSound?(film: string, clip: string, guess: number): Promise<{ uri: string; note: string }>;
 }
 
 let cached: NativeContinuousAudioRecorderModule | null = null;
@@ -145,6 +146,15 @@ export const ContinuousAudioRecorder = {
   /** The film with that sound under it, or null: keep the film as it is. */
   async finishTake(video: string, startedAt: number): Promise<string | null> {
     return (await nativeModule().finishTake?.(video, startedAt)) ?? null;
+  },
+
+  /**
+   * The film with the clip's recording as its sound, found by comparing what both
+   * microphones heard. uri is empty when they do not clearly match. Null: older build.
+   */
+  async layClipSound(film: string, clip: string, guess: number): Promise<{ uri: string; note: string } | null> {
+    if (Platform.OS !== 'ios') return null;
+    return (await nativeModule().layClipSound?.(film, clip, guess)) ?? null;
   },
 
   /** Subscribe to chunk-ready events. Returns a remover. */

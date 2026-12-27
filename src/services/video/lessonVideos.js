@@ -8,7 +8,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import { NativeModules, Platform } from 'react-native';
 import { supabase } from '../supabase/client';
-import { inOrder } from './videoLogic';
+import ContinuousAudioRecorder from 'continuous-audio-recorder';
+import { clipAt, inOrder } from './videoLogic';
 
 const JOBS = 'lessonVideos.jobs.v1';
 const BUCKET = 'lesson-videos';
@@ -35,7 +36,8 @@ async function me() {
 }
 
 // ─── Jobs ────────────────────────────────────────────────────────────────────
-// { row, files: [{ name, path, type, sent }], inserted, done, at }
+// { row, files: [{ name, path, type, sent }], inserted, done, at, startedAt: when the
+// film began · moved: { from, to }, the film's file replaced on the server too }
 let jobs = null;
 let lock = Promise.resolve();
 const listeners = new Set();
@@ -76,7 +78,7 @@ async function keep(from, name) {
 // film: { uri, silentUri, durationSec, hasSound } from the camera (silentUri: the
 // film before its sound was added, no longer needed). Resolves once it is safe
 // on the phone; it is sent on its own.
-export async function saveFilm({ recordingId, offsetSec, uri, silentUri, durationSec, hasSound }) {
+export async function saveFilm({ recordingId, offsetSec, startedAt, uri, silentUri, durationSec, hasSound }) {
   const coach = await me();
   const id = uuid();
   const ext = /\.mov$/i.test(uri) ? 'mov' : 'mp4';
@@ -92,7 +94,7 @@ export async function saveFilm({ recordingId, offsetSec, uri, silentUri, duratio
     id, coach_id: coach, recording_id: recordingId, kind: 'video', offset_sec: Math.max(0, Math.round(offsetSec)), duration_sec: Math.round(durationSec * 10) / 10,
     has_sound: !!hasSound, path: files[0].path, thumb_path: files[1]?.path || null, drawings: [], created_at: new Date().toISOString(),
   };
-  await edit((all) => [...all, { row, files, inserted: false, done: false, at: Date.now() }]);
+  await edit((all) => [...all, { row, files, startedAt, inserted: false, done: false, at: Date.now() }]);
   changed();
   sendVideos();
   return id;
@@ -144,7 +146,13 @@ export async function sendVideos() {
           await patchJob(id, { files: job.files });
         }
         check(await supabase.from('lesson_videos').update({ uploaded_at: new Date().toISOString() }).eq('id', id));
-        await patchJob(id, { done: true });
+        if (job.moved) {
+          // The film, and the debriefs that play it; then the old file can go.
+          const { from, to } = job.moved;
+          check(await supabase.from('lesson_videos').update({ path: to, has_sound: true }).eq('path', from));
+          await supabase.storage.from(BUCKET).remove([from]).catch(() => {});
+        }
+        await patchJob(id, { done: true, moved: null });
         changed();
       } catch (e) {
         console.warn('[lessonVideos] send:', e?.message);
@@ -156,6 +164,46 @@ export async function sendVideos() {
       await edit((all) => all.filter((x) => x.row.id !== j.row.id));
     }
   } catch { /* signed out */ } finally { sending = false; }
+}
+
+// The lesson was recorded by the clip, and its files are here, complete: each film
+// of that lesson gets the clip's sound instead of this iPhone's, which was across
+// the room. files: [{ name, path, size }]. Never throws; a film that does not
+// clearly match keeps the sound it has. log(line): one line a film, no content.
+export async function addClipSound(recordingId, files, log = () => {}) {
+  try {
+    const films = (await load()).filter((j) => j.row.recording_id === recordingId && j.row.kind === 'video' && j.startedAt && !j.clip);
+    if (!films.length) return;
+    for (let i = 0; i < 120 && sending; i += 1) await new Promise((r) => setTimeout(r, 1000));
+    if (sending) return;
+    sending = true;
+    try {
+      for (const { row: { id }, startedAt } of films) {
+        const at = clipAt(files, startedAt);
+        const job = (await load()).find((j) => j.row.id === id);
+        const film = job?.files.find((f) => f.type.startsWith('video/'));
+        if (!film || !at) { log(`${id.slice(0, 8)} not during the recording`); continue; }
+        const late = new Promise((r) => setTimeout(() => r({ uri: '', note: 'too slow' }), 60000));
+        const got = await Promise.race([ContinuousAudioRecorder.layClipSound(local(film.name), at.path, at.guess), late]).catch((e) => ({ uri: '', note: e?.message }));
+        if (!got) return; // a build without it
+        log(`${id.slice(0, 8)} ${got.uri ? 'ok' : 'kept'} ${got.note || ''}`);
+        if (!got.uri) { await patchJob(id, { clip: true }); continue; }
+        const from = film.path;
+        const name = `${id}-clip.mp4`;
+        const to = `${from.slice(0, from.lastIndexOf('/') + 1)}${name}`;
+        await keep(got.uri, name);
+        await edit((all) => all.map((j) => ({
+          ...j,
+          // A debrief not sent yet plays this film too.
+          row: j.row.path === from ? { ...j.row, path: to, ...(j.row.id === id ? { has_sound: true } : {}) } : j.row,
+          ...(j.row.id === id ? { clip: true, done: false, moved: { from, to }, files: j.files.map((f) => (f.path === from ? { name, path: to, type: 'video/mp4', sent: false } : f)) } : {}),
+        })));
+        await FileSystem.deleteAsync(local(film.name), { idempotent: true }).catch(() => {});
+      }
+    } finally { sending = false; }
+    changed();
+    sendVideos();
+  } catch (e) { console.warn('[lessonVideos] clip sound:', e?.message); }
 }
 
 async function sendFile(f) {

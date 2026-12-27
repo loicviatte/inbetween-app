@@ -96,6 +96,23 @@ public class ContinuousAudioRecorderModule: Module {
             self.finishTake(video: video, startedAt: startedAt) { promise.resolve($0) }
         }
 
+        // The clip's recording under a film, in place of this iPhone's own sound.
+        // guess: where the film starts in it, in seconds, by the clocks.
+        AsyncFunction("layClipSound") { (film: String, clip: String, guess: Double, promise: Promise) in
+            guard let filmUrl = Self.fileUrl(film), let clipUrl = Self.fileUrl(clip) else {
+                promise.resolve(["uri": "", "note": "bad path"])
+                return
+            }
+            DispatchQueue.global(qos: .utility).async {
+                FilmSound.layClip(film: filmUrl, clip: clipUrl, guess: guess) { result, note in
+                    switch result {
+                    case .success(let url): promise.resolve(["uri": url.absoluteString, "note": note])
+                    case .failure(let failure): promise.resolve(["uri": "", "note": failure.why])
+                    }
+                }
+            }
+        }
+
         OnDestroy {
             _ = try? self.stopRecording()
         }
@@ -306,6 +323,10 @@ public class ContinuousAudioRecorderModule: Module {
 
     // MARK: - Take
 
+    private static func fileUrl(_ path: String) -> URL? {
+        return path.hasPrefix("file:") ? URL(string: path) : URL(fileURLWithPath: path)
+    }
+
     private func startTake() -> Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
@@ -377,53 +398,17 @@ public class ContinuousAudioRecorderModule: Module {
             done(nil)
         }
         guard let first = take.start, startedAt > 0 else { giveUp("no time"); return }
-        guard let videoUrl = video.hasPrefix("file:") ? URL(string: video) : URL(fileURLWithPath: video) else { giveUp("bad path"); return }
-        let film = AVURLAsset(url: videoUrl)
-        let sound = AVURLAsset(url: take.url)
-        guard let picture = film.tracks(withMediaType: .video).first,
-              let voice = sound.tracks(withMediaType: .audio).first else { giveUp("no track"); return }
-
-        let mix = AVMutableComposition()
-        guard let mixPicture = mix.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
-              let mixVoice = mix.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { giveUp("composition"); return }
-        let time: (Double) -> CMTime = { CMTime(seconds: $0, preferredTimescale: 48000) }
-        do {
-            let shown = picture.timeRange
-            try mixPicture.insertTimeRange(shown, of: picture, at: .zero)
-            mixPicture.preferredTransform = picture.preferredTransform
-            // Where the first picture falls in the sound.
-            let offset = startedAt + shown.start.seconds - first
-            let from = max(0, offset)
-            let at = max(0, -offset)
-            let length = min(shown.duration.seconds - at, voice.timeRange.duration.seconds - from)
-            guard length > 0.2 else { giveUp("they do not overlap (\(offset)s)"); return }
-            try mixVoice.insertTimeRange(CMTimeRange(start: time(from), duration: time(length)), of: voice, at: time(at))
-        } catch {
-            giveUp(error.localizedDescription)
-            return
-        }
-
-        // Passthrough: the picture is copied as it is, nothing is encoded again.
-        guard let export = AVAssetExportSession(asset: mix, presetName: AVAssetExportPresetPassthrough) else { giveUp("export"); return }
-        let out = videoUrl.deletingLastPathComponent().appendingPathComponent("\(UUID().uuidString).mp4")
-        try? FileManager.default.removeItem(at: out)
-        export.outputURL = out
-        export.outputFileType = .mp4
-        export.shouldOptimizeForNetworkUse = true
-        export.exportAsynchronously {
-            guard export.status == .completed else {
-                try? FileManager.default.removeItem(at: out)
-                giveUp(export.error?.localizedDescription ?? "export \(export.status.rawValue)")
-                return
+        guard let videoUrl = Self.fileUrl(video) else { giveUp("bad path"); return }
+        // startedAt + the first picture's time in the file, against the sound's first sample.
+        FilmSound.lay(film: videoUrl, sound: take.url, position: { startedAt + $0 - first }) { result in
+            switch result {
+            case .success(let url):
+                try? FileManager.default.removeItem(at: take.url)
+                done(url.absoluteString)
+            case .failure(let failure):
+                giveUp(failure.why)
             }
-            try? FileManager.default.removeItem(at: take.url)
-            done(out.absoluteString)
         }
-    }
-
-    private func elapsedMs() -> Int {
-        guard let st = startedAt else { return 0 }
-        return Int(Date().timeIntervalSince(st) * 1000)
     }
 
     // MARK: - Chunk file management

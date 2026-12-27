@@ -19,6 +19,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as La367 from 'la367-mic';
 import { supabase } from './supabase/client';
 import { trackDiagnostic } from './analytics';
+import { addClipSound } from './video/lessonVideos';
 import { SYNC_ETA_MIN_SAMPLE_MS } from '../constants/clipSync';
 
 const JOBS_KEY = 'la367.jobs.v1';
@@ -295,6 +296,8 @@ export async function processLa367Jobs() {
           job.stage = 'uploaded';
         }
         if (job.stage === 'uploaded') {
+          // Before the recording leaves this phone: its sound for the lesson's films.
+          await addClipSound(job.recordingId, lesson.files, (line) => clipDiag(`film ${line}`));
           const deleted = await La367.deleteFromMic(job.recordingId).catch((e) => {
             console.warn('[la367] delete from mic failed:', e?.message);
             return false;
