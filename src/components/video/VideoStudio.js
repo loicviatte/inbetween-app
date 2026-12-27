@@ -109,7 +109,7 @@ export function Studio({ video, micBusy, onClose, onDrawings, onDebrief, onDelet
   const [busy, setBusy] = useState(false);
 
   // ── Drawings ──
-  const change = (next) => { setShapes(next); note({ d: next }); onDrawings?.(next); };
+  const change = (next, strokes) => { setShapes(next); note({ d: next, ...(strokes ? { s: strokes } : {}) }); onDrawings?.(next); };
   const openTools = () => { pb.pause(); note({ on: false }); setShown(true); setTools(true); setSpeeds(false); };
 
   // ── Speaking: the voice, and what happens on the screen meanwhile ──
@@ -207,7 +207,7 @@ export function Studio({ video, micBusy, onClose, onDrawings, onDebrief, onDelet
       {video.uri ? <VideoView player={pb.player} style={StyleSheet.absoluteFill} contentFit={rect.h >= height ? 'cover' : 'contain'} nativeControls={false} allowsPictureInPicture={false} /> : null}
       <FootShade />
       {shown ? <Shapes shapes={shapes} rect={rect} /> : null}
-      {tools && !paused ? <DrawingPad tool={tool} color={color} rect={rect} onShape={(x) => change([...shapes, x])} /> : null}
+      {tools && !paused ? <DrawingPad tool={tool} color={color} rect={rect} clock={voiceAt} onShape={(x, strokes) => change([...shapes, x], strokes)} /> : null}
 
       {speaking ? (
         <View style={[v.voice, { top: top + 2 }, paused && v.voicePaused]}>

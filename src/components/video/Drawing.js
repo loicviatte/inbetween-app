@@ -3,7 +3,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { View, PanResponder, StyleSheet } from 'react-native';
 import Svg, { Circle, Path, Text as SvgText } from 'react-native-svg';
-import { angleBetween, toPicture, toScreen } from '../../services/video/videoLogic';
+import { angleBetween, putPoint, toPicture, toScreen } from '../../services/video/videoLogic';
 
 export const COLORS = { gold: '#F0C24A', white: '#FFFFFF', red: '#FF6B5E' };
 export const TOOLS = ['line', 'arrow', 'circle', 'free', 'angle'];
@@ -51,32 +51,43 @@ export function Shapes({ shapes, rect }) {
 
 // The surface the finger draws on. An angle takes two strokes: the first gives
 // the corner and one side, the second the other side.
-export default function DrawingPad({ tool, color, rect, onShape }) {
+// onShape(shape, strokes): strokes says how the finger went, timed by clock().
+export default function DrawingPad({ tool, color, rect, onShape, clock }) {
   const [now, setNow] = useState(null);
   const live = useRef({});
-  live.current = { tool, color, rect, onShape, now };
+  live.current = { tool, color, rect, onShape, now, clock };
+  const path = useRef([]);
+  const track = (q, i) => {
+    const at = live.current.clock?.() ?? 0;
+    const last = path.current[path.current.length - 1];
+    if (i === 0) path.current = [];
+    else if (last && last[3] === i && at - last[0] < 0.03) return; // thirty a second is plenty
+    path.current.push([Math.round(at * 1000) / 1000, q[0], q[1], i]);
+  };
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: (e) => {
       const { tool: t, color: c, rect: r, now: half } = live.current;
       const q = toPicture(r, e.nativeEvent.locationX, e.nativeEvent.locationY);
-      if (t === 'angle' && half?.t === 'angle' && half.p.length === 2) setNow({ ...half, p: [...half.p, q] });
-      else setNow({ t, c, p: [q] });
+      if (t === 'angle' && half?.t === 'angle' && half.p.length === 2) { track(q, 2); setNow({ ...half, p: putPoint(t, half.p, q, 2) }); } else { track(q, 0); setNow({ t, c, p: [q] }); }
     },
     onPanResponderMove: (e) => {
-      const { rect: r } = live.current;
+      const { rect: r, now: s } = live.current;
+      if (!s) return;
       const q = toPicture(r, e.nativeEvent.locationX, e.nativeEvent.locationY);
-      setNow((s) => (!s ? s : s.t === 'free' ? { ...s, p: [...s.p, q] } : s.p.length === 3 ? { ...s, p: [s.p[0], s.p[1], q] } : { ...s, p: [s.p[0], q] }));
+      const i = s.p.length === 3 && s.t !== 'free' ? 2 : 1;
+      track(q, i);
+      setNow((x) => (x ? { ...x, p: putPoint(x.t, x.p, q, i) } : x));
     },
     onPanResponderRelease: () => {
       const { now: s, rect: r, onShape: done } = live.current;
       const px = s?.p.map((q) => toScreen(r, q)) || [];
       const long = s?.t === 'free' ? px.length > 3 : px.length > 1 && far(px[0], px[px.length - 1]) > 12;
-      if (!s || !long) { setNow(s?.t === 'angle' && s.p.length === 3 ? { ...s, p: s.p.slice(0, 2) } : null); return; }
+      if (!s || !long) { path.current = path.current.filter(([, , , i]) => i < 2); setNow(s?.t === 'angle' && s.p.length === 3 ? { ...s, p: s.p.slice(0, 2) } : null); return; }
       if (s.t === 'angle' && s.p.length < 3) return; // waits for its second side
       setNow(null);
-      done(s);
+      done(s, path.current);
     },
     onPanResponderTerminate: () => setNow(null),
   }), []);

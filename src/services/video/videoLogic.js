@@ -49,17 +49,46 @@ export function pointMoment(point, videos, saved) {
 
 // ─── Debrief: a voice, and what the coach did on the screen meanwhile ────────
 // events: [{ at, pos, on, r, d? }] in seconds of the voice. pos: the video's
-// position then; on: playing; r: speed; d: the drawings, when they changed.
+// position then; on: playing; r: speed; d: the drawings, when they changed;
+// s: how the finger drew the last of them, [[at, x, y, i], …] — i: which point of
+// the shape it moved.
 export function debriefAt(events, t, videoSec) {
   let e = events[0] || { at: 0, pos: 0, on: false, r: 1 };
   let shapes = [];
+  let next = null; // the drawing under way
   for (const x of events) {
-    if (x.at > t) break;
+    if (x.at > t) { if (x.d) { next = x; break; } continue; }
     e = x;
     if (x.d) shapes = x.d;
   }
+  const half = next && drawnSoFar(next, shapes.length, t);
+  if (half) shapes = [...shapes, half];
   const pos = e.on ? e.pos + (t - e.at) * e.r : e.pos;
   return { pos: Math.max(0, Math.min(videoSec || Infinity, pos)), on: e.on && (!videoSec || pos < videoSec), rate: e.r, shapes };
+}
+
+// The shape of this event as it was at t, or null before the finger came down.
+const GROW = 0.7; // seconds, for the debriefs made before the finger was kept
+function drawnSoFar(event, before, t) {
+  const shape = event.d[event.d.length - 1];
+  if (event.d.length !== before + 1 || !shape) return null; // undone, cleared, hidden or shown again
+  if (!event.s?.length) {
+    const k = (t - (event.at - GROW)) / GROW;
+    return k <= 0 ? null : { ...shape, p: grown(shape, k) };
+  }
+  if (event.s[0][0] > t) return null;
+  return { ...shape, p: event.s.filter(([at]) => at <= t).reduce((p, [, x, y, i]) => putPoint(shape.t, p, [x, y], i), []) };
+}
+// The finger is at q. i: 0 starts a shape, 2 is the second side of an angle.
+export function putPoint(type, p, q, i) {
+  if (i === 0) return [q];
+  return type === 'free' ? [...p, q] : [...p.slice(0, i), q];
+}
+function grown({ t: type, p }, k) {
+  const to = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  if (type === 'free') return p.slice(0, Math.max(2, Math.ceil(p.length * k)));
+  if (type === 'angle' && p[2]) return k < 0.5 ? [p[0], to(p[0], p[1], k * 2)] : [p[0], p[1], to(p[0], p[2], k * 2 - 1)];
+  return [p[0], to(p[0], p[1], k)];
 }
 
 // ─── Drawings ────────────────────────────────────────────────────────────────

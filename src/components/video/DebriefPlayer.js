@@ -49,7 +49,7 @@ function Player({ video, onClose, onDelete, header }) {
       }
       const size = picture.videoTrack?.size;
       setState((s) => (s.t === t && s.on === voice.playing && s.shapes === want.shapes ? s : { t, on: voice.playing, shapes: want.shapes, ratio: size?.height ? size.width / size.height : s.ratio }));
-    }, 80);
+    }, 50);
     return () => clearInterval(id);
   }, [voice, picture, video]);
 
