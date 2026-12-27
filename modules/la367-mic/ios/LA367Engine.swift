@@ -156,9 +156,8 @@ final class LA367Engine: NSObject {
   private var reconnectCost = 3.3
   private var lastRate = 8_000.0
   private let skipAhead = 12_000
-  private let tailRoom = 4_096
   /// Missing at the very end of a file, half a second at most: the lesson is kept
-  /// rather than refused (the mic may announce bytes it then never sends).
+  /// rather than refused. Asked for the last 170 bytes, the mic sent nothing (2026-12-26).
   private let endSlack = 2_000
   private var fetchedBytes = 0
   private var recovering = false
@@ -1234,7 +1233,7 @@ final class LA367Engine: NSObject {
     if !usable(out, size) && !abortRecovery && !disconnected {
       log("   \(out.count)/\(size) bytes from the pieces → reading the whole file")
       xferName = ""
-      if let whole = await range(name: name, from: 0, want: size), whole.count >= out.count || usable(whole, size) { out = whole }
+      if let whole = await range(name: name, from: 0, want: size), usable(whole, size) { out = whole }
     }
     if transferBusy && !abortRecovery {
       if await reconnectForRepair() { transferBusy = false }
@@ -1282,12 +1281,9 @@ final class LA367Engine: NSObject {
     let end = from + max(want, 0)
     let have = xferOff + dl.count
     let reuse = xferName == name && from >= xferOff && (end <= have || (transferBusy && from <= have + skipLimit))
-    if !reuse {
-      // Asked for only the last few bytes of a file, the mic sends nothing (seen
-      // 2026-12-26: 170 bytes, silence; 246 bytes came). Start a little earlier.
-      let start = name == repName && repSize > 0 ? max(0, min(from, repSize - tailRoom)) : from
-      guard await startTransfer(name: name, offset: start) else { return nil }
-    }
+    // Always from the byte wanted: started 4 KB earlier near the end of a file, the
+    // mic's answer lacked 488 bytes, three times out of three (2026-12-27).
+    if !reuse { guard await startTransfer(name: name, offset: from) else { return nil } }
     await waitData(upTo: end - xferOff)
     let a = from - xferOff, b = min(end - xferOff, dl.count)
     return a < b ? Array(dl[a..<b]) : []
