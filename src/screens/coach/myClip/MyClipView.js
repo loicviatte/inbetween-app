@@ -309,7 +309,7 @@ export default function MyClipView({
         <Card style={{ marginTop: 22, marginHorizontal: 16 }}>
           <CkRow
             icon="file"
-            title={`${n != null ? n : DASH} lesson${n === 1 ? '' : 's'} waiting`}
+            title={waiting.canSync ? `${n != null ? n : DASH} lesson${n === 1 ? '' : 's'} waiting` : 'Nothing waiting'}
             sub={show(waiting.sub)}
             onPress={waiting.canSync ? onSync : undefined}
             trailing={waiting.canSync ? (

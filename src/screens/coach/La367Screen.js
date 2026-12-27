@@ -120,7 +120,7 @@ export default function La367Screen({ navigation }) {
   const pending = !!(lesson && job && job.stage !== 'uploaded' && job.stage !== 'deleted');
   const waiting = pending
     ? { count: 1 + (state?.parked?.length || 0), sub: lessonSub(lesson, job), canSync: true }
-    : { count: filesOnClip, sub: 'Stored on the clip', canSync: false };
+    : { count: filesOnClip, sub: filesOnClip ? `${filesOnClip} older recording${filesOnClip === 1 ? '' : 's'} on the clip` : 'Everything is in InBetween', canSync: false };
   const onSync = () => { (lesson?.phase === 'failed' ? retryLa367() : processLa367Jobs()).catch?.(() => {}); refresh(); };
 
   const lastUpload = jobs.reduce((m, j) => (j.uploadedAt && j.uploadedAt > m ? j.uploadedAt : m), 0);
