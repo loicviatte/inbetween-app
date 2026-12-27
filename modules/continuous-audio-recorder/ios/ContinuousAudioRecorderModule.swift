@@ -321,6 +321,11 @@ public class ContinuousAudioRecorderModule: Module {
         }
     }
 
+    private func elapsedMs() -> Int {
+        guard let st = startedAt else { return 0 }
+        return Int(Date().timeIntervalSince(st) * 1000)
+    }
+
     // MARK: - Take
 
     private static func fileUrl(_ path: String) -> URL? {
