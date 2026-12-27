@@ -73,13 +73,15 @@ async function keep(from, name) {
   }
 }
 
-// film: { uri, durationSec, hasSound } from the camera. Resolves once it is safe
+// film: { uri, silentUri, durationSec, hasSound } from the camera (silentUri: the
+// film before its sound was added, no longer needed). Resolves once it is safe
 // on the phone; it is sent on its own.
-export async function saveFilm({ recordingId, offsetSec, uri, durationSec, hasSound }) {
+export async function saveFilm({ recordingId, offsetSec, uri, silentUri, durationSec, hasSound }) {
   const coach = await me();
   const id = uuid();
   const ext = /\.mov$/i.test(uri) ? 'mov' : 'mp4';
   await keep(uri, `${id}.${ext}`);
+  if (silentUri) FileSystem.deleteAsync(silentUri, { idempotent: true }).catch(() => {});
   const files = [{ name: `${id}.${ext}`, path: `${coach}/${id}.${ext}`, type: ext === 'mov' ? 'video/quicktime' : 'video/mp4' }];
   try {
     const thumb = await require('expo-video-thumbnails').getThumbnailAsync(local(`${id}.${ext}`), { time: Math.min(500, durationSec * 500), quality: 0.6 });

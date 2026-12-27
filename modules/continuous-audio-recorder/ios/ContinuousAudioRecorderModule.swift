@@ -46,6 +46,14 @@ public class ContinuousAudioRecorderModule: Module {
     private var tapBytesWritten: Int = 0
     private var startedAt: Date?
 
+    // A take: a second copy of the sound while the coach films, for the video.
+    // It only listens to what the lesson records; it can fail without the lesson
+    // noticing. Guarded by stateLock.
+    private var takeFile: AVAudioFile?
+    private var takeUrl: URL?
+    private var takeStart: Double?          // host time (s) of its first sample
+    private var takeFrames: AVAudioFramePosition = 0
+
     // CRITICAL: file writes (especially AAC encoding) must NOT happen on the
     // tap callback thread. The tap runs on a real-time audio thread and MUST
     // return in microseconds. Encoding + file I/O takes ~10ms per write, which
@@ -71,6 +79,21 @@ public class ContinuousAudioRecorderModule: Module {
 
         Function("isRecording") { () -> Bool in
             return self.recording
+        }
+
+        Function("startTake") { () -> Bool in
+            return self.startTake()
+        }
+
+        Function("cancelTake") { () -> Void in
+            self.writeQueue.sync {}
+            if let take = self.closeTake() { try? FileManager.default.removeItem(at: take.url) }
+        }
+
+        // Puts the take under the film. startedAt: host time (s) of the film's time
+        // zero. Resolves with the new file, or null: the film then stays as it is.
+        AsyncFunction("finishTake") { (video: String, startedAt: Double, promise: Promise) in
+            self.finishTake(video: video, startedAt: startedAt) { promise.resolve($0) }
         }
 
         OnDestroy {
@@ -191,8 +214,8 @@ public class ContinuousAudioRecorderModule: Module {
             )
         }
 
-        inputNode.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] (buffer, _) in
-            self?.handleTapBuffer(buffer)
+        inputNode.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] (buffer, when) in
+            self?.handleTapBuffer(buffer, at: when)
         }
 
         do {
@@ -237,7 +260,8 @@ public class ContinuousAudioRecorderModule: Module {
 
     // MARK: - Tap
 
-    private func handleTapBuffer(_ inputBuffer: AVAudioPCMBuffer) {
+    private func handleTapBuffer(_ inputBuffer: AVAudioPCMBuffer, at when: AVAudioTime) {
+        let hostTime: Double? = when.isHostTimeValid ? AVAudioTime.seconds(forHostTime: when.hostTime) : nil
         // Log raw input characteristics every 12th tap so we can verify what
         // iOS is actually delivering (size, format).
         if (tapBufferCount + 1) % 12 == 1 {
@@ -275,6 +299,125 @@ public class ContinuousAudioRecorderModule: Module {
                 dbg("TAP write FAILED at count=\(self.tapBufferCount) elapsed=\(self.elapsedMs())ms: \(error.localizedDescription)")
                 self.emitError(code: "file_write", message: error.localizedDescription, ns: error as NSError)
             }
+            // The lesson first, then the film's copy.
+            self.writeTakeLocked(inputBuffer, hostTime: hostTime)
+        }
+    }
+
+    // MARK: - Take
+
+    private func startTake() -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard recording, let format = inputCaptureFormat else { return false }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("take-\(UUID().uuidString).m4a")
+        var settings = fileSettings
+        settings[AVSampleRateKey] = format.sampleRate
+        settings[AVNumberOfChannelsKey] = Int(format.channelCount)
+        settings[AVEncoderBitRateKey] = format.sampleRate >= 32000 ? 64000 : bitRateOpt
+        do {
+            takeFile = try AVAudioFile(
+                forWriting: url,
+                settings: settings,
+                commonFormat: format.commonFormat,
+                interleaved: format.isInterleaved
+            )
+        } catch {
+            dbg("TAKE could not open: \(error.localizedDescription)")
+            takeFile = nil
+            return false
+        }
+        takeUrl = url
+        takeStart = nil
+        takeFrames = 0
+        return true
+    }
+
+    // Caller must hold stateLock.
+    private func writeTakeLocked(_ buffer: AVAudioPCMBuffer, hostTime: Double?) {
+        guard let file = takeFile, let at = hostTime else { return }
+        let rate = buffer.format.sampleRate
+        if let start = takeStart {
+            // Another microphone, or a hole in the sound: what follows would no longer
+            // be in step with the picture. The sound of the film ends here.
+            let expected = start + Double(takeFrames) / rate
+            if file.processingFormat.sampleRate != rate
+                || file.processingFormat.channelCount != buffer.format.channelCount
+                || abs(at - expected) > 0.25 {
+                dbg("TAKE ended early — off by \(at - expected)s")
+                takeFile = nil
+                return
+            }
+        }
+        do {
+            try file.write(from: buffer)
+            if takeStart == nil { takeStart = at }
+            takeFrames += AVAudioFramePosition(buffer.frameLength)
+        } catch {
+            dbg("TAKE write failed: \(error.localizedDescription)")
+            takeFile = nil
+        }
+    }
+
+    private func closeTake() -> (url: URL, start: Double?)? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        takeFile = nil // finalizes the m4a
+        guard let url = takeUrl else { return nil }
+        takeUrl = nil
+        return (url: url, start: takeStart)
+    }
+
+    private func finishTake(video: String, startedAt: Double, done: @escaping (String?) -> Void) {
+        writeQueue.sync {}
+        guard let take = closeTake() else { done(nil); return }
+        let giveUp: (String) -> Void = { why in
+            dbg("TAKE not used: \(why)")
+            try? FileManager.default.removeItem(at: take.url)
+            done(nil)
+        }
+        guard let first = take.start, startedAt > 0 else { giveUp("no time"); return }
+        guard let videoUrl = video.hasPrefix("file:") ? URL(string: video) : URL(fileURLWithPath: video) else { giveUp("bad path"); return }
+        let film = AVURLAsset(url: videoUrl)
+        let sound = AVURLAsset(url: take.url)
+        guard let picture = film.tracks(withMediaType: .video).first,
+              let voice = sound.tracks(withMediaType: .audio).first else { giveUp("no track"); return }
+
+        let mix = AVMutableComposition()
+        guard let mixPicture = mix.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+              let mixVoice = mix.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { giveUp("composition"); return }
+        let time: (Double) -> CMTime = { CMTime(seconds: $0, preferredTimescale: 48000) }
+        do {
+            let shown = picture.timeRange
+            try mixPicture.insertTimeRange(shown, of: picture, at: .zero)
+            mixPicture.preferredTransform = picture.preferredTransform
+            // Where the first picture falls in the sound.
+            let offset = startedAt + shown.start.seconds - first
+            let from = max(0, offset)
+            let at = max(0, -offset)
+            let length = min(shown.duration.seconds - at, voice.timeRange.duration.seconds - from)
+            guard length > 0.2 else { giveUp("they do not overlap (\(offset)s)"); return }
+            try mixVoice.insertTimeRange(CMTimeRange(start: time(from), duration: time(length)), of: voice, at: time(at))
+        } catch {
+            giveUp(error.localizedDescription)
+            return
+        }
+
+        // Passthrough: the picture is copied as it is, nothing is encoded again.
+        guard let export = AVAssetExportSession(asset: mix, presetName: AVAssetExportPresetPassthrough) else { giveUp("export"); return }
+        let out = videoUrl.deletingLastPathComponent().appendingPathComponent("\(UUID().uuidString).mp4")
+        try? FileManager.default.removeItem(at: out)
+        export.outputURL = out
+        export.outputFileType = .mp4
+        export.shouldOptimizeForNetworkUse = true
+        export.exportAsynchronously {
+            guard export.status == .completed else {
+                try? FileManager.default.removeItem(at: out)
+                giveUp(export.error?.localizedDescription ?? "export \(export.status.rawValue)")
+                return
+            }
+            try? FileManager.default.removeItem(at: take.url)
+            done(out.absoluteString)
         }
     }
 
@@ -500,8 +643,8 @@ public class ContinuousAudioRecorderModule: Module {
             let inputNode = engine.inputNode
             let inputFormat = inputNode.outputFormat(forBus: 0)
             self.inputCaptureFormat = inputFormat
-            inputNode.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] (buffer, _) in
-                self?.handleTapBuffer(buffer)
+            inputNode.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] (buffer, when) in
+                self?.handleTapBuffer(buffer, at: when)
             }
             engine.prepare()
             try engine.start()
@@ -550,8 +693,8 @@ public class ContinuousAudioRecorderModule: Module {
         // Defensive removeTap in case iOS didn't actually clear it. Removing
         // a non-existent tap is safe.
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 4096, format: newInputFormat) { [weak self] (buffer, _) in
-            self?.handleTapBuffer(buffer)
+        inputNode.installTap(onBus: 0, bufferSize: 4096, format: newInputFormat) { [weak self] (buffer, when) in
+            self?.handleTapBuffer(buffer, at: when)
         }
 
         // The engine may have been stopped by iOS as well. Restart if needed.

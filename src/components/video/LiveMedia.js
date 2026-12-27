@@ -30,9 +30,9 @@ export default function LiveMedia({ recordingId, startedAt, seconds, source, mic
   const [picked, setPicked] = useState(null); // { id, isNew }
   const [info, setInfo] = useState(null);
 
-  async function filmed({ uri, durationSec, startedAt: from, hasSound }) {
+  async function filmed({ uri, silentUri, durationSec, startedAt: from, hasSound }) {
     try {
-      const id = await saveFilm({ recordingId, offsetSec: (from - startedAt) / 1000, uri, durationSec, hasSound });
+      const id = await saveFilm({ recordingId, offsetSec: (from - startedAt) / 1000, uri, silentUri, durationSec, hasSound });
       setPicked({ id, isNew: true });
     } catch (e) {
       console.warn('[LiveMedia] save:', e?.message);

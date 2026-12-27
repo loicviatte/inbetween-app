@@ -1,12 +1,14 @@
 // Filming during a lesson (design page 14: P2, P3). 1080p at 60 pictures a
-// second, five minutes at most. With sound only when this iPhone's microphone is
-// free: turning it on here would stop the lesson's own recording.
+// second, five minutes at most. When this iPhone's microphone records the lesson,
+// the camera leaves it alone (turning it on here would stop the lesson): the
+// recorder keeps a copy of its sound meanwhile, laid under the film at the end.
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Animated, Linking, Modal, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Glass, GhostButton, useDomeTop } from '../dome';
 import { ChevronLeft } from '../dome/icons';
 import { Fonts } from '../../theme';
+import ContinuousAudioRecorder from 'continuous-audio-recorder';
 import { MAX_FILM_SEC, clock } from '../../services/video/videoLogic';
 import { HAS_CAMERA, filmFolder } from '../../services/video/lessonVideos';
 import { RED, RoundButton, VideoGround } from './pieces';
@@ -34,6 +36,24 @@ function Film({ onClose, lessonTime, micBusy, onFilmed }) {
   const [since, setSince] = useState(null);
   const stopping = useRef(false);
   const starting = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const taking = useRef(false);
+  const drop = () => { if (taking.current) { taking.current = false; try { ContinuousAudioRecorder.cancelTake(); } catch { /* nothing to drop */ } } };
+
+  async function finished(f, startedAt) {
+    setSince(null);
+    setSaving(true);
+    let uri = f.path;
+    let hasSound = sound;
+    if (taking.current) {
+      taking.current = false;
+      const late = new Promise((r) => setTimeout(() => r(null), 30000));
+      const full = await Promise.race([ContinuousAudioRecorder.finishTake(f.path, f.startedAt || 0), late]).catch((e) => { console.warn('[FilmView] sound:', e?.message); return null; });
+      if (full) { uri = full; hasSound = true; }
+    }
+    await onFilmed({ uri, silentUri: uri === f.path ? null : f.path, durationSec: f.duration, startedAt, hasSound });
+    setSaving(false);
+  }
 
   useEffect(() => {
     (async () => {
@@ -51,12 +71,13 @@ function Film({ onClose, lessonTime, micBusy, onFilmed }) {
     if (!camera.current) return; // closed meanwhile
     const startedAt = Date.now();
     stopping.current = false;
+    if (micBusy) { try { taking.current = ContinuousAudioRecorder.startTake(); } catch (e) { console.warn('[FilmView] take:', e?.message); } }
     camera.current.startRecording({
       path,
       fileType: 'mp4',
       videoCodec: 'h265',
-      onRecordingFinished: (f) => { setSince(null); onFilmed({ uri: f.path, durationSec: f.duration, startedAt, hasSound: sound }); },
-      onRecordingError: (e) => { setSince(null); console.warn('[FilmView]', e?.code, e?.message); Alert.alert('The video was not saved', 'The camera stopped. The lesson is still recording; try to film again.'); },
+      onRecordingFinished: (f) => { finished(f, startedAt); },
+      onRecordingError: (e) => { drop(); setSince(null); console.warn('[FilmView]', e?.code, e?.message); Alert.alert('The video was not saved', 'The camera stopped. The lesson is still recording; try to film again.'); },
     });
     setSince(startedAt);
   }
@@ -73,7 +94,8 @@ function Film({ onClose, lessonTime, micBusy, onFilmed }) {
       since={since}
       onLimit={stop}
       onPress={since ? stop : start}
-      disabled={!ready}
+      disabled={!ready || saving}
+      saving={saving}
       note={allowed === false ? 'InBetween cannot use the camera.' : allowed && !device ? 'No camera found.' : null}
       settings={allowed === false}
     >
@@ -140,7 +162,7 @@ export function TapToFocus({ enabled, onFocus, children }) {
 }
 
 // What lies over the picture. since: filming started then (null: ready to).
-export function FilmFrame({ children, onClose, lessonTime, since, onLimit, onPress, disabled, note, settings }) {
+export function FilmFrame({ children, onClose, lessonTime, since, onLimit, onPress, disabled, saving, note, settings }) {
   const top = useDomeTop();
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -155,10 +177,11 @@ export function FilmFrame({ children, onClose, lessonTime, since, onLimit, onPre
       <VideoGround />
       {children}
       <View style={[f.top, { top: top + 4 }]}>
-        <RoundButton label="Back to the videos" onPress={onClose} disabled={!!since}><ChevronLeft size={18} /></RoundButton>
+        <RoundButton label="Back to the videos" onPress={onClose} disabled={!!since || saving}><ChevronLeft size={18} /></RoundButton>
         <Glass radius={22} style={f.lesson}><View style={f.dot} /><Text style={f.lessonT} allowFontScaling={false}>{lessonTime}</Text></Glass>
       </View>
       {since ? <View style={[f.count, { top: top + 64 }]}><View style={[f.dot, { backgroundColor: '#FFFFFF' }]} /><Text style={f.countT} allowFontScaling={false}>{clock(sec)}</Text></View> : null}
+      {saving ? <View style={[f.count, f.saving, { top: top + 64 }]}><Text style={[f.countT, { color: '#FFFFFF' }]}>Saving…</Text></View> : null}
       {note ? (
         <View style={f.note}><Text style={f.noteT}>{note}</Text>{settings ? <GhostButton label="Open Settings" onPress={() => Linking.openSettings()} /> : null}</View>
       ) : (
@@ -179,6 +202,7 @@ const f = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: RED },
   count: { position: 'absolute', alignSelf: 'center', height: 34, borderRadius: 17, backgroundColor: RED, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 },
   countT: { fontFamily: Fonts.semiBold, fontSize: 15.5, color: '#FFFFFF', fontVariant: ['tabular-nums'] },
+  saving: { backgroundColor: 'rgba(20,24,34,0.88)' },
   focus: { position: 'absolute', width: 88, height: 88, borderRadius: 14, borderWidth: 1.2, borderColor: 'rgba(255,255,255,0.75)' },
   shutter: { position: 'absolute', alignSelf: 'center', bottom: 44, width: 80, height: 80, borderRadius: 40, borderWidth: 4, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
   start: { width: 64, height: 64, borderRadius: 32, backgroundColor: RED },

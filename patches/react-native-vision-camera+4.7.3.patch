@@ -1,0 +1,64 @@
+diff --git a/node_modules/react-native-vision-camera/ios/Core/CameraSession+Video.swift b/node_modules/react-native-vision-camera/ios/Core/CameraSession+Video.swift
+index 8e57710..6778f65 100644
+--- a/node_modules/react-native-vision-camera/ios/Core/CameraSession+Video.swift
++++ b/node_modules/react-native-vision-camera/ios/Core/CameraSession+Video.swift
+@@ -76,7 +76,8 @@ extension CameraSession {
+             // Recording was successfully saved
+             let video = Video(path: recordingSession.url.absoluteString,
+                               duration: recordingSession.duration,
+-                              size: recordingSession.size)
++                              size: recordingSession.size,
++                              startedAt: recordingSession.startedAt)
+             onVideoRecorded(video)
+           } else {
+             // Recording wasn't saved and we don't have an error either.
+diff --git a/node_modules/react-native-vision-camera/ios/Core/RecordingSession.swift b/node_modules/react-native-vision-camera/ios/Core/RecordingSession.swift
+index adee189..581c18c 100644
+--- a/node_modules/react-native-vision-camera/ios/Core/RecordingSession.swift
++++ b/node_modules/react-native-vision-camera/ios/Core/RecordingSession.swift
+@@ -9,6 +9,7 @@
+ import AVFoundation
+ import CoreLocation
+ import Foundation
++import QuartzCore
+ 
+ // MARK: - RecordingSession
+ 
+@@ -26,6 +27,8 @@ final class RecordingSession {
+   private var audioTrack: Track?
+   private let completionHandler: (RecordingSession, AVAssetWriter.Status, Error?) -> Void
+   private var isFinishing = false
++  /// Host time (seconds) of the file's time zero, to lay another sound under it.
++  private(set) var startedAt: Double = 0
+ 
+   private let lock = DispatchSemaphore(value: 1)
+ 
+@@ -158,6 +161,7 @@ final class RecordingSession {
+ 
+     // Start the session - any timestamp before this point will be cut off.
+     let now = CMClockGetTime(clock)
++    startedAt = CACurrentMediaTime()
+     assetWriter.startSession(atSourceTime: now)
+     VisionLogger.log(level: .info, message: "Asset Writer session started at \(now.seconds).")
+ 
+diff --git a/node_modules/react-native-vision-camera/ios/Core/Types/Video.swift b/node_modules/react-native-vision-camera/ios/Core/Types/Video.swift
+index dd40ae7..56269bd 100644
+--- a/node_modules/react-native-vision-camera/ios/Core/Types/Video.swift
++++ b/node_modules/react-native-vision-camera/ios/Core/Types/Video.swift
+@@ -22,6 +22,8 @@ struct Video {
+    * The size of the video, in pixels.
+    */
+   var size: CGSize
++  /// Host time (seconds) of the file's time zero.
++  var startedAt: Double = 0
+ 
+   func toJSValue() -> NSDictionary {
+     return [
+@@ -29,6 +31,7 @@ struct Video {
+       "duration": duration,
+       "width": size.width,
+       "height": size.height,
++      "startedAt": startedAt,
+     ]
+   }
+ }

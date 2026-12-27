@@ -89,6 +89,10 @@ declare class NativeContinuousAudioRecorderModule extends NativeModule<RecorderE
   start(options: StartOptions): Promise<StartResult>;
   stop(): Promise<{ lastChunkUri: string | null }>;
   isRecording(): boolean;
+  // Builds before 1.10 (93) don't have these.
+  startTake?(): boolean;
+  cancelTake?(): void;
+  finishTake?(video: string, startedAt: number): Promise<string | null>;
 }
 
 let cached: NativeContinuousAudioRecorderModule | null = null;
@@ -122,6 +126,25 @@ export const ContinuousAudioRecorder = {
 
   isRecording(): boolean {
     return nativeModule().isRecording();
+  },
+
+  /**
+   * While the lesson records, keep a second copy of the sound for a film.
+   * False when there is nothing to copy (no lesson here, or an older build).
+   */
+  startTake(): boolean {
+    if (Platform.OS !== 'ios') return false;
+    const m = nativeModule();
+    return !!m.startTake && m.isRecording() && m.startTake();
+  },
+
+  cancelTake(): void {
+    nativeModule().cancelTake?.();
+  },
+
+  /** The film with that sound under it, or null: keep the film as it is. */
+  async finishTake(video: string, startedAt: number): Promise<string | null> {
+    return (await nativeModule().finishTake?.(video, startedAt)) ?? null;
   },
 
   /** Subscribe to chunk-ready events. Returns a remover. */
