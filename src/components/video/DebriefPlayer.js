@@ -20,7 +20,8 @@ export default function DebriefPlayer({ video, onClose, ...rest }) {
   );
 }
 
-function Player({ video, onClose, onDelete, header }) {
+// extra: what a caller adds over the picture.
+export function Player({ video, onClose, onDelete, header, extra }) {
   const top = useDomeTop();
   const { width, height } = useWindowDimensions();
   const voice = useAudioPlayer(video.voiceUri || null, { updateInterval: 100 });
@@ -68,6 +69,7 @@ function Player({ video, onClose, onDelete, header }) {
       <FootShade height={200} />
       <Shapes shapes={state.shapes} rect={rect} />
       <View style={[v.top, { top: top + 4, justifyContent: 'flex-start', gap: 10 }]}><RoundButton label="Close" onPress={onClose}><CloseIcon /></RoundButton>{header || null}</View>
+      {extra || null}
       <View style={[v.mid, { bottom: 142, height: 24 }]}><Text style={v.time} allowFontScaling={false}>{clock(state.t)} / {clock(length)}</Text></View>
       <View style={v.line}>
         <Scrubber

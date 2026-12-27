@@ -12,7 +12,7 @@ import { GivenBy } from '../components/coach/live/LiveLastLesson';
 import { LiveMediaView } from '../components/video/LiveMedia';
 import { FilmFrame } from '../components/video/FilmView';
 import { Studio } from '../components/video/VideoStudio';
-import { Trim, Watch } from '../components/video/PointPlayer';
+import { PointWatch, Trim, Watch } from '../components/video/PointPlayer';
 import { ChooseVideoSheet, VideosButton } from '../components/video/PointVideo';
 import { DeletePopup } from '../components/video/VideoStudio';
 import DebriefPlayer from '../components/video/DebriefPlayer';
@@ -68,6 +68,12 @@ export default function DevVideo({ show, uri }) {
   if (['r4-02', 'r4-04', 'r4-05'].includes(show)) return <VideosView name="Chloé Fontaine" videos={in3} here="w1" onBack={nothing} onOpen={nothing} onLesson={nothing} initialMenu={show === 'r4-04'} initialFilter={show === 'r4-05' ? 'debrief' : 'all'} />;
   const moment = { start: 8, end: 20 };
   if (show === 'r5-02' || show === 'r6-03') return <Watch video={vid('a', min(6), 21, 'video', { uri })} moment={moment} n={1} name="Rise On The End Of One" onClose={nothing} onStudio={show === 'r5-02' ? nothing : null} muted autoPlay={false} />;
+  // A film with the coach's comment, on and off.
+  if (show === 'comment' || show === 'comment-coach') {
+    const film = vid('a', min(6), 21, 'video', { uri });
+    const debrief = vid('d', min(6), 32, 'debrief', { uri, sourceId: 'a', events: [{ at: 0, pos: 2, on: false, r: 1, d: SHAPES }] });
+    return <PointWatch video={debrief} moment={{ start: 0, end: 32 }} film={film} debrief={debrief} n={1} name="Rise On The End Of One" onClose={nothing} onStudio={show === 'comment-coach' ? nothing : null} muted />;
+  }
   if (show === 'r5-04') return <Trim video={vid('a', min(6), 21, 'video', { uri })} moment={{ start: 8, end: 20 }} onClose={nothing} onDone={nothing} />;
 
   const group = show === 'r4-06';

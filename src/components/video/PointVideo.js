@@ -6,7 +6,7 @@ import { Alert, View, Text, ScrollView, TouchableOpacity, StyleSheet, useWindowD
 import { Dome } from '../../theme/dome';
 import { Fonts } from '../../theme';
 import { dayLabel } from '../../utils/dates';
-import { byLesson, clock, inOrder, pointMoment } from '../../services/video/videoLogic';
+import { byLesson, clock, filmAndDebrief, inOrder, pointMoment } from '../../services/video/videoLogic';
 import { allVideos, lessonVideos, onVideosChanged, saveDebrief, saveDrawings, deleteVideo, savedMoments, saveMoment } from '../../services/video/lessonVideos';
 import { FC } from '../lessons/focus/palette';
 import { ChevronRight } from '../lessons/focus/icons';
@@ -20,7 +20,7 @@ import { PeopleIcon } from '../lessons/focus/icons';
 const AFTER_MODAL = 360; // iOS shows one full screen at a time
 
 // Videos of a lesson and of its points.
-// → { videos, of(point) → { video, moment, own } | null, reload }
+// → { videos, of(point) → { video, moment, film, debrief } | null, reload }
 export function usePointVideos(classId, points) {
   const [videos, setVideos] = useState([]);
   const [saved, setSaved] = useState([]);
@@ -29,9 +29,11 @@ export function usePointVideos(classId, points) {
     if (!classId) return;
     try {
       const [v, m] = await Promise.all([lessonVideos(classId), savedMoments(points)]);
-      // A point may show a video of another lesson.
-      const away = m.some((x) => x.videoId && !v.some((y) => y.id === x.videoId)) ? (await allVideos()).filter((x) => m.some((y) => y.videoId === x.id)) : [];
-      setVideos([...v, ...away.filter((x) => x.classId !== classId)]);
+      // A point may show a video of another lesson: that lesson's come too, for
+      // the comment that goes with a film.
+      const all = m.some((x) => x.videoId && !v.some((y) => y.id === x.videoId)) ? await allVideos() : [];
+      const lessons = all.filter((x) => m.some((y) => y.videoId === x.id)).map((x) => x.classId);
+      setVideos([...v, ...all.filter((x) => x.classId !== classId && lessons.includes(x.classId))]);
       setSaved(m);
     } catch (e) { console.warn('[usePointVideos]', e?.message); }
   }, [classId, ids]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -41,7 +43,7 @@ export function usePointVideos(classId, points) {
     const own = saved.some((s) => point.rowIds.includes(s.pointId));
     const m = pointMoment(point, own ? videos : videos.filter((v) => v.classId === classId), saved);
     const video = m && videos.find((v) => v.id === m.videoId);
-    return video ? { video, moment: { start: m.start, end: Math.min(m.end, video.durationSec) } } : null;
+    return video ? { video, moment: { start: m.start, end: Math.min(m.end, video.durationSec) }, ...filmAndDebrief(video, videos) } : null;
   }, [videos, saved, classId]);
   return { videos: videos.filter((v) => v.classId === classId), of, reload: load };
 }

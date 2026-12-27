@@ -61,6 +61,14 @@ export function pointMoment(point, videos, saved) {
   return autoMoment(point.offsetSec, videos);
 }
 
+// A film and the coach's comment over it (the latest one), whichever of the two
+// is given. Either may be null: no comment, or its film was deleted.
+export function filmAndDebrief(video, videos) {
+  if (video.kind === 'debrief') return { film: videos.find((v) => v.kind === 'video' && v.id === video.sourceId) || null, debrief: video };
+  const [debrief] = videos.filter((v) => v.kind === 'debrief' && v.sourceId === video.id).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  return { film: video, debrief: debrief || null };
+}
+
 // ─── Debrief: a voice, and what the coach did on the screen meanwhile ────────
 // events: [{ at, pos, on, r, d? }] in seconds of the voice. pos: the video's
 // position then; on: playing; r: speed; d: the drawings, when they changed;

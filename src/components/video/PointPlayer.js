@@ -15,7 +15,7 @@ import { Gold } from '../lessons/focus/sheets';
 import { Shapes } from './Drawing';
 import { CloseIcon, FootShade, MicIcon, OutlinePill, PauseGlyph, PlayGlyph, RoundButton, VideoGround } from './pieces';
 import { Scrubber, Speeds, Transport, speedLabel, v } from './VideoStudio';
-import DebriefPlayer from './DebriefPlayer';
+import { Player as Debrief } from './DebriefPlayer';
 import usePlayback from './usePlayback';
 
 // The number and name of the point, beside the close button.
@@ -28,18 +28,32 @@ export function PointName({ n, name }) {
   );
 }
 
-// open: { video, moment: { start, end }, n, name } | null. onStudio(video):
-// the coach's pencil and Speak open the full player.
-export default function PointPlayer({ open, onClose, onStudio, muted }) {
-  if (open?.video.kind === 'debrief') return <DebriefPlayer video={open.video} onClose={onClose} header={<PointName n={open.n} name={open.name} />} />;
+// open: { video, moment: { start, end }, n, name, film?, debrief? } | null.
+// onStudio(video): the coach's pencil and Speak open the full player.
+export default function PointPlayer({ open, onClose, ...rest }) {
   return (
     <Modal visible={!!open} animationType="fade" presentationStyle="fullScreen" onRequestClose={onClose} statusBarTranslucent>
-      <SafeAreaProvider>{open ? <Watch key={open.video.id} {...open} onClose={onClose} onStudio={onStudio} muted={muted} /> : null}</SafeAreaProvider>
+      <SafeAreaProvider>{open ? <PointWatch key={open.video.id} {...open} onClose={onClose} {...rest} /> : null}</SafeAreaProvider>
     </Modal>
   );
 }
 
-export function Watch({ video, moment, n, name, onClose, onStudio, muted, autoPlay = true }) {
+// The film alone, or with the coach's comment (voice and drawings) over it: it
+// opens on what the coach chose for the point, and whoever watches can switch.
+export function PointWatch({ video, moment, film, debrief, n, name, onClose, onStudio, muted }) {
+  const [spoken, setSpoken] = useState(video.kind === 'debrief');
+  const extra = film && debrief ? (
+    <OutlinePill on={spoken} label={spoken ? "Remove the coach's comment" : "Play the coach's comment"} onPress={() => setSpoken(!spoken)} style={t.comment}>
+      <MicIcon size={16} color={spoken ? '#000000' : '#FFFFFF'} />
+      <Text style={[v.midT, spoken && { color: '#000000' }]}>Coach's comment</Text>
+    </OutlinePill>
+  ) : null;
+  if (spoken) return <Debrief video={debrief || video} onClose={onClose} header={<PointName n={n} name={name} />} extra={extra} />;
+  const shown = film || video;
+  return <Watch video={shown} moment={shown.id === video.id ? moment : { start: 0, end: shown.durationSec }} n={n} name={name} onClose={onClose} onStudio={onStudio} muted={muted} extra={extra} />;
+}
+
+export function Watch({ video, moment, n, name, onClose, onStudio, muted, extra, autoPlay = true }) {
   const top = useDomeTop();
   const { width, height } = useWindowDimensions();
   const [full, setFull] = useState(false);
@@ -59,6 +73,7 @@ export function Watch({ video, moment, n, name, onClose, onStudio, muted, autoPl
         <RoundButton label="Close" onPress={onClose}><CloseIcon /></RoundButton>
         <PointName n={n} name={name} />
       </View>
+      {extra || null}
       {onStudio ? <RoundButton size={52} label="Draw on this video" onPress={() => { pb.pause(); onStudio(video); }} style={{ position: 'absolute', right: 16, bottom: 226 }}><PencilIcon size={19} /></RoundButton> : null}
       <View style={v.mid}>
         {speeds ? <Speeds value={pb.rate} onPick={(r) => { pb.setRate(r); setSpeeds(false); }} /> : (
@@ -158,6 +173,7 @@ const t = StyleSheet.create({
   n: { width: 26, height: 26, borderRadius: 13, backgroundColor: FC.green, alignItems: 'center', justifyContent: 'center' },
   nT: { fontFamily: Fonts.semiBold, fontSize: 14, color: FC.onDot },
   nameT: { flex: 1, fontFamily: Fonts.medium, fontSize: 15.5, color: '#FFFFFF' },
+  comment: { position: 'absolute', left: 16, bottom: 230 },
   part: { position: 'absolute', top: 0, bottom: 0 },
   trimT: { fontFamily: Fonts.medium, fontSize: 17, color: '#FFFFFF' },
   kept: { position: 'absolute', left: 16, right: 16, bottom: 193, flexDirection: 'row', alignItems: 'baseline', gap: 8 },
