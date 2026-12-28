@@ -20,11 +20,14 @@
 //       - Then call finalize-class for that recording. finalize-class is
 //         idempotent — it'll skip chunks that already have a job.
 //
+// It also sends the waiting admin alerts to Telegram (ai_alerts).
+//
 // Triggered by pg_cron every 5 minutes.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { identifyCoachSpeaker } from '../_shared/transcript.ts'
 import { finalizeRecording, composeAndFinalize } from '../_shared/finalize-recording.ts'
+import { sendPendingAlerts } from '../_shared/adminAlerts.ts'
 import { isEnglishLang, translateUtterancesToEnglish, translateTextToEnglish } from '../_shared/translate.ts'
 
 declare global {
@@ -35,7 +38,6 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 const ASSEMBLYAI_API_KEY = Deno.env.get('ASSEMBLYAI_API_KEY')!
 const ASSEMBLYAI_WEBHOOK_SECRET = Deno.env.get('ASSEMBLYAI_WEBHOOK_SECRET')!
-const ANTHROPIC_API_KEY = Deno.env.get('ANTHROPIC_API_KEY')
 const FUNCTIONS_PUBLIC_URL =
   Deno.env.get('FUNCTIONS_PUBLIC_URL') ?? `${SUPABASE_URL}/functions/v1`
 const ASSEMBLYAI_API = 'https://api.assemblyai.com/v2'
@@ -72,7 +74,8 @@ Deno.serve(async (req: Request) => {
       headers: { 'Content-Type': 'application/json' },
     })
   }
-  const result = await sweep()
+  const alertsSent = await sendPendingAlerts(supabase)
+  const result = { ...(await sweep()), alertsSent }
   return new Response(JSON.stringify(result), {
     status: 200,
     headers: { 'Content-Type': 'application/json' },
@@ -147,10 +150,14 @@ async function healOne(recordingId: string) {
       const english = isEnglishLang(language)
       let utterances = rawUtterances
       let text = rawText
-      if (!english) {
-        const tu = await translateUtterancesToEnglish(ANTHROPIC_API_KEY, rawUtterances, language)
+      // Counted before it is paid for: 5 at most, then the text is kept as it is.
+      const { data: attempt } = english ? { data: null } : await supabase.rpc('claim_transcription_try', {
+        p_recording: recordingId, p_idx: chunk.idx, p_step: 'translate',
+      })
+      if (attempt) {
+        const tu = await translateUtterancesToEnglish(supabase, rawUtterances, language)
         if (tu) utterances = tu
-        const tt = await translateTextToEnglish(ANTHROPIC_API_KEY, rawText, language)
+        const tt = await translateTextToEnglish(supabase, rawText, language)
         if (tt) text = tt
       }
       await supabase
@@ -162,7 +169,7 @@ async function healOne(recordingId: string) {
             text,
             audio_duration: job.audio_duration,
             source_language: language || null,
-            translated: !english,
+            translated: !!attempt,
           },
           speaker_labels: identifyCoachSpeaker(utterances),
           duration_ms: Math.round((Number(job.audio_duration) || 0) * 1000),
