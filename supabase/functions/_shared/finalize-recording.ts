@@ -32,11 +32,6 @@ const STALE_GRACE_MS = 30 * 60 * 1000 // 30 minutes
 // stranded, never silently turned into a fragment class.
 const MIN_COVERAGE = 0.75
 const ABANDON_MS = 24 * 60 * 60 * 1000 // 24 hours
-// After this many failed AssemblyAI job-creation attempts, stop rolling the
-// chunk back to 'uploaded' (which the retry sweep re-attempts forever, re-
-// billing each time) and mark it terminally 'failed' so the completeness gate
-// can finalize with the chunks that DID transcribe.
-const MAX_ASSEMBLYAI_CREATE_RETRIES = 5
 
 export interface FinalizeResult {
   status: 'transcribing' | 'waiting' | 'completed' | 'failed' | 'discarded'
@@ -114,7 +109,7 @@ export async function finalizeRecording(
 
   const { data: chunks, error: chunksErr } = await supabase
     .from('class_recording_chunks')
-    .select('recording_id, idx, storage_path, status, assemblyai_job_id, retries')
+    .select('recording_id, idx, storage_path, status, assemblyai_job_id')
     .eq('recording_id', recordingId)
     .order('idx', { ascending: true })
   if (chunksErr) throw new Error(`load chunks: ${chunksErr.message}`)
@@ -227,44 +222,28 @@ export async function finalizeRecording(
       continue
     }
 
-    // Atomic claim: try to transition this chunk from 'uploaded' to
-    // 'transcribing'. Only ONE concurrent caller will succeed because
-    // PostgreSQL serializes UPDATEs on the same row and our WHERE clause
-    // checks the current status. Losers see no row updated and skip,
-    // preventing duplicate AssemblyAI jobs (and the resulting orphan
-    // billing). If we crash between claim and AssemblyAI POST, the chunk
-    // is left in 'transcribing' with NULL job_id; the cron retry view
-    // catches that case via stale heartbeat and pollAssemblyAI skips
-    // (no job_id) — we then need an additional path to unstick. See
-    // recordings_needing_retry handling for the recovery.
-    const { data: claimed, error: claimErr } = await supabase
-      .from('class_recording_chunks')
-      .update({ status: 'transcribing' })
-      .eq('recording_id', recordingId)
-      .eq('idx', chunk.idx)
-      .eq('status', 'uploaded')
-      .select('idx')
-      .maybeSingle()
-    if (claimErr || !claimed) {
-      // Someone else is racing us on this chunk — they own creation.
-      continue
-    }
-
     const { data: signed, error: signErr } = await supabase.storage
       .from('class-audio')
       .createSignedUrl(chunk.storage_path, SIGNED_URL_TTL)
     if (signErr || !signed?.signedUrl) {
-      // Roll back our claim so a future retry can pick the chunk up again.
       await supabase
         .from('class_recording_chunks')
-        .update({
-          status: 'uploaded',
-          error: `signed url: ${signErr?.message ?? 'unknown'}`,
-        })
+        .update({ error: `signed url: ${signErr?.message ?? 'unknown'}` })
         .eq('recording_id', recordingId)
         .eq('idx', chunk.idx)
       continue
     }
+
+    // Takes the chunk ('uploaded' → 'transcribing') and counts the try in one
+    // statement, before the paid call. Null: another run has it, or its 5 tries
+    // are spent (it is then 'failed' and the admin is told). If the count can't
+    // be taken, nothing is sent. A crash after this leaves 'transcribing' with
+    // no job_id, which transcribe-class-retry resets.
+    const { data: attempt, error: claimErr } = await supabase.rpc('claim_transcription_try', {
+      p_recording: recordingId, p_idx: chunk.idx, p_step: 'transcribe',
+    })
+    if (claimErr) console.error('[finalize-recording] claim failed:', claimErr.message)
+    if (claimErr || !attempt) continue
 
     const webhookUrl =
       `${functionsPublicUrl}/assemblyai-webhook` +
@@ -295,23 +274,12 @@ export async function finalizeRecording(
     })
     if (!createRes.ok) {
       const text = await createRes.text().catch(() => '')
-      const nextRetries = (chunk as any).retries != null ? (chunk as any).retries + 1 : 1
-      // Roll back the claim — chunk was atomically transitioned to
-      // 'transcribing' but we never got a job_id, so it's effectively
-      // still uploaded. Returning to 'uploaded' lets the next retry
-      // attempt re-create the job — but only up to a cap. Past the cap the
-      // audio is almost certainly unprocessable (corrupt / persistent 4xx);
-      // keeping it 'uploaded' would re-create (and re-bill) the job on every
-      // 5-min cron sweep forever and wedge the recording in 'transcribing'.
-      // Mark it terminally 'failed' so the completeness gate can finalize the
-      // chunks that did transcribe.
-      const terminal = nextRetries > MAX_ASSEMBLYAI_CREATE_RETRIES
+      // Back to 'uploaded' for the next sweep; the claim above stops it after 5.
       await supabase
         .from('class_recording_chunks')
         .update({
-          status: terminal ? 'failed' : 'uploaded',
+          status: 'uploaded',
           error: `assemblyai create ${createRes.status}: ${text.slice(0, 200)}`,
-          retries: nextRetries,
         })
         .eq('recording_id', recordingId)
         .eq('idx', chunk.idx)
