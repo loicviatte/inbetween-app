@@ -12,6 +12,7 @@ On 2026-12-27 one failing lesson was analysed 3,053 times in a night ($82); it h
 - **An audio piece is sent to AssemblyAI 5 times at most** (and translated by the retry sweep 5 times at most): `claim_transcription_try`, same principle.
 - **$15 of AI in a day** (London day, `ai_call_logs`) writes one alert and stops nothing. Every paid AI call must be logged there, or it is not counted. AssemblyAI is not.
 - **At the limit, a person is told**: a row in `ai_alerts` (admin dashboard) and a Telegram message, both with the error code.
+- **A lesson 15 minutes in `processing`** is dead, not slow: `alert_stuck_lessons` (cron, every 5 minutes) alerts once and starts nothing.
 - **Any new automatic AI call** (webhook, trigger, cron, retry) needs the same: a count kept in the database, a maximum, an alert. Without a clear yes from the count, don't call.
 - **A function fired by updates of a table must not be fired again by its own error write.** Check that path before deploying.
 - Seeing repeated errors or unusual spend in `ai_call_logs`: tell Loïc at once, even when working on something else.
