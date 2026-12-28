@@ -10,6 +10,8 @@ import {
 import { normalizeExtractionDances, toDanceList, isLatinDance } from '../_shared/dance.ts'
 import { splitRawAi, mergeRawAi } from '../_shared/rawAi.ts'
 import { hasFocusLevels } from '../_shared/yoda-score.ts'
+import { analysisErrorCode } from '../_shared/analysisError.ts'
+import { sendTelegramMessage, escapeHtml } from '../_shared/telegram.ts'
 
 // ─── Deno / Supabase Edge Runtime globals ────────────────────────────────────
 
@@ -1192,27 +1194,24 @@ async function processRecord(record: ClassInputRecord): Promise<void> {
     return
   }
 
-  // Atomic claim: the webhook payload above is a snapshot. Concurrent
-  // deliveries (Supabase has at-least-once semantics) would each pass the
-  // status guard then both run the full extraction pipeline — duplicate
-  // focus points, duplicate Anthropic billing. Win the claim race by
-  // transitioning status from pending → processing in a single UPDATE
-  // that filters on the current state. The losing call's claim returns
-  // 0 rows and we bail.
-  const { data: claimed, error: claimErr } = await supabase
-    .from('class_inputs')
-    .update({ status: 'processing' })
-    .eq('id', id)
-    .is('raw_ai_json', null)
-    .neq('status', 'processing')
-    .neq('status', 'extracted')
-    .neq('status', 'scored')
-    .select('id')
-    .maybeSingle()
-  if (claimErr || !claimed) {
-    console.log(`[yoda-extract] Skipping ${id}: failed to claim (concurrent run or already done)`)
+  // A failed lesson comes back here by itself: marking it 'error' fires this
+  // webhook again. A short wait lets a passing problem on the AI's side end.
+  if (record.status === 'error') await new Promise((r) => setTimeout(r, 15000))
+
+  // Claim: one run at a time (deliveries can repeat), and 5 analyses a lesson,
+  // ever. Both are decided in the database before anything is paid for; without
+  // a clear yes, nothing runs. RULE: no AI call on a lesson outside this claim
+  // (one lesson was analysed 3,053 times, 2026-12-27).
+  const { data: run, error: claimErr } = await (supabase as any).rpc('claim_lesson_analysis', { p_class: id })
+  if (claimErr) {
+    console.error(`[yoda-extract] Skipping ${id}: claim failed: ${claimErr.message}`)
     return
   }
+  if (!run) {
+    console.log(`[yoda-extract] Skipping ${id}: already running, done, or out of tries`)
+    return
+  }
+  console.log(`[yoda-extract] ${id}: analysis ${run}`)
 
   // Load trainer feedback to enrich the system prompt
   let trainerFeedbackSection = ''
@@ -1618,10 +1617,34 @@ Return ONLY a JSON array of numbers, e.g. [1, 3]. No explanation.`,
     const errorMsg = err instanceof Error ? err.message : String(err)
     console.error(`[yoda-extract] ✗ Error for ${id}:`, errorMsg)
 
-    await supabase
-      .from('class_inputs')
-      .update({ status: 'error', error_message: errorMsg })
-      .eq('id', id)
+    const code = analysisErrorCode(errorMsg)
+    const { data: tries, error: failErr } = await (supabase as any).rpc('fail_lesson_analysis', { p_class: id, p_code: code, p_message: errorMsg })
+    if (failErr) console.error(`[yoda-extract] fail_lesson_analysis for ${id}: ${failErr.message}`)
+    if (tries) await tellAdmin(supabase, id, user_id, tries, code, errorMsg)
+  }
+}
+
+// The lesson will not be analysed again by itself: a person has to look. The dashboard reads the
+// same alert in ai_alerts, which is already written.
+async function tellAdmin(supabase: any, id: string, coachId: string, tries: number, code: string, message: string): Promise<void> {
+  try {
+    const { data: coach } = await supabase.from('users').select('name').eq('id', coachId).maybeSingle()
+    const { ok } = await sendTelegramMessage([
+      `🛑 <b>Lesson analysis stopped after ${tries} ${tries === 1 ? 'try' : 'tries'}</b>`,
+      '',
+      `Error: <b>${escapeHtml(code)}</b>`,
+      `Coach: ${escapeHtml((coach as any)?.name ?? 'Unknown')}`,
+      `Lesson: <code>${escapeHtml(id)}</code>`,
+      '',
+      `<pre>${escapeHtml(message.split("\n")[0].slice(0, 300))}</pre>`, // the first line: the rest can quote the lesson
+      'It will not run again until someone retries it.',
+    ].join('\n'))
+    if (ok) {
+      await (supabase as any).from('ai_alerts').update({ telegram_sent_at: new Date().toISOString() })
+        .eq('class_input_id', id).is('resolved_at', null)
+    }
+  } catch (err) {
+    console.error(`[yoda-extract] alert for ${id}:`, err instanceof Error ? err.message : err)
   }
 }
 
