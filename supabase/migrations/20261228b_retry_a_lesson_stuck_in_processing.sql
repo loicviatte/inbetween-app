@@ -1,5 +1,5 @@
 -- ════════════════════════════════════════════════════════════════════════════
--- NOT APPLIED YET. The admin's retry also takes a lesson stuck in 'processing'.
+-- APPLIED to production 2026-12-28. The admin's retry also takes a lesson stuck in 'processing'.
 --
 -- retry_lesson_analysis (20261228a) only restarted a lesson in 'error'. When the
 -- function dies mid-analysis the lesson stays in 'processing' for good: nothing
