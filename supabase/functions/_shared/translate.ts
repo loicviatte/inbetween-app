@@ -7,10 +7,10 @@
 // non-English class lands as an untranslated transcript. This module is the
 // shared implementation so both paths agree.
 //
-// The API key is passed in (not read from a module const) so the same code runs
-// under both edge functions' environments.
+// Every call is written to ai_call_logs, so it counts in the day's spending.
 
-const ANTHROPIC_API = 'https://api.anthropic.com/v1/messages'
+import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { callAnthropic } from './aiLogger.ts'
 
 export function isEnglishLang(languageCode: string): boolean {
   const l = String(languageCode || '').toLowerCase()
@@ -18,33 +18,16 @@ export function isEnglishLang(languageCode: string): boolean {
 }
 
 async function callClaudeForTranslation(
-  apiKey: string | undefined,
+  supabase: SupabaseClient,
   prompt: string,
   maxTokens: number,
 ): Promise<string | null> {
-  if (!apiKey) {
-    console.warn('[translate] ANTHROPIC_API_KEY not set; skipping translation')
-    return null
-  }
   try {
-    const res = await fetch(ANTHROPIC_API, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: 'claude-haiku-4-5',
-        max_tokens: maxTokens,
-        messages: [{ role: 'user', content: prompt }],
-      }),
-    })
-    if (!res.ok) {
-      console.warn('[translate] http error:', res.status, await res.text().catch(() => ''))
-      return null
-    }
-    const data = await res.json()
+    const data = await callAnthropic(
+      { model: 'claude-haiku-4-5', max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }] },
+      // deno-lint-ignore no-explicit-any
+      { function_name: 'transcribe-class-retry', context: 'translate', supabase: supabase as any },
+    )
     const text = data?.content?.[0]?.text
     return typeof text === 'string' ? text : null
   } catch (err) {
@@ -54,7 +37,7 @@ async function callClaudeForTranslation(
 }
 
 export async function translateUtterancesToEnglish(
-  apiKey: string | undefined,
+  supabase: SupabaseClient,
   utterances: Array<{ start: number; end: number; speaker: string; text: string }>,
   sourceLang: string,
 ): Promise<Array<{ start: number; end: number; speaker: string; text: string }> | null> {
@@ -66,7 +49,7 @@ export async function translateUtterancesToEnglish(
     `Preserve proper names. Keep tone natural. ` +
     `Return ONLY a JSON array of strings, same length and order as the input. No preamble, no markdown fences.\n\n` +
     `Input:\n${JSON.stringify(inputs)}`
-  const raw = await callClaudeForTranslation(apiKey, prompt, 8192)
+  const raw = await callClaudeForTranslation(supabase, prompt, 8192)
   if (!raw) return null
   const cleaned = raw.replace(/^```(?:json)?\s*|\s*```$/g, '').trim()
   let parsed: unknown
@@ -87,7 +70,7 @@ export async function translateUtterancesToEnglish(
 }
 
 export async function translateTextToEnglish(
-  apiKey: string | undefined,
+  supabase: SupabaseClient,
   text: string,
   sourceLang: string,
 ): Promise<string | null> {
@@ -97,7 +80,7 @@ export async function translateTextToEnglish(
     `Preserve dance terminology (waltz, rumba, paso doble, frame, hold, lead, follow, CBM, etc.) verbatim — do not translate dance terms. ` +
     `Preserve proper names. Return ONLY the translation, no preamble.\n\n` +
     text
-  const raw = await callClaudeForTranslation(apiKey, prompt, 8192)
+  const raw = await callClaudeForTranslation(supabase, prompt, 8192)
   if (!raw) return null
   return raw.trim()
 }
