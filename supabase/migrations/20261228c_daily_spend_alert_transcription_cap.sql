@@ -1,5 +1,5 @@
 -- ════════════════════════════════════════════════════════════════════════════
--- PROPOSAL — NOT APPLIED. Goes with transcribe-class-retry and finalize-class.
+-- APPLIED to production 2026-12-28, with transcribe-class-retry v40 and finalize-class v45.
 --
 -- 1. The day's AI spending (ai_call_logs, London day) reaching $15 writes one
 --    alert. Nothing is stopped. AssemblyAI is not in ai_call_logs, so not counted.
