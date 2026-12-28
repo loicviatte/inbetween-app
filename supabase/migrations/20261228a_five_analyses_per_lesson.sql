@@ -1,5 +1,5 @@
 -- ════════════════════════════════════════════════════════════════════════════
--- PROPOSAL — NOT APPLIED. A lesson is analysed 5 times at most, then a person is told.
+-- APPLIED to production 2026-12-28 (yoda-extract v85 deployed right after). A lesson is analysed 5 times at most, then a person is told.
 --
 -- 2026-12-27: one lesson was analysed 3,053 times in a night ($82). It failed,
 -- was marked 'error', that update fired the yoda-extract webhook, which analysed
